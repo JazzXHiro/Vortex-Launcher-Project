@@ -116,6 +116,11 @@ Window {
     readonly property bool padInControl: root.pad ? root.pad.padInControl : false
     readonly property bool mouseInControl: !root.padInControl
 
+    // The library card under the mouse, whose title cursorTitle draws under
+    // the pointer. Set and cleared by the card itself; a card destroyed while
+    // hovered (scrolled out, filtered away) drops back to null on its own.
+    property Item hoveredCard: null
+
     // The settings panel is mouse-only, so the pad ignores everything but B
     // there.
     //
@@ -134,11 +139,39 @@ Window {
     // id from out here; each registers itself on creation instead.
     property var libraryPickGridRef: null
     property var discoverGridRef: null
+    // The platform picker's "ON YOUR PLATFORMS" row; empty unless a platform
+    // is ticked in Settings.
+    property var consoleGridRef: null
+
+    // Recommendation sections top to bottom, as the pad walks them.
+    readonly property var recSections: ["library", "discover", "console"]
+    function recGrid(key) {
+        return key === "discover" ? root.discoverGridRef
+             : key === "console" ? root.consoleGridRef
+             : root.libraryPickGridRef
+    }
+
+    // Game card size, from the slider in Settings. While the slider is held
+    // the panel previews through cardScalePreview and only the release
+    // reaches the bridge, so a drag does not write settings.json per step.
+    // Every card grid -- Library, Discover, Wishlist, Browse -- sizes from
+    // these; the Browse rail keeps its own fixed size.
+    readonly property real cardScale: settingsWindow.cardScalePreview > 0
+                                      ? settingsWindow.cardScalePreview
+                                      : (root.api ? root.api.cardScale : 0.85)
+    readonly property int cardCoverWidth: Math.round(240 * root.cardScale)
+    readonly property int cardCoverHeight: Math.round(root.cardCoverWidth * 1.5)
+    readonly property int cardMinCellWidth: Math.round(280 * root.cardScale)
+
+    // Settings > UI > Hide game names: the name and store mark under the
+    // Library, Favorites and Played covers go. Library cards carry nothing else
+    // below the cover, so that grid also closes up the room the title had.
+    readonly property bool hideCardTitles: !root.api || root.api.hideCardTitles
+    readonly property bool coverOnlyCards: root.hideCardTitles && root.activeTab === "Library"
 
     function currentGrid() {
         if (root.activeTab === "Recommendations") {
-            const grid = root.recFocus === "discover"
-                       ? root.discoverGridRef : root.libraryPickGridRef
+            const grid = root.recGrid(root.recFocus)
             return grid ? grid : gameGrid
         }
         if (root.activeTab === "Wishlist")
@@ -162,11 +195,14 @@ Window {
             grid.currentIndex = 0
             return
         }
-        // Browse's new-releases rail is one row: up and down have nowhere to
-        // go along it. GridView has no orientation, so grids never stop here.
+        // Browse's rails are one row each: up and down cross to the other
+        // rail rather than moving along one. GridView has no orientation, so
+        // grids never stop here.
         if (grid.orientation === ListView.Horizontal
-            && (direction === "up" || direction === "down"))
+            && (direction === "up" || direction === "down")) {
+            browsePage.stepRail(direction)
             return
+        }
 
         // The grid's own count. Re-deriving it from width/cellWidth worked
         // only while cellWidth was fixed; now that the cells stretch, the
@@ -189,23 +225,21 @@ Window {
         }
 
         // Running off the end of one recommendation section steps into the
-        // other rather than refusing to move, so both lists are reachable.
+        // next non-empty one rather than refusing to move, so every list is
+        // reachable -- skipping a section with nothing in it (the platforms
+        // row when none is ticked).
         if (root.activeTab === "Recommendations") {
-            const discover = root.discoverGridRef
-            const library = root.libraryPickGridRef
-            if (target >= grid.count && direction === "down"
-                && root.recFocus === "library" && discover && discover.count > 0) {
-                root.recFocus = "discover"
-                discover.currentIndex = 0
-                discover.positionViewAtIndex(0, GridView.Contain)
-                return
-            }
-            if (target < 0 && direction === "up"
-                && root.recFocus === "discover" && library && library.count > 0) {
-                root.recFocus = "library"
-                const last = library.count - 1
-                library.currentIndex = last
-                library.positionViewAtIndex(last, GridView.Contain)
+            const here = root.recSections.indexOf(root.recFocus)
+            const step = (target >= grid.count && direction === "down") ? 1
+                       : (target < 0 && direction === "up") ? -1 : 0
+            for (let i = here + step; step !== 0 && i >= 0 && i < root.recSections.length; i += step) {
+                const next = root.recGrid(root.recSections[i])
+                if (!next || next.count === 0)
+                    continue
+                root.recFocus = root.recSections[i]
+                const land = step > 0 ? 0 : next.count - 1
+                next.currentIndex = land
+                next.positionViewAtIndex(land, GridView.Contain)
                 return
             }
         }
@@ -322,8 +356,8 @@ Window {
         }
 
         detailPopup.launchOrigin = root.activeTab
-        detailPopup.focusedAction = 0
         detailPopup.selectedGameName = name
+        detailPopup.focusedAction = detailPopup.firstAction
         detailPopup.open()
     }
 
@@ -621,6 +655,39 @@ Window {
         id: installPicker
     }
 
+    // The "Launching <game>" notice, bottom right (LaunchToast.qml).
+    LaunchToast {
+        id: launchToast
+        api: root.api
+    }
+
+    // Asks which game a session the tray could not place belonged to
+    // (SessionAssignPrompt.qml), bottom left.
+    // Only once the library is loaded: answering it records playtime, which
+    // the card and the sync should pick up straight away.
+    SessionAssignPrompt {
+        api: root.api
+        suppressed: firstRunWizard.opened || moodOverlay.visible
+                    || (root.api ? root.api.isLoading : true)
+    }
+
+    // Announces each launch as it begins, whichever control started it: a
+    // name new to launchingGames is a launch that just started.
+    Connections {
+        target: root.api
+        property var seenLaunching: []
+        function onLaunchStateChanged() {
+            const now = root.api.launchingGames
+            const seen = []
+            for (let i = 0; i < now.length; ++i) {
+                if (seenLaunching.indexOf(now[i]) < 0)
+                    launchToast.announce(now[i])
+                seen.push(now[i])
+            }
+            seenLaunching = seen
+        }
+    }
+
     Component.onCompleted: {
         root.refreshCredentialState()
         if (!root.api.hasCredentials())
@@ -712,6 +779,10 @@ Window {
             id: pageContent
             anchors.fill: parent
             anchors.margins: 40
+            // Down to the window's edge, so cards scroll out of it rather than
+            // being cut off 40 px short. Each page's scrolling view puts the 40
+            // back as its own bottomMargin, so the last row still clears it.
+            anchors.bottomMargin: 0
             spacing: 30
 
             // Top navigation + library filters
@@ -782,55 +853,6 @@ Window {
                     Layout.fillWidth: true
                 }
 
-                // ─────────────────────────────────────────────────────────────
-                // Scan progress
-                //
-                // This replaced a full-screen 90%-opaque modal overlay. On a
-                // machine with cold caches that overlay sat there for as long as
-                // it took to resolve every title and download every cover, with an
-                // indeterminate spinner and no way to touch anything — the app
-                // looked hung. The scan now publishes titles before it starts
-                // fetching, so the only thing still needed is a quiet indication
-                // that work is ongoing.
-                //
-                // Deliberately small and in the bar rather than over the content:
-                // it reports, it does not interrupt. It disappears the instant
-                // scanActive goes false.
-                // ─────────────────────────────────────────────────────────────
-                Row {
-                    id: scanStrip
-                    spacing: 10
-                    visible: root.api ? root.api.scanActive : false
-                    Layout.alignment: Qt.AlignVCenter
-
-                    readonly property int done:  root.api ? root.api.scanDone  : 0
-                    readonly property int total: root.api ? root.api.scanTotal : 0
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.api ? root.api.scanPhase : ""
-                        color: Theme.textMuted
-                        font.pixelSize: 11
-                        font.bold: true
-                        font.letterSpacing: 1
-                    }
-
-                    // The count beside it carries the progress; the bar only says
-                    // "still working".
-                    LoadingBar {
-                        anchors.verticalCenter: parent.verticalCenter
-                        running: scanStrip.visible
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: scanStrip.total > 0
-                        text: scanStrip.done + " / " + scanStrip.total
-                        color: Theme.textFaint
-                        font.pixelSize: 11
-                    }
-                }
-
                 // Search within the tab -- not on Recommendations, which is a ranked
                 // list rather than a collection to look things up in. Bound both
                 // ways through root.searchText so a tab switch clears the box.
@@ -863,7 +885,7 @@ Window {
                                                              : librarySearch.focusField()
                 }
 
-                // Sits after the scan strip rather than beside the tabs.
+                // Sits after the search field rather than beside the tabs.
                 // Only one of these three is ever visible at once — filters on
                 // Library, reset on Favorites, refresh on Recommendations — so
                 // they share the same slot on the right.
@@ -1185,26 +1207,137 @@ Window {
                     id: refreshButton
                     readonly property bool hovered: refreshRecommendationArea.containsMouse && root.mouseInControl
 
-                    implicitWidth: 120; implicitHeight: 35; radius: 17
-                    visible: root.activeTab === "Recommendations"
-                    color: refreshButton.hovered ? Theme.accent : Theme.bgRaised
-                    border.color: refreshButton.hovered ? Theme.focusRing : Theme.borderControl
+                    // From the click until the run it asked for has finished.
+                    // Set on click rather than read off isRecommendationLoading:
+                    // loadRecommendations() debounces for 1.2 s before the run
+                    // starts, and a click during a run already going is queued
+                    // behind it. So the spinner stays until a run that *started*
+                    // after the click ends -- not the one that was in flight.
+                    property bool busy: false
+                    property bool runStarted: false
 
+                    // Busy, the capsule draws in to a circle round the spinner.
+                    // It is a direct child of the nav bar's RowLayout, which
+                    // re-lays out on every step of the width animation; the
+                    // spacer before these buttons pins them to the right edge,
+                    // so the settings button glides right with the shrinking
+                    // edge and back out again, with no animation of its own.
+                    readonly property real fullWidth: 120
+                    readonly property real circleWidth: 35
+                    implicitWidth: refreshButton.busy ? refreshButton.circleWidth : refreshButton.fullWidth
+                    implicitHeight: 35; radius: height / 2
+                    visible: root.activeTab === "Recommendations"
+                    color: (refreshButton.busy || refreshButton.hovered) ? Theme.accent : Theme.bgRaised
+                    border.color: (refreshButton.busy || refreshButton.hovered) ? Theme.focusRing : Theme.borderControl
+
+                    Behavior on implicitWidth { NumberAnimation { duration: 380; easing.type: Easing.InOutCubic } }
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                    Connections {
+                        target: root.api
+                        enabled: refreshButton.busy
+                        function onRecommendationLoadingChanged() {
+                            if (root.api.isRecommendationLoading)
+                                refreshButton.runStarted = true
+                            else if (refreshButton.runStarted)
+                                refreshButton.busy = false
+                        }
+                    }
+
+                    // The label leaves at once, before the edges reach it, and
+                    // only returns once the capsule has grown back round it.
                     Text {
                         anchors.centerIn: parent
+                        opacity: !refreshButton.busy && refreshButton.width > refreshButton.fullWidth - 8 ? 1 : 0
+                        visible: opacity > 0
                         text: "REFRESH"
                         font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
                         color: refreshButton.hovered ? Theme.textInverse : Theme.textMuted
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
+                    }
+
+                    // Fades in as the circle closes and out before it opens.
+                    // The SVG's circle spans half its box, so 30 px gives a
+                    // 15 px ring; the stroke is a touch bolder than the
+                    // original's 50 to read at that size.
+                    Swirling {
+                        anchors.centerIn: parent
+                        width: 30; height: 30
+                        opacity: refreshButton.busy && refreshButton.width < refreshButton.circleWidth + 12 ? 1 : 0
+                        visible: opacity > 0
+                        running: visible
+                        color: Theme.textInverse
+                        strokeWidth: 64
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
                     }
 
                     MouseArea {
                         id: refreshRecommendationArea
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: if (root.api) root.api.loadRecommendations()
+                        cursorShape: refreshButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
+                        onClicked: {
+                            if (!root.api || refreshButton.busy) return
+                            refreshButton.runStarted = false
+                            refreshButton.busy = true
+                            root.api.loadRecommendations()
+                        }
                     }
                 }
+                }
+
+                // ─────────────────────────────────────────────────────────────
+                // Scan progress
+                //
+                // This replaced a full-screen 90%-opaque modal overlay. On a
+                // machine with cold caches that overlay sat there for as long as
+                // it took to resolve every title and download every cover, with an
+                // indeterminate spinner and no way to touch anything — the app
+                // looked hung. The scan now publishes titles before it starts
+                // fetching, so the only thing still needed is a quiet indication
+                // that work is ongoing.
+                //
+                // Deliberately small and out of the content: it reports, it does
+                // not interrupt. It disappears the instant scanActive goes false.
+                //
+                // Hung in the gap under the bar rather than placed in the row:
+                // as a row item its ~380 px pushed the filter and settings
+                // buttons off the right edge of the window for as long as it
+                // showed.
+                // ─────────────────────────────────────────────────────────────
+                Row {
+                    id: scanStrip
+                    anchors { top: parent.bottom; topMargin: 8; right: parent.right }
+                    spacing: 10
+                    visible: root.api ? root.api.scanActive : false
+
+                    readonly property int done:  root.api ? root.api.scanDone  : 0
+                    readonly property int total: root.api ? root.api.scanTotal : 0
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.api ? root.api.scanPhase : ""
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        font.bold: true
+                        font.letterSpacing: 1
+                    }
+
+                    // The count beside it carries the progress; the bar only says
+                    // "still working".
+                    LoadingBar {
+                        anchors.verticalCenter: parent.verticalCenter
+                        running: scanStrip.visible
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: scanStrip.total > 0
+                        text: scanStrip.done + " / " + scanStrip.total
+                        color: Theme.textFaint
+                        font.pixelSize: 11
+                    }
                 }
             }
 
@@ -1228,18 +1361,19 @@ Window {
                     // the remainder on the gutters instead, and the card itself
                     // never changes size.
                     //
-                    // 280 rather than 300: the minimum only decides how many
-                    // columns fit, and 300 was one short on a 1536-wide desktop --
-                    // four columns with 124px between them. 280 buys the fifth and
-                    // pulls the gutters back to ~51.
-                    readonly property int minCellWidth: 280
+                    // The minimum only decides how many columns fit. It is 280
+                    // scaled with the card (root.cardMinCellWidth), so the gutters
+                    // keep their proportion at every card size.
+                    readonly property int minCellWidth: root.cardMinCellWidth
                     readonly property int columns:
                         Math.max(1, Math.floor(gameGrid.width / gameGrid.minCellWidth))
 
                     cellWidth: gameGrid.width > 0
                                ? Math.floor(gameGrid.width / gameGrid.columns)
                                : gameGrid.minCellWidth
-                    cellHeight: 440
+                    cellHeight: root.cardCoverHeight + (root.coverOnlyCards ? 34 : 80)
+                    // pageContent's bottom margin, moved inside the scroll range.
+                    bottomMargin: 40
 
                     // Two rows built ahead of the viewport each way, and cards that
                     // leave it are pooled and handed the next row instead of being
@@ -1379,7 +1513,7 @@ Window {
                             return
                         gameGrid.contentY = Math.max(0, Math.min(
                             gameGrid.restoreY,
-                            gameGrid.contentHeight - gameGrid.height))
+                            gameGrid.contentHeight + gameGrid.bottomMargin - gameGrid.height))
                     }
 
                     onContentHeightChanged: gameGrid.restoreScroll()
@@ -1447,12 +1581,46 @@ Window {
                         // lit, leaving either out made the two chase each other:
                         // hover the button, the card unlights, the button vanishes,
                         // the card lights again.
+                        readonly property bool mouseOver:
+                            (cardArea.containsMouse || overflowArea.containsMouse
+                             || playArea.containsMouse || installArea.containsMouse
+                             || cancelArea.containsMouse || pauseArea.containsMouse)
+                            && root.mouseInControl
                         readonly property bool highlighted:
-                            ((cardArea.containsMouse || overflowArea.containsMouse
-                              || playArea.containsMouse || installArea.containsMouse
-                              || cancelArea.containsMouse || pauseArea.containsMouse)
-                             && root.mouseInControl)
+                            gameDelegate.mouseOver
                             || (gameDelegate.GridView.isCurrentItem && root.padInControl)
+
+                        // The pointer is in the control row along the foot of the
+                        // cover -- PLAY or INSTALL, the dots, pause and cancel --
+                        // or the gap just under it. 64 is the tallest of those
+                        // (the 44px download buttons) plus their 10px margin and
+                        // 10px of slack above. The buttons' own MouseAreas take
+                        // the hover off cardArea already; this clears the space
+                        // around them too.
+                        readonly property bool overControlRow: {
+                            if (!cardArea.containsMouse) return false
+                            const p = capsuleContainer.mapFromItem(cardArea, cardArea.mouseX, cardArea.mouseY)
+                            return p.x >= 0 && p.x <= capsuleContainer.width
+                                && p.y >= capsuleContainer.height - 64
+                                && p.y <= capsuleContainer.height + 12
+                        }
+
+                        // The title under the pointer (cursorTitle): mouse only,
+                        // not around the card's controls, and not while its menu
+                        // is open over it.
+                        readonly property bool showsCursorTitle:
+                            cardArea.containsMouse && root.mouseInControl
+                            && !gameDelegate.overControlRow && !overflowButton.menuOpen
+                        onShowsCursorTitleChanged: {
+                            if (showsCursorTitle)
+                                root.hoveredCard = gameDelegate
+                            else if (root.hoveredCard === gameDelegate)
+                                root.hoveredCard = null
+                        }
+                        Component.onDestruction: {
+                            if (root.hoveredCard === gameDelegate)
+                                root.hoveredCard = null
+                        }
 
                         // The live row for this card, re-read whenever the scan
                         // publishes something new.
@@ -1512,6 +1680,14 @@ Window {
 
                         readonly property bool fromSteam:
                             gameDelegate.sourceLabel === "Steam"
+
+                        // Lent by a Steam Family member: an installed row whose
+                        // manifest names another owner, or a NOT INSTALLED row
+                        // from the family's shared library.
+                        readonly property bool familyShared:
+                            (gameDelegate.liveDetails && gameDelegate.liveDetails.name)
+                                ? gameDelegate.liveDetails.familyShared === true
+                                : gameDelegate.modelData.familyShared === true
 
                         // A Local row the EA app launches. Live row first, as
                         // sourceLabel reads it.
@@ -1602,18 +1778,19 @@ Window {
                                                   gameDelegate.liveName, String(gameCover.source))
                         }
 
-                        // 415, not the old 400: the caption line is the fourth row
-                        // of text the comment on the badges below used to rule out.
-                        // cellHeight is 440 and already had the room.
+                        // The art plus 71 for the caption, which is four rows of
+                        // text, in a cell 80 taller than the art. The art itself is
+                        // root.cardCoverWidth x root.cardCoverHeight, set by the
+                        // size slider in Settings.
                         //
-                        // The extra 16 each way is room for the hover scale. The
-                        // card grows 1.04x about its centre -- ~5px past each side,
-                        // ~7px past the top -- and a delegate exactly the card's
-                        // size put the first column flush with the grid's clipped
-                        // left edge and the first row with its top, so both lost a
-                        // sliver on hover. Centring the card in 256x431 keeps 8px
-                        // clear all round and still fits the 440 cell.
-                        width: 256; height: 431
+                        // The extra 16 across is room for the hover scale. The card
+                        // grows 1.04x about its centre -- a few px past each side and
+                        // the top -- and a delegate exactly the card's size put the
+                        // first column flush with the grid's clipped left edge and the
+                        // first row with its top, so both lost a sliver on hover.
+                        width: root.cardCoverWidth + 16
+                        // With nothing under the cover, only the hover-scale room.
+                        height: root.cardCoverHeight + (root.coverOnlyCards ? 25 : 71)
 
                         // A fresh search answer or tab: rise and fade in, a beat
                         // after the card before it, as Browse's results do. Cards
@@ -1744,7 +1921,7 @@ Window {
 
                             Rectangle {
                                 id: capsuleContainer
-                                width: 240; height: 360
+                                width: root.cardCoverWidth; height: root.cardCoverHeight
                                 opacity: gameDelegate.notInstalled && !gameDelegate.installing
                                          && !gameDelegate.highlighted ? 0.5 : 1.0
                                 Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -1791,23 +1968,33 @@ Window {
 
                                     // Steps a not-installed card down to the next
                                     // source (see ownedSteamCoverFailed()).
+                                    // An unowned favourite's or played game's
+                                    // cached live URL that died is re-asked
+                                    // (see liveArtFailed()); others it ignores.
                                     onStatusChanged: {
-                                        if (status === Image.Error && gameDelegate.notInstalled && root.api)
+                                        if (status !== Image.Error || !root.api)
+                                            return
+                                        if (gameDelegate.notInstalled)
                                             root.api.ownedSteamCoverFailed(
                                                 gameDelegate.modelData.appid || 0, String(source))
+                                        root.api.liveArtFailed(gameDelegate.modelData.name || "",
+                                                               String(source))
                                     }
 
-                                    // Decoded off the UI thread, and at the card's
-                                    // size. The covers are 600x900 (SteamGridDB's
-                                    // grid size, larger for some local art), and a
-                                    // full synchronous decode per card stalled the
-                                    // frame each new row scrolled in on. With both
-                                    // dimensions set, PreserveAspectCrop scales to
-                                    // cover and crops, same as it draws; Qt applies
-                                    // the device pixel ratio itself.
+                                    // Decoded off the UI thread, and at a fixed size.
+                                    // The covers are 600x900 (SteamGridDB's grid size,
+                                    // larger for some local art), and a full synchronous
+                                    // decode per card stalled the frame each new row
+                                    // scrolled in on. With both dimensions set,
+                                    // PreserveAspectCrop scales to cover and crops, same
+                                    // as it draws; Qt applies the device pixel ratio
+                                    // itself. 288x432 is the largest card the size
+                                    // slider in Settings allows. Tracking the card
+                                    // instead reloaded every cover -- and blanked it --
+                                    // on each step of the slider.
                                     asynchronous: true
-                                    sourceSize.width: capsuleContainer.width
-                                    sourceSize.height: capsuleContainer.height
+                                    sourceSize.width: 288
+                                    sourceSize.height: 432
 
                                     opacity: status === Image.Ready ? 1.0 : 0.0
                                     Behavior on opacity { NumberAnimation { duration: 250 } }
@@ -1879,7 +2066,7 @@ Window {
                                             right: parent.right
                                             bottom: parent.bottom
                                         }
-                                        height: 140
+                                        height: Math.round(140 * root.cardScale)
 
                                         // Square: the capsule's mask rounds it along
                                         // with the art, and rounding it separately
@@ -1918,7 +2105,7 @@ Window {
 
                                         anchors.left: parent.left
                                         anchors.bottom: parent.bottom
-                                        anchors.leftMargin: 16
+                                        anchors.leftMargin: 10
                                         anchors.bottomMargin: 10
                                         // Grows to fit LAUNCHING, which is wider than
                                         // the pill PLAY and QUIT sit in.
@@ -1996,7 +2183,7 @@ Window {
 
                                         anchors.left: parent.left
                                         anchors.bottom: parent.bottom
-                                        anchors.leftMargin: 16
+                                        anchors.leftMargin: 10
                                         anchors.bottomMargin: 10
                                         width: installLabel.implicitWidth + 40
                                         height: 38; radius: 19
@@ -2196,6 +2383,9 @@ Window {
                             Column {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 spacing: 4
+                                // Nothing left to show here, so the cover centres
+                                // alone rather than over an empty slot.
+                                visible: !root.coverOnlyCards
 
                                 // ── Title ───────────────────────────────────────
                                 //
@@ -2208,6 +2398,7 @@ Window {
                                     id: titleRow
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     spacing: 6
+                                    visible: !root.hideCardTitles
 
                                     readonly property bool showMark: root.activeTab === "Library"
 
@@ -2277,9 +2468,33 @@ Window {
                                         color: gameDelegate.highlighted ? Theme.textPrimary : Theme.textBody
                                         font.pixelSize: 15; font.weight: Font.DemiBold
                                         elide: Text.ElideRight
-                                        // 220 across the whole row, as before.
+                                        // The cover less 20 across the whole row.
                                         width: Math.min(implicitWidth,
-                                                        titleRow.showMark ? 220 - 16 - titleRow.spacing : 220)
+                                                        (titleRow.showMark ? root.cardCoverWidth - 20 - 16 - titleRow.spacing : root.cardCoverWidth - 20)
+                                                        - (familyPill.visible ? familyPill.width + titleRow.spacing : 0))
+                                    }
+
+                                    // Lent by a Steam Family member. After the name
+                                    // so the title still starts where every other
+                                    // card's does.
+                                    Rectangle {
+                                        id: familyPill
+                                        visible: titleRow.showMark && gameDelegate.familyShared
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: familyLabel.implicitWidth + 10
+                                        height: 16; radius: 4
+                                        color: Theme.steamBg
+                                        border.color: Theme.steamAccent
+                                        border.width: 1
+                                        Text {
+                                            id: familyLabel
+                                            anchors.centerIn: parent
+                                            text: "FAMILY"
+                                            color: Theme.steamAccent
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            font.letterSpacing: 0.8
+                                        }
                                     }
                                 }
 
@@ -2438,6 +2653,8 @@ Window {
                             Layout.fillHeight: true
                             clip: true
                             contentHeight: recommendationSections.height
+                            // pageContent's bottom margin, as on the library grid.
+                            bottomMargin: 40
                             ScrollBar.vertical: VortexScrollBar { }
                             WheelScroller { view: recommendationFlick }
 
@@ -2448,8 +2665,12 @@ Window {
 
                                 Repeater {
                                     model: [
-                                        { key: "library",  title: "FROM YOUR LIBRARY", blurb: "Installed and ready to play" },
-                                        { key: "discover", title: "DISCOVER",          blurb: "Not in your library yet" }
+                                        { key: "library",  title: "FROM YOUR LIBRARY" },
+                                        { key: "discover", title: "DISCOVER" },
+                                        // The Settings platform picker's row. Absent
+                                        // (no picks, so hidden) until a platform is
+                                        // ticked and its games are downloaded.
+                                        { key: "console",  title: "OTHER THAN PC" }
                                     ]
 
                                     delegate: Column {
@@ -2480,21 +2701,12 @@ Window {
                                                      && root.api
                                                      && !root.api.isRecommendationLoading)
 
-                                        Row {
-                                            spacing: 10
-                                            Text {
-                                                text: sectionColumn.modelData.title
-                                                color: Theme.textSecondary
-                                                font.pixelSize: 14
-                                                font.bold: true
-                                                font.letterSpacing: 2
-                                            }
-                                            Text {
-                                                text: sectionColumn.modelData.blurb
-                                                color: Theme.textFaint
-                                                font.pixelSize: 12
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
+                                        Text {
+                                            text: sectionColumn.modelData.title
+                                            color: Theme.textSecondary
+                                            font.pixelSize: 14
+                                            font.bold: true
+                                            font.letterSpacing: 2
                                         }
 
                                         // ── Discover empty / downloading state ──
@@ -2592,12 +2804,11 @@ Window {
                                             // Same art size and column pitch as the
                                             // library grid -- including its elastic
                                             // gutters, so the two tabs line up at
-                                            // any width. The card is 448 tall (360
-                                            // art + 88 caption) inside a 488 cell,
-                                            // which is the library's 400-in-440 with
-                                            // the two extra caption lines added to
-                                            // both numbers.
-                                            readonly property int minCellWidth: 280
+                                            // any width. The card is the art plus an 88
+                                            // caption, in a cell 128 taller than the
+                                            // art: the library's card-in-cell with the
+                                            // two extra caption lines added to both.
+                                            readonly property int minCellWidth: root.cardMinCellWidth
                                             readonly property int columns:
                                                 Math.max(1, Math.floor(sectionGrid.width
                                                                        / sectionGrid.minCellWidth))
@@ -2605,12 +2816,14 @@ Window {
                                             cellWidth: sectionGrid.width > 0
                                                        ? Math.floor(sectionGrid.width / sectionGrid.columns)
                                                        : sectionGrid.minCellWidth
-                                            cellHeight: 488
+                                            cellHeight: root.cardCoverHeight + 128
                                             model: sectionColumn.picks
 
                                             Component.onCompleted: {
                                                 if (sectionColumn.modelData.key === "library")
                                                     root.libraryPickGridRef = sectionGrid
+                                                else if (sectionColumn.modelData.key === "console")
+                                                    root.consoleGridRef = sectionGrid
                                                 else
                                                     root.discoverGridRef = sectionGrid
                                             }
@@ -2640,8 +2853,8 @@ Window {
                                                 // overhang, as in the library grid
                                                 // -- which also keeps the two tabs'
                                                 // columns lined up.
-                                                width: 256
-                                                height: 448
+                                                width: root.cardCoverWidth + 16
+                                                height: root.cardCoverHeight + 88
 
                                                 // The tab pop-in, as on the library
                                                 // grid. Both sections sit in one
@@ -2710,8 +2923,8 @@ Window {
 
                                                     Rectangle {
                                                         id: recommendationCard
-                                                        width: 240
-                                                        height: 360
+                                                        width: root.cardCoverWidth
+                                                        height: root.cardCoverHeight
                                                         radius: 8
                                                         color: Theme.bgSurface
                                                         border.width: 2
@@ -2739,6 +2952,10 @@ Window {
                                                                 : Qt.size(-1, -1)
                                                             opacity: status === Image.Ready ? 1.0 : 0.0
                                                             Behavior on opacity { NumberAnimation { duration: 250 } }
+                                                            // A dead cached URL is asked again.
+                                                            onStatusChanged: if (status === Image.Error && root.api)
+                                                                root.api.liveArtFailed(recommendationDelegate.modelData.name || "",
+                                                                                       source.toString())
                                                         }
 
                                                         // Already-saved marker. The wishlist never affects
@@ -2754,10 +2971,74 @@ Window {
                                                             width: 30; height: 30; radius: 15
                                                             color: Theme.overlayStrong
                                                             border.color: Theme.borderControl
-                                                            Text {
+                                                            HeartBoxIcon {
                                                                 anchors.centerIn: parent
-                                                                text: "\u{1F6D2}"
-                                                                font.pixelSize: 14
+                                                                size: 24
+                                                                active: true
+                                                                animateChanges: false
+                                                            }
+                                                        }
+
+                                                        // Steam's verdict on a game IGDB has
+                                                        // too few ratings for -- the reason
+                                                        // it is in the catalog at all, e.g.
+                                                        // "Steam · Very Positive (950)".
+                                                        // Every other card carries none.
+                                                        Rectangle {
+                                                            readonly property string label:
+                                                                recommendationDelegate.modelData.steamLabel || ""
+                                                            visible: label !== ""
+                                                            anchors.left: parent.left
+                                                            anchors.bottom: parent.bottom
+                                                            anchors.margins: 10
+                                                            width: Math.min(steamLabelText.implicitWidth + 16,
+                                                                            parent.width - 20)
+                                                            height: 24; radius: 12
+                                                            color: Theme.steamBg
+                                                            border.color: Theme.steamAccent
+                                                            Text {
+                                                                id: steamLabelText
+                                                                anchors.fill: parent
+                                                                anchors.leftMargin: 8
+                                                                anchors.rightMargin: 8
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                text: parent.label
+                                                                color: Theme.textPrimary
+                                                                font.pixelSize: 11
+                                                                font.bold: true
+                                                                elide: Text.ElideRight
+                                                            }
+                                                        }
+
+                                                        // Where a non-PC pick can be played.
+                                                        // Only the Settings platform picker
+                                                        // lets one through, and PC picks
+                                                        // carry an empty string, so their
+                                                        // cards are unchanged.
+                                                        Rectangle {
+                                                            readonly property string label:
+                                                                recommendationDelegate.modelData.platforms || ""
+                                                            visible: label !== ""
+                                                            anchors.left: parent.left
+                                                            anchors.top: parent.top
+                                                            anchors.margins: 10
+                                                            // Leaves room for the wishlist marker on the right.
+                                                            width: Math.min(platformText.implicitWidth + 16,
+                                                                            parent.width - 60)
+                                                            height: 24; radius: 12
+                                                            color: Theme.overlayStrong
+                                                            border.color: Theme.borderControl
+                                                            Text {
+                                                                id: platformText
+                                                                anchors.fill: parent
+                                                                anchors.leftMargin: 8
+                                                                anchors.rightMargin: 8
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                text: parent.label
+                                                                color: Theme.textBody
+                                                                font.pixelSize: 11
+                                                                font.bold: true
+                                                                elide: Text.ElideRight
                                                             }
                                                         }
 
@@ -2777,7 +3058,7 @@ Window {
 
                                                             Text {
                                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                                width: 200
+                                                                width: root.cardCoverWidth - 20
                                                                 text: recommendationDelegate.modelData.matched ? "NO ART" : "NOT IN LIBRARY"
                                                                 color: Theme.textFaint
                                                                 font.pixelSize: 12
@@ -2804,7 +3085,7 @@ Window {
                                                     // the slot altogether, so no two
                                                     // captions shared a baseline.
                                                     Item {
-                                                        width: 240
+                                                        width: root.cardCoverWidth
                                                         height: 88
 
                                                         Text {
@@ -2812,7 +3093,7 @@ Window {
                                                             anchors.top: parent.top
                                                             anchors.topMargin: 12
                                                             anchors.horizontalCenter: parent.horizontalCenter
-                                                            width: 220
+                                                            width: root.cardCoverWidth - 20
                                                             height: 20
                                                             text: recommendationDelegate.modelData.name
                                                             color: recommendationDelegate.highlighted ? Theme.textPrimary : Theme.textBody
@@ -2839,7 +3120,7 @@ Window {
                                                             anchors.top: recommendationTitle.bottom
                                                             anchors.topMargin: 6
                                                             anchors.horizontalCenter: parent.horizontalCenter
-                                                            width: 220
+                                                            width: root.cardCoverWidth - 20
                                                             height: 30
                                                             text: recommendationDelegate.modelData.reason || ""
                                                             color: Theme.textFaint
@@ -2954,14 +3235,16 @@ Window {
                         anchors.fill: parent
                         clip: true
                         // Elastic gutters, as on the library grid above.
-                        readonly property int minCellWidth: 280
+                        readonly property int minCellWidth: root.cardMinCellWidth
                         readonly property int columns:
                             Math.max(1, Math.floor(wishlistGrid.width / wishlistGrid.minCellWidth))
 
                         cellWidth: wishlistGrid.width > 0
                                    ? Math.floor(wishlistGrid.width / wishlistGrid.columns)
                                    : wishlistGrid.minCellWidth
-                        cellHeight: 440
+                        cellHeight: root.cardCoverHeight + 80
+                        // pageContent's bottom margin, as on the library grid.
+                        bottomMargin: 40
                         model: {
                             const list = root.api && root.api.wishlistGames ? root.api.wishlistGames : []
                             if (root.searchText.trim() === "")
@@ -2985,7 +3268,7 @@ Window {
                                 return
                             wishlistGrid.contentY = Math.max(0, Math.min(
                                 wishlistGrid.restoreY,
-                                wishlistGrid.contentHeight - wishlistGrid.height))
+                                wishlistGrid.contentHeight + wishlistGrid.bottomMargin - wishlistGrid.height))
                         }
 
                         onContentHeightChanged: wishlistGrid.restoreScroll()
@@ -3035,8 +3318,8 @@ Window {
                             // Same card as the library grid: 240x360 art in a
                             // 240x415 cell, so switching tabs doesn't resize them.
                             // Padded to 256x431 for the hover scale, as there.
-                            width: 256
-                            height: 431
+                            width: root.cardCoverWidth + 16
+                            height: root.cardCoverHeight + 71
 
                             // The search and tab pop-in, as on the library grid above.
                             transform: Translate { id: wishlistEnterShift }
@@ -3089,8 +3372,8 @@ Window {
 
                                 Rectangle {
                                     id: wishlistCard
-                                    width: 240
-                                    height: 360
+                                    width: root.cardCoverWidth
+                                    height: root.cardCoverHeight
                                     radius: 8
                                     color: Theme.bgSurface
                                     border.width: 2
@@ -3114,6 +3397,10 @@ Window {
                                             : Qt.size(-1, -1)
                                         opacity: status === Image.Ready ? 1.0 : 0.0
                                         Behavior on opacity { NumberAnimation { duration: 250 } }
+                                        // A dead cached URL is asked again.
+                                        onStatusChanged: if (status === Image.Error && root.api)
+                                            root.api.liveArtFailed(wishlistDelegate.modelData.name || "",
+                                                                   source.toString())
                                     }
 
                                     Text {
@@ -3134,7 +3421,7 @@ Window {
 
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        width: 220
+                                        width: root.cardCoverWidth - 20
                                         text: wishlistDelegate.modelData.name
                                         color: wishlistDelegate.highlighted ? Theme.textPrimary : Theme.textBody
                                         font.pixelSize: 15
@@ -3145,7 +3432,7 @@ Window {
 
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        width: 220
+                                        width: root.cardCoverWidth - 20
                                         text: wishlistDelegate.modelData.developer || ""
                                         color: Theme.textFaint
                                         font.pixelSize: 11
@@ -3177,6 +3464,9 @@ Window {
                 // BrowsePage.qml; results open BrowseDetails, not GameDetails.
                 BrowsePage {
                     id: browsePage
+                    cardCoverWidth: root.cardCoverWidth
+                    cardCoverHeight: root.cardCoverHeight
+                    cardMinCellWidth: root.cardMinCellWidth
                     igdbConfigured: root.igdbConfigured
                     padActive: root.padActive
                     padInControl: root.padInControl
@@ -3187,6 +3477,86 @@ Window {
                     }
                     onSettingsRequested: settingsWindow.open()
                 }
+            }
+        }
+
+        // ── Cursor title ────────────────────────────────────────────────────────
+        //
+        // The hovered library card's full title, just under the pointer. The
+        // caption under the cover elides long names; this never does short of
+        // the window's width. Out here rather than in the delegate so the grid's
+        // clip cannot cut it off at the view's edge.
+        //
+        // The handler tracks the pointer across the whole stage -- it is
+        // passive, so it sees the card's buttons as well as the card -- and the
+        // card says only whether to show and what.
+        HoverHandler {
+            id: stageHover
+        }
+
+        Rectangle {
+            id: cursorTitle
+            readonly property Item card: root.hoveredCard
+            readonly property string title: card ? card.liveName : ""
+            // The last title shown, held while the label fades out so it
+            // does not blank first.
+            property string shownTitle: ""
+            onTitleChanged: if (title !== "") shownTitle = title
+
+            // Only once the pointer has rested: any movement hides the label,
+            // and it comes back after restDelay of stillness. Compared by hand
+            // rather than trusting every change signal, since the window can
+            // redeliver hover at the same spot as cards animate under it.
+            readonly property int restDelay: 500
+            property bool rested: false
+            property point lastPosition: Qt.point(-1, -1)
+            readonly property point cursorPosition: stageHover.point.position
+            onCursorPositionChanged: {
+                if (cursorPosition.x === lastPosition.x && cursorPosition.y === lastPosition.y)
+                    return
+                lastPosition = cursorPosition
+                rested = false
+                restTimer.restart()
+            }
+            // A new card starts its own wait, even if the pointer arrived on
+            // it by something else moving (a scroll, the grid reflowing).
+            onCardChanged: {
+                rested = false
+                restTimer.restart()
+            }
+
+            Timer {
+                id: restTimer
+                interval: cursorTitle.restDelay
+                onTriggered: cursorTitle.rested = true
+            }
+
+            // Centred under the pointer, clear of the arrow, kept inside the
+            // stage at its edges.
+            x: Math.max(8, Math.min(launcherStage.width - width - 8,
+                                    Math.round(stageHover.point.position.x - width / 2)))
+            y: Math.min(launcherStage.height - height - 8,
+                        Math.round(stageHover.point.position.y + 24))
+            width: Math.min(cursorTitleLabel.implicitWidth + 20, launcherStage.width - 16)
+            height: cursorTitleLabel.implicitHeight + 10
+            radius: 6
+            color: Theme.overlayStrong
+            border.color: Theme.borderStrong
+            border.width: 1
+
+            visible: opacity > 0
+            opacity: card !== null && stageHover.hovered && title !== "" && rested ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: 100 } }
+
+            Text {
+                id: cursorTitleLabel
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 20)
+                text: cursorTitle.shownTitle
+                color: Theme.textPrimary
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
             }
         }
     }

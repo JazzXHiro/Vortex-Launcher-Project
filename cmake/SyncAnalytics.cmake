@@ -23,9 +23,13 @@ file(GLOB_RECURSE _vortex_analytics_files
     "${SRC}/*.py"
     "${SRC}/*.sql"
 )
+# By name, not *.json: recommendations*.json are runtime output (see above).
+# platforms.json is source -- the Settings platform picker's list, read by both
+# recommend.py and the launcher.
 list(APPEND _vortex_analytics_files
     .env.example
     requirements.txt
+    platforms.json
 )
 
 foreach(_rel IN LISTS _vortex_analytics_files)

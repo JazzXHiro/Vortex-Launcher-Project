@@ -555,6 +555,10 @@ vector<SteamGame> read_installed_steam_games(bool resolve_igdb) {
         continue;
       }
 
+      string lastOwner;
+      if (extract_acf_field(acf, "LastOwner", lastOwner))
+        g.lastOwner = static_cast<unsigned long long>((std::max)(0LL, to_long_long(trim(lastOwner))));
+
       string installdir;
       if (extract_acf_field(acf, "installdir", installdir) &&
           !installdir.empty()) {
@@ -620,6 +624,34 @@ bool install_steam_game_by_appid(int appid) {
 #else
   return true;
 #endif
+}
+
+unsigned long long steam_current_steamid() {
+  constexpr unsigned long long kIndividualBase = 76561197960265728ull;
+#ifdef _WIN32
+  DWORD account = 0;
+  DWORD size = sizeof(account);
+  if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Valve\\Steam\\ActiveProcess", "ActiveUser",
+                   RRF_RT_REG_DWORD, nullptr, &account, &size) == ERROR_SUCCESS &&
+      account != 0)
+    return kIndividualBase + account;
+#endif
+  // Steam closed: the account it last signed in, which is who the launcher's
+  // games were installed under.
+  fs::path steamPath;
+  if (!get_steam_path_from_registry(steamPath))
+    return 0;
+  const string text = read_text_file(steamPath / "config" / "loginusers.vdf");
+  // "7656119..." { ... "MostRecent" "1" ... }
+  const std::regex user("\"(7656\\d{13})\"\\s*\\{([^}]*)\\}");
+  const std::regex mostRecent("\"MostRecent\"\\s*\"1\"");
+  for (auto it = std::sregex_iterator(text.begin(), text.end(), user);
+       it != std::sregex_iterator(); ++it) {
+    const string body = (*it)[2].str();
+    if (std::regex_search(body, mostRecent))
+      return std::stoull((*it)[1].str());
+  }
+  return 0;
 }
 
 fs::path steam_install_path() {
@@ -1229,6 +1261,176 @@ vector<SteamOwnedGame> fetch_steam_owned_games(const string &token,
               return a.name < b.name;
             });
   return games;
+}
+
+// ── Steam Family ─────────────────────────────────────────────────────────────
+// IFamilyGroupsService answers in the same flat style as GetOwnedGames, read
+// the same way. Its 64-bit ids (the group, SteamIDs) arrive as JSON strings.
+namespace {
+
+// A 64-bit id under "key" inside json[begin, end), quoted or not; 0 if absent.
+unsigned long long json_u64_in(const string &json, size_t begin, size_t end,
+                               const string &key) {
+  const string needle = "\"" + key + "\"";
+  size_t at = json.find(needle, begin);
+  if (at == string::npos || at >= end)
+    return 0;
+  at += needle.size();
+  while (at < end && (json[at] == ':' || json[at] == '"' ||
+                      std::isspace(static_cast<unsigned char>(json[at]))))
+    ++at;
+  size_t stop = at;
+  while (stop < end && std::isdigit(static_cast<unsigned char>(json[stop])))
+    ++stop;
+  try {
+    return stop > at ? std::stoull(json.substr(at, stop - at)) : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// Every id in the array under "key" inside json[begin, end).
+vector<unsigned long long> json_u64_array_in(const string &json, size_t begin, size_t end,
+                                             const string &key) {
+  vector<unsigned long long> out;
+  const string needle = "\"" + key + "\"";
+  size_t at = json.find(needle, begin);
+  if (at == string::npos || at >= end)
+    return out;
+  at = json.find('[', at);
+  const size_t close = at == string::npos ? string::npos : json.find(']', at);
+  if (close == string::npos || close > end)
+    return out;
+  for (size_t i = at + 1; i < close;) {
+    if (!std::isdigit(static_cast<unsigned char>(json[i]))) { ++i; continue; }
+    size_t stop = i;
+    while (stop < close && std::isdigit(static_cast<unsigned char>(json[stop])))
+      ++stop;
+    try { out.push_back(std::stoull(json.substr(i, stop - i))); } catch (...) {}
+    i = stop;
+  }
+  return out;
+}
+
+// Calls fn(begin, end) for each object in the array under "key" in json.
+template <typename Fn>
+void json_for_each_object(const string &json, const string &key, Fn fn) {
+  size_t at = json.find("\"" + key + "\"");
+  if (at == string::npos || (at = json.find('[', at)) == string::npos)
+    return;
+  for (++at; at < json.size();) {
+    const char c = json[at];
+    if (c == ']')
+      break;
+    if (c != '{') { ++at; continue; }
+    const size_t end = json_object_end(json, at);
+    if (end == string::npos)
+      break;
+    fn(at, end);
+    at = end + 1;
+  }
+}
+
+// One authorised GET against api.steampowered.com. Throws as https_get does.
+string steam_api_get(const string &pathAndQuery) {
+  const wstring wpath(pathAndQuery.begin(), pathAndQuery.end());   // ASCII only
+  return https_get(L"api.steampowered.com", wpath, L"");
+}
+
+}  // namespace
+
+SteamFamilyLibrary fetch_steam_family_library(const string &token, string &error,
+                                              bool &expired) {
+  SteamFamilyLibrary family;
+  error.clear();
+  expired = false;
+
+  const unsigned long long me = steam_id_from_webapi_token(token);
+  if (me == 0) {
+    error = "the Steam session token could not be read";
+    expired = true;
+    return family;
+  }
+
+  const auto fail = [&](const std::exception &e) {
+    // "HTTP Error <status>" or a WinHTTP step name -- never the URL.
+    const string what = e.what();
+    expired = what == "HTTP Error 401" || what == "HTTP Error 403";
+    error = expired ? "the Steam session has expired" : what;
+  };
+
+  string group;
+  try {
+    group = steam_api_get("/IFamilyGroupsService/GetFamilyGroupForUser/v1/?access_token=" + token +
+                          "&include_family_group_response=1");
+  } catch (const std::exception &e) {
+    fail(e);
+    return family;
+  }
+  family.groupId = json_u64_in(group, 0, group.size(), "family_groupid");
+  if (family.groupId == 0 || group.find("\"is_not_member_of_any_group\":true") != string::npos) {
+    family.groupId = 0;
+    return family;   // not in a family: nothing shared, not an error
+  }
+
+  vector<unsigned long long> memberIds;
+  json_for_each_object(group, "members", [&](size_t b, size_t e) {
+    const unsigned long long id = json_u64_in(group, b, e, "steamid");
+    if (id != 0 && id != me)
+      memberIds.push_back(id);
+  });
+
+  string apps;
+  try {
+    apps = steam_api_get("/IFamilyGroupsService/GetSharedLibraryApps/v1/?access_token=" + token +
+                         "&family_groupid=" + std::to_string(family.groupId) +
+                         "&include_own=0&include_excluded=0&include_free=0&include_non_games=0"
+                         "&steamid=" + std::to_string(me));
+  } catch (const std::exception &e) {
+    fail(e);
+    return family;
+  }
+  json_for_each_object(apps, "apps", [&](size_t b, size_t e) {
+    SteamFamilyApp app;
+    app.appid = static_cast<int>(json_number_in(apps, b, e, "appid"));
+    app.name = json_string_in(apps, b, e, "name");
+    app.owners = json_u64_array_in(apps, b, e, "owner_steamids");
+    app.lastPlayed = json_number_in(apps, b, e, "rt_last_played");
+    app.playtimeMinutes = json_number_in(apps, b, e, "rt_playtime");
+    const bool excluded = json_number_in(apps, b, e, "exclude_reason") != 0;
+    const bool mine = std::find(app.owners.begin(), app.owners.end(), me) != app.owners.end();
+    if (app.appid > 0 && !app.name.empty() && !app.owners.empty() && !excluded && !mine &&
+        !is_steam_tool_name(app.name))
+      family.apps.push_back(std::move(app));
+  });
+  std::sort(family.apps.begin(), family.apps.end(),
+            [](const SteamFamilyApp &a, const SteamFamilyApp &b) {
+              return a.name == b.name ? a.appid < b.appid : a.name < b.name;
+            });
+
+  // Names for the "Shared by" line. Optional: on failure the members keep
+  // their ids and the launcher says "Family" instead.
+  for (unsigned long long id : memberIds)
+    family.members.push_back({id, string()});
+  if (!memberIds.empty()) {
+    string ids;
+    for (unsigned long long id : memberIds)
+      ids += (ids.empty() ? "" : ",") + std::to_string(id);
+    try {
+      const string players = steam_api_get("/ISteamUser/GetPlayerSummaries/v2/?access_token=" +
+                                           token + "&steamids=" + ids);
+      json_for_each_object(players, "players", [&](size_t b, size_t e) {
+        const unsigned long long id = json_u64_in(players, b, e, "steamid");
+        const string name = json_string_in(players, b, e, "personaname");
+        for (auto &member : family.members)
+          if (member.first == id)
+            member.second = name;
+      });
+    } catch (const std::exception &e) {
+      vlog::line("Steam", string("Family member names unavailable: ") + e.what());
+    }
+  }
+  return family;
 }
 
 bool is_steam_app_installed(int appid) {

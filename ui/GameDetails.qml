@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
+import QtQuick.Effects
 import Vortex
 
 Popup {
@@ -19,13 +20,68 @@ Popup {
     readonly property bool mouseInControl: !detailsRoot.padInControl
     property var gameData: findGameData()
 
+    // ── IGDB details, Steam reviews and trailers ────────────────────────────
+    // The same answer BrowseDetails reads, fetched for this game by name. The
+    // bridge holds one such answer at a time; only one details page is ever
+    // open, and loadDetails() runs on every open, so it is always this game's.
+    readonly property var details: detailsRoot.api && detailsRoot.api.browseDetails
+                                   ? detailsRoot.api.browseDetails : ({})
+    readonly property var reviews: detailsRoot.api && detailsRoot.api.browseReviews
+                                   ? detailsRoot.api.browseReviews : ({})
+    readonly property bool loading: !!detailsRoot.api && detailsRoot.api.browseDetailsLoading
+
+    // The IGDB and Steam sections sit folded away under SHOW MORE: a library
+    // page is mostly opened to play, so it leads with that and the path.
+    // Folded again whenever the page closes or moves to another game.
+    property bool metadataExpanded: false
+
+    function loadDetails() {
+        if (detailsRoot.api && detailsRoot.gameData && detailsRoot.gameData.name)
+            detailsRoot.api.loadBrowseDetailsForGame(detailsRoot.gameData.name)
+    }
+
+    // The sections IGDB fills fade and drift up into place once it answers,
+    // one after another, as on BrowseDetails.
+    property real reveal: 1.0
+    onLoadingChanged: {
+        revealAnim.stop()
+        if (detailsRoot.loading) detailsRoot.reveal = 0.0
+        else revealAnim.start()
+    }
+    NumberAnimation {
+        id: revealAnim
+        target: detailsRoot; property: "reveal"
+        from: 0.0; to: 1.0; duration: 750
+    }
+    function revealAt(index) {
+        const t = Math.max(0, Math.min(1, (detailsRoot.reveal - index * 0.12) / 0.55))
+        return 1 - Math.pow(1 - t, 3)
+    }
+
+    // Screenshots, trailers and which of them is open full size; shared with
+    // BrowseDetails.qml. Holds the lightboxes' arrow and Space shortcuts.
+    DetailsMedia {
+        id: pageMedia
+        api: detailsRoot.api
+        details: detailsRoot.details
+        active: detailsRoot.visible
+    }
+
+    // Esc closes an open lightbox rather than the page; closePolicy leaves
+    // Escape alone while one is up.
+    Shortcut {
+        sequence: "Esc"
+        enabled: detailsRoot.visible && pageMedia.anyOpen
+        onActivated: pageMedia.handleBack()
+    }
+
     // ── Controller focus ─────────────────────────────────────────────────────
     // -1 means "mouse only", so nothing is outlined until the pad opens this
     // page. Uninstall is the last stop on the same left/right run as everything
     // else — parking it off-axis only made it look like the selection vanished.
     // Owned games get Play / Favourite / Uninstall; unowned discovery picks get
-    // Check on Steam / Favourite / Wishlist. Both sets are three wide, so the
-    // focus run does not change length — only what each slot does.
+    // Check on Steam / Favourite / Wishlist, the first slot skipped for a game
+    // that is not on Steam (see hasPlaySlot).
     readonly property bool isOwned:
         !!detailsRoot.gameData && detailsRoot.gameData.matched !== false
 
@@ -88,14 +144,13 @@ Popup {
     readonly property string coverSource:
         detailsRoot.gameData ? (detailsRoot.gameData.coverPath || "") : ""
 
-    // IGDB's Steam links are good but not complete, and a game may simply not
-    // be on Steam. A store search is a useful degradation and keeps the button
-    // from changing shape depending on data.
+    // A game with no Steam app id is taken as not on Steam, so an unowned one
+    // gets no Check on Steam button and the pad skips its slot.
+    readonly property bool hasPlaySlot: detailsRoot.isOwned || detailsRoot.steamAppId > 0
+    readonly property int firstAction:
+        detailsRoot.hasPlaySlot ? detailsRoot.actionPlay : detailsRoot.actionFavorite
     readonly property string steamUrl:
-        detailsRoot.steamAppId > 0
-            ? "https://store.steampowered.com/app/" + detailsRoot.steamAppId + "/"
-            : "https://store.steampowered.com/search/?term="
-              + encodeURIComponent(detailsRoot.gameData ? detailsRoot.gameData.name : "")
+        "https://store.steampowered.com/app/" + detailsRoot.steamAppId + "/"
 
     // ── Uninstall confirm step ───────────────────────────────────────────────
     // Steam games hand off to Steam, which prompts on its own. A local game is
@@ -123,6 +178,18 @@ Popup {
             detailsRoot.api.quitGame(detailsRoot.playName)
         else if (!detailsRoot.gameLaunching)
             detailsRoot.api.launchGameFrom(detailsRoot.playName, detailsRoot.launchOrigin)
+    }
+
+    // Click and pad both come through here, so adding plays the heart-box
+    // drop either way -- and only then, never when a page opens on a game
+    // that is already saved. Removing just shows the box open again.
+    function toggleWishlist() {
+        if (!detailsRoot.gameData || !detailsRoot.api) return
+        const adding = !detailsRoot.isWishlisted
+        detailsRoot.api.toggleWishlist(detailsRoot.gameData.name)
+        detailsRoot.wishlistRevision++
+        if (adding)
+            wishlistButton.playHeartBox()
     }
 
     function requestUninstall() {
@@ -185,8 +252,11 @@ Popup {
         const typed = titleEdit.text.trim()
         if (typed === detailsRoot.gameData.name) return
         const installDir = detailsRoot.gameData.installDir
-        if (detailsRoot.api.renameGame(installDir, typed))
+        if (detailsRoot.api.renameGame(installDir, typed)) {
             detailsRoot.followRename(installDir)
+            // IGDB is searched by the new name from now on.
+            detailsRoot.loadDetails()
+        }
     }
 
     function beginPlaytimeEdit() {
@@ -253,10 +323,12 @@ Popup {
             detailsRoot.cancelPlaytime()
             return true
         }
-        if (!detailsRoot.uninstallArmed)
-            return false
-        detailsRoot.cancelUninstall()
-        return true
+        if (detailsRoot.uninstallArmed) {
+            detailsRoot.cancelUninstall()
+            return true
+        }
+        // Then an open screenshot or trailer.
+        return pageMedia.handleBack()
     }
 
     function navigate(direction) {
@@ -276,19 +348,31 @@ Popup {
                     : detailsRoot.armedDelete
             return
         }
+        // A lightbox open: left/right step through it, nothing else moves.
+        if (pageMedia.navigate(direction))
+            return
         // Every action sits in one row now, so up/down scroll the page the way
         // the Discover page does; left/right walk the row.
         if (direction === "up" || direction === "down") {
+            // Down with nothing left to scroll unfolds SHOW MORE, so the pad
+            // reaches the folded sections without a stop of its own.
+            if (direction === "down" && !detailsRoot.metadataExpanded
+                && body.contentY >= body.contentHeight - body.height - 1) {
+                detailsRoot.metadataExpanded = true
+                return
+            }
             detailsRoot.scrollBy(direction === "down" ? 240 : -240)
             return
         }
         if (detailsRoot.focusedAction < 0) {
-            detailsRoot.focusedAction = detailsRoot.actionPlay
+            detailsRoot.focusedAction = detailsRoot.firstAction
             return
         }
         const step = direction === "right" ? 1 : -1
-        detailsRoot.focusedAction =
-            (detailsRoot.focusedAction + step + detailsRoot.actionCount) % detailsRoot.actionCount
+        let next = (detailsRoot.focusedAction + step + detailsRoot.actionCount) % detailsRoot.actionCount
+        if (next === detailsRoot.actionPlay && !detailsRoot.hasPlaySlot)
+            next = (next + step + detailsRoot.actionCount) % detailsRoot.actionCount
+        detailsRoot.focusedAction = next
     }
 
     function activateFocusedAction() {
@@ -303,12 +387,16 @@ Popup {
                 detailsRoot.armedChoice = detailsRoot.armedCancel
             return
         }
+        if (pageMedia.activate())
+            return
         switch (detailsRoot.focusedAction) {
         case detailsRoot.actionPlay:
             if (detailsRoot.isOwned)
                 detailsRoot.playOrQuit()
-            else
+            else if (detailsRoot.hasPlaySlot)
                 Qt.openUrlExternally(detailsRoot.steamUrl)
+            else
+                detailsRoot.focusedAction = detailsRoot.firstAction
             break
         case detailsRoot.actionFavorite:
             detailsRoot.api.updatePreference(detailsRoot.gameData.name, 1.0)
@@ -317,10 +405,10 @@ Popup {
             if (detailsRoot.isOwned)
                 detailsRoot.requestUninstall()
             else
-                detailsRoot.api.toggleWishlist(detailsRoot.gameData.name)
+                detailsRoot.toggleWishlist()
             break
         default:
-            detailsRoot.focusedAction = detailsRoot.actionPlay
+            detailsRoot.focusedAction = detailsRoot.firstAction
         }
     }
 
@@ -436,10 +524,32 @@ Popup {
     }
 
     // Never carry an armed confirm across games or across an open/close cycle.
+    // Before the entrance, so a hover while the page slides in still counts
+    // as the visit's one sweep.
+    onAboutToShow: {
+        aboutSection.rearmSheen()
+        factsSection.rearmSheen()
+    }
+
     onOpened: {
         detailsRoot.cancelUninstall()
         detailsRoot.cancelRename()
+        pageMedia.closeAll()
+        aboutSection.storyExpanded = false
         body.contentY = 0
+        // Same game reopened: installDir has not changed, so count it again
+        // here -- it may have updated or been patched since.
+        yourGame.askSize()
+        // Every open, not only a new game: another page may have loaded its
+        // own game into the bridge's one details slot since.
+        detailsRoot.loadDetails()
+    }
+
+    // Folded here rather than on open, so the page never animates shut
+    // under its own entrance.
+    onClosed: {
+        pageMedia.closeAll()
+        detailsRoot.metadataExpanded = false
     }
 
     onSelectedGameNameChanged: {
@@ -464,9 +574,18 @@ Popup {
                 detailsRoot.api.ensureMetadata(detailsRoot.gameData.name);
             }
         }
+        // Moved to another game while showing; a closed page loads on open.
+        if (detailsRoot.visible) {
+            pageMedia.closeAll();
+            aboutSection.storyExpanded = false;
+            detailsRoot.metadataExpanded = false;
+            detailsRoot.loadDetails();
+        }
     }
 
-    width: parent.width * 0.9; height: parent.height * 0.9
+    // A trailer gone full screen takes the whole window; see DetailsMedia.qml.
+    width: pageMedia.trailerFullscreen ? parent.width : parent.width * 0.9
+    height: pageMedia.trailerFullscreen ? parent.height : parent.height * 0.9
     x: (parent.width - width) / 2; y: (parent.height - height) / 2
     modal: true; focus: true
     // The launcher shades itself behind the page (ImpactStage.qml); the
@@ -475,15 +594,18 @@ Popup {
     padding: 0
     // While the title or playtime is being edited, Escape belongs to the
     // input (cancel) and a click outside only ends the edit.
+    // A lightbox open, Escape belongs to it (the Shortcut above).
     closePolicy: detailsRoot.editingAny
                  ? Popup.NoAutoClose
-                 : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                 : pageMedia.anyOpen
+                   ? Popup.CloseOnPressOutside
+                   : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {
         color: Theme.bgPanel
-        radius: 20
+        radius: pageMedia.trailerFullscreen ? 0 : 20
         border.color: Theme.borderQuiet
-        border.width: 1
+        border.width: pageMedia.trailerFullscreen ? 0 : 1
     }
 
     // How long the page waits, unseen, before it lands: main.qml sets it to
@@ -515,21 +637,6 @@ Popup {
     // ── Reusable bits ───────────────────────────────────────────────────────
     // The Discover page's own pieces (BrowseDetails.qml), so the two pages
     // read as one design.
-    component Chip: Rectangle {
-        id: chip
-        property string label
-        width: chipText.implicitWidth + 22; height: 26; radius: 13
-        color: Theme.overlayButton
-        border.color: Theme.borderControl
-        Text {
-            id: chipText
-            anchors.centerIn: parent
-            text: chip.label
-            color: Theme.textBody
-            font.pixelSize: 12
-        }
-    }
-
     component SectionTitle: Text {
         color: Theme.textMuted
         font.pixelSize: 13; font.bold: true; font.letterSpacing: 2
@@ -541,6 +648,10 @@ Popup {
         property string glyph
         // Draws HeartIcon in the glyph's place.
         property bool heart: false
+        // Draws HeartBoxIcon in the glyph's place: shut while `active`, and
+        // animated only by playHeartBox(), on the click that sets it.
+        property bool heartBox: false
+        function playHeartBox() { heartBoxIcon.play() }
         property bool active: false
         property bool focused: false
         property color activeColor: Theme.positiveDim
@@ -561,7 +672,9 @@ Popup {
 
         height: 50; radius: 8
         width: actionRow.implicitWidth + 36
-        color: action.active ? action.activeColor
+        // A heart button keeps its own fill when set: the heart turning
+        // activeColor (HeartIcon's bloom) is what says it is on.
+        color: action.active && !action.heart ? action.activeColor
                              : (action.emphasized ? action.hoverColor : action.restColor)
         border.width: action.emphasized ? 3 : 0
         border.color: action.ringColor
@@ -599,7 +712,19 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: action.heart
                 color: action.glyphColor
+                activeColor: action.activeColor
+                active: action.heart && action.active
                 size: 18
+                onPopped: heartBurst.play()
+            }
+            HeartBoxIcon {
+                id: heartBoxIcon
+                anchors.verticalCenter: parent.verticalCenter
+                visible: action.heartBox
+                color: action.glyphColor
+                active: action.heartBox && action.active
+                animateChanges: false
+                size: 30
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -607,6 +732,14 @@ Popup {
                 color: action.labelColor
                 font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
             }
+        }
+
+        // Comic pop lines off the button's top-left corner as the heart
+        // fills -- just outside it, clear of the focus ring.
+        ComicBurst {
+            id: heartBurst
+            x: -4; y: -4
+            z: 2
         }
 
         MouseArea {
@@ -649,6 +782,7 @@ Popup {
                     heroSource: detailsRoot.heroSource
                     logoSource: detailsRoot.logoSource
                     coverSource: detailsRoot.coverSource
+                    artName: detailsRoot.gameData ? (detailsRoot.gameData.name || "") : ""
 
                     // Double-click the title to rename an owned game. The new
                     // name is what IGDB and SteamGridDB are searched by from
@@ -744,7 +878,7 @@ Popup {
                             }
 
                             ActionButton {
-                                visible: !detailsRoot.isOwned
+                                visible: detailsRoot.hasPlaySlot && !detailsRoot.isOwned
                                 // Relative so it survives the module's RESOURCE_PREFIX
                                 // rather than hardcoding it.
                                 iconSource: "assets/steam.png"
@@ -911,6 +1045,44 @@ Popup {
                             }
                         }
 
+                        // Where the game lives, beside the button that takes it
+                        // off. The same marks the Library card carries, picked the
+                        // same way: Steam by source, EA and Riot by flag, and
+                        // anything else is a local install.
+                        Item {
+                            id: sourceMark
+                            anchors {
+                                right: uninstallButton.left; rightMargin: 16
+                                verticalCenter: parent.verticalCenter
+                            }
+                            visible: uninstallButton.visible
+                            width: 28; height: 28
+
+                            readonly property bool fromSteam:
+                                !!detailsRoot.gameData && detailsRoot.gameData.source === "Steam"
+                            readonly property bool fromEa:
+                                !!detailsRoot.gameData && detailsRoot.gameData.isEa === true
+                            readonly property bool fromRiot:
+                                !!detailsRoot.gameData && detailsRoot.gameData.isRiot === true
+
+                            // Decoded at the drawn size, as on the card: the
+                            // assets are 256-1000px and alias badly handed over whole.
+                            Image {
+                                anchors.fill: parent
+                                source: sourceMark.fromSteam ? "assets/steam.png"
+                                      : sourceMark.fromEa ? "assets/ea.png"
+                                      : sourceMark.fromRiot ? "assets/riot.png"
+                                      : "assets/local.png"
+                                sourceSize.width: 28
+                                sourceSize.height: 28
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                // local.png is white on transparent; dimmed like the card's.
+                                opacity: sourceMark.fromSteam || sourceMark.fromEa
+                                         || sourceMark.fromRiot ? 1.0 : 0.7
+                            }
+                        }
+
                         // Steam games hand off to Steam; a local one arms the confirm.
                         ActionButton {
                             id: uninstallButton
@@ -932,15 +1104,11 @@ Popup {
                             id: wishlistButton
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             visible: !detailsRoot.isOwned
-                            glyph: "\u{1F6D2}"
+                            heartBox: true
                             label: detailsRoot.isWishlisted ? "WISHLISTED" : "ADD TO WISHLIST"
                             active: detailsRoot.isWishlisted
                             focused: detailsRoot.focusedAction === detailsRoot.actionUninstall
-                            onTriggered: {
-                                if (!detailsRoot.gameData) return
-                                detailsRoot.api.toggleWishlist(detailsRoot.gameData.name)
-                                detailsRoot.wishlistRevision++
-                            }
+                            onTriggered: detailsRoot.toggleWishlist()
                         }
                     }
 
@@ -998,7 +1166,7 @@ Popup {
                                     .map(function (part) { return part.trim() })
                                     .filter(function (part) { return part !== "" })
                             }
-                            delegate: Chip {
+                            delegate: GlassChip {
                                 required property string modelData
                                 label: modelData
                             }
@@ -1012,6 +1180,37 @@ Popup {
                         width: parent.width
                         spacing: 14
                         visible: detailsRoot.isOwned
+
+                        // The install's size, counted by the bridge off the UI
+                        // thread. -1 until the first answer; a reopen shows the
+                        // last answer at once and swaps in the fresh one.
+                        property double sizeBytes: -1
+                        property bool sizeCounting: false
+
+                        function askSize() {
+                            yourGame.sizeBytes = -1
+                            yourGame.sizeCounting = false
+                            if (!detailsRoot.api || pathBox.installDir === "")
+                                return
+                            yourGame.sizeBytes = detailsRoot.api.requestInstallSize(pathBox.installDir)
+                            yourGame.sizeCounting = true
+                        }
+
+                        function formatSize(bytes) {
+                            const units = ["B", "KB", "MB", "GB", "TB"]
+                            let v = bytes, i = 0
+                            while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+                            return (i === 0 ? String(v) : v.toFixed(v >= 100 ? 0 : 1)) + " " + units[i]
+                        }
+
+                        Connections {
+                            target: detailsRoot.api
+                            function onInstallSizeReady(installDir, bytes) {
+                                if (installDir !== pathBox.installDir) return
+                                yourGame.sizeCounting = false
+                                yourGame.sizeBytes = bytes
+                            }
+                        }
 
                         SectionTitle { text: "GAME PATH" }
 
@@ -1031,6 +1230,19 @@ Popup {
                             font.pixelSize: 14
                         }
 
+                        // Installed under a Steam Family member's licence: say whose.
+                        Text {
+                            visible: !!detailsRoot.gameData && detailsRoot.gameData.familyShared === true
+                            text: {
+                                if (!detailsRoot.gameData || !detailsRoot.api) return ""
+                                const name = detailsRoot.api.familyMembers[detailsRoot.gameData.sharedById || ""]
+                                return name ? "Shared by " + name + " through Steam Family"
+                                            : "Shared through Steam Family"
+                            }
+                            color: Theme.steamAccent
+                            font.pixelSize: 14
+                        }
+
                         Rectangle {
                             id: pathBox
                             // Unowned discovery picks carry no install path at all,
@@ -1039,9 +1251,10 @@ Popup {
                                 detailsRoot.gameData && detailsRoot.gameData.installDir
                                     ? detailsRoot.gameData.installDir : ""
 
-                            // Local games get the split folder / dropdown segment; the
+                            // Local games get the folder + dropdown button; the
                             // exe is ours to choose only when we found it ourselves.
                             readonly property bool isLocal: detailsRoot.isLocalGame && pathBox.installDir !== ""
+                            onInstallDirChanged: yourGame.askSize()
 
                             // Folder actions belong to the Library tab only; opened from
                             // Favorites, Played, Recommendations or Wishlist the box is a
@@ -1056,6 +1269,12 @@ Popup {
                                 return p.substring(cut + 1)
                             }
 
+                            // Room kept clear on the right for whichever folder
+                            // buttons are showing.
+                            readonly property real actionsWidth:
+                                localActions.visible ? localActions.width + 24
+                                : openFolderButton.visible ? openFolderButton.width + 24 : 20
+
                             width: Math.min(parent.width, 700); height: 55; color: Theme.bgRaised; radius: 8; border.color: Theme.borderQuiet
                             Text {
                                 anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 20 }
@@ -1064,43 +1283,51 @@ Popup {
                                       : (detailsRoot.isOwned ? "Unknown Path" : "Not installed")
                                 color: Theme.textSecondary; font.pixelSize: 15; font.italic: true
                                 elide: Text.ElideMiddle
-                                // Stop short of the buttons so the path never runs under them.
-                                width: pathBox.width - 20
-                                       - (localActions.visible ? localActions.width + 12
-                                          : openFolderButton.visible ? openFolderButton.width + 24 : 20)
+                                // Stop short of the size and the buttons so the
+                                // path never runs under them.
+                                width: pathBox.width - 20 - pathBox.actionsWidth
+                                       - (sizeLabel.visible ? sizeLabel.implicitWidth + 16 : 0)
                             }
 
-                            // ── Local: full-height folder | chevron segment ──────────
-                            Item {
-                                id: localActions
-                                visible: pathBox.isLocal && pathBox.inLibrary
-                                // Inset by the border so the box's outline stays unbroken.
-                                anchors { top: parent.top; bottom: parent.bottom; right: parent.right; margins: 1 }
-                                width: 76   // folder 48 + 2px of rules, arrow gets the rest (~26)
+                            // Size on disk, right-aligned beside the buttons.
+                            Text {
+                                id: sizeLabel
+                                anchors { right: parent.right; rightMargin: pathBox.actionsWidth
+                                          verticalCenter: parent.verticalCenter }
+                                visible: pathBox.installDir !== ""
+                                         && (yourGame.sizeBytes >= 0 || yourGame.sizeCounting)
+                                text: yourGame.sizeBytes >= 0
+                                      ? yourGame.formatSize(yourGame.sizeBytes)
+                                      : "Calculating…"
+                                color: Theme.textMuted
+                                font.pixelSize: 14
+                            }
 
-                                // Full-height rule that sets the segment off from the path.
-                                Rectangle {
-                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                    width: 1; color: Theme.borderQuiet
-                                }
+                            // ── Local: one rounded button, folder | chevron ─────────
+                            // A single outlined split button. The folder half opens
+                            // Explorer and the chevron half the menu, with a divider
+                            // between them; hovering either lights the whole button,
+                            // and only the icon under the cursor turns white.
+                            Rectangle {
+                                id: localActions
+                                readonly property bool lit: folderZoneArea.containsMouse || chevronZone.lit
+                                visible: pathBox.isLocal && pathBox.inLibrary
+                                anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 10 }
+                                // Hugs the icons: ~7px of padding on every side.
+                                width: 52; height: 30; radius: 6
+                                color: localActions.lit ? Theme.bgEmphasis : "transparent"
+                                border.width: 1
+                                border.color: localActions.lit ? Theme.borderStrong : Theme.borderQuiet
+                                Behavior on color { ColorAnimation { duration: 150 } }
+                                Behavior on border.color { ColorAnimation { duration: 150 } }
 
                                 Item {
                                     id: folderZone
-                                    anchors { left: parent.left; leftMargin: 1; top: parent.top; bottom: parent.bottom }
-                                    width: 48
-
-                                    // Darker than the box, so the zone reads as pressed in.
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        color: Theme.bgSunken
-                                        opacity: folderZoneArea.containsMouse ? 1 : 0
-                                        Behavior on opacity { NumberAnimation { duration: 150 } }
-                                    }
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: String.fromCharCode(0xE8B7)
-                                        font.family: detailsRoot.iconFont
-                                        font.pixelSize: 16
+                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                    width: 30
+                                    FolderIcon {
+                                        anchors { left: parent.left; leftMargin: 7; verticalCenter: parent.verticalCenter }
+                                        size: 20
                                         color: folderZoneArea.containsMouse ? Theme.textPrimary : Theme.textMuted
                                         Behavior on color { ColorAnimation { duration: 150 } }
                                     }
@@ -1116,31 +1343,21 @@ Popup {
                                     ToolTip.text: "Open in Explorer"
                                 }
 
-                                // Faint hairline between the two halves of the split button.
+                                // Full-height divider between the two halves, in the
+                                // outline's colour so it brightens with it on hover.
                                 Rectangle {
-                                    anchors { left: folderZone.right; verticalCenter: parent.verticalCenter }
-                                    width: 1; height: parent.height * 0.6
-                                    color: Theme.borderQuiet
+                                    id: splitRule
+                                    anchors { left: folderZone.right; top: parent.top; bottom: parent.bottom
+                                              topMargin: 1; bottomMargin: 1 }
+                                    width: 1
+                                    color: localActions.border.color
                                 }
 
                                 Item {
                                     id: chevronZone
                                     readonly property bool lit: chevronArea.containsMouse || exeMenu.shown
-                                    anchors { left: folderZone.right; leftMargin: 1; right: parent.right
+                                    anchors { left: splitRule.right; right: parent.right
                                               top: parent.top; bottom: parent.bottom }
-
-                                    // Rounded on the right to follow the box's corner,
-                                    // squared on the left where it meets the hairline.
-                                    Item {
-                                        anchors.fill: parent
-                                        opacity: chevronZone.lit ? 1 : 0
-                                        Behavior on opacity { NumberAnimation { duration: 150 } }
-                                        Rectangle { anchors.fill: parent; radius: 7; color: Theme.bgSunken }
-                                        Rectangle {
-                                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                            width: parent.width / 2; color: Theme.bgSunken
-                                        }
-                                    }
                                     Text {
                                         anchors.centerIn: parent
                                         text: String.fromCharCode(0xE70D)
@@ -1167,7 +1384,12 @@ Popup {
                                 // True from the moment it starts opening until it starts
                                 // closing, so the chevron turns with the menu, not after.
                                 property bool shown: false
-                                onAboutToShow: exeMenu.shown = true
+                                property point backdropAt: Qt.point(0, 0)
+                                onAboutToShow: {
+                                    exeMenu.shown = true
+                                    // Where the menu sits on the page, for the frosted backdrop's capture.
+                                    exeMenu.backdropAt = pathBox.mapToItem(detailsRoot.contentItem, exeMenu.x, exeMenu.y)
+                                }
                                 onAboutToHide: exeMenu.shown = false
 
                                 x: pathBox.width - exeMenu.width
@@ -1195,11 +1417,69 @@ Popup {
                                     }
                                 }
 
-                                background: Rectangle {
-                                    color: Theme.bgSurface
-                                    radius: 10
-                                    border.color: Theme.borderControl
-                                    border.width: 1
+                                // Frosted glass, the same recipe as TileMenu: the page under the
+                                // menu, blurred, with a light tint so the row has something to sit
+                                // on. The capture reaches a blur radius past every edge (a blur's rim
+                                // samples beyond what it blurs) and is cut back to the rounded shape.
+                                background: Item {
+                                    id: exeMenuGlass
+                                    readonly property real pad: exeMenuBlur.blurMax
+
+                                    Rectangle {
+                                        id: exeMenuMask
+                                        anchors.fill: parent
+                                        radius: 10
+                                        visible: false
+                                        layer.enabled: true
+                                    }
+
+                                    Item {
+                                        anchors.fill: parent
+                                        layer.enabled: true
+                                        layer.effect: MultiEffect {
+                                            maskEnabled: true
+                                            maskSource: exeMenuMask
+                                        }
+
+                                        // The page's own fill: the capture is of its content only, so
+                                        // without this the sharp page would show through the blur.
+                                        Rectangle { anchors.fill: parent; color: Theme.bgPanel }
+
+                                        ShaderEffectSource {
+                                            id: exeMenuSource
+                                            x: -exeMenuGlass.pad; y: -exeMenuGlass.pad
+                                            width: exeMenuGlass.width + 2 * exeMenuGlass.pad
+                                            height: exeMenuGlass.height + 2 * exeMenuGlass.pad
+                                            visible: false
+                                            sourceItem: detailsRoot.contentItem
+                                            sourceRect: Qt.rect(exeMenu.backdropAt.x - exeMenuGlass.pad,
+                                                                exeMenu.backdropAt.y - exeMenuGlass.pad,
+                                                                exeMenuSource.width, exeMenuSource.height)
+                                            live: exeMenu.visible
+                                        }
+                                        MultiEffect {
+                                            id: exeMenuBlur
+                                            anchors.fill: exeMenuSource
+                                            source: exeMenuSource
+                                            autoPaddingEnabled: false
+                                            blurEnabled: true
+                                            blur: 0.8
+                                            blurMax: 16
+                                        }
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: Qt.alpha(Theme.bgSurface, 0.45)
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 10
+                                        color: "transparent"
+                                        border.color: Theme.borderControl
+                                        border.width: 1
+                                    }
                                 }
 
                                 contentItem: Column {
@@ -1208,7 +1488,7 @@ Popup {
                                         width: exeMenu.availableWidth
                                         height: 52
                                         radius: 6
-                                        color: changeExeArea.containsMouse ? Theme.bgActive : "transparent"
+                                        color: changeExeArea.containsMouse ? Qt.alpha(Theme.bgActive, 0.7) : "transparent"
                                         Behavior on color { ColorAnimation { duration: 120 } }
 
                                         Row {
@@ -1283,11 +1563,9 @@ Popup {
                                 Behavior on color { ColorAnimation { duration: 150 } }
                                 Behavior on border.color { ColorAnimation { duration: 150 } }
 
-                                Text {
+                                FolderIcon {
                                     anchors.centerIn: parent
-                                    text: String.fromCharCode(0xE8B7)   // folder
-                                    font.family: detailsRoot.iconFont
-                                    font.pixelSize: 16
+                                    size: 20
                                     color: openFolderArea.containsMouse ? Theme.textPrimary : Theme.textMuted
                                     Behavior on color { ColorAnimation { duration: 150 } }
                                 }
@@ -1305,60 +1583,205 @@ Popup {
                         }
                     }
 
-                    // Details
-                    Column {
+                    // ── SHOW MORE ──────────────────────────────────────────
+                    // A white rule across the page with the button on its
+                    // middle. Everything IGDB and Steam know about the game
+                    // folds away below it.
+                    Item {
+                        id: moreDivider
                         width: parent.width
-                        spacing: 14
-                        visible: factsFlow.facts.length > 0
+                        // Room above and below the pill for its shadow.
+                        height: moreButton.height + 24
 
-                        SectionTitle { text: "DETAILS" }
-
-                        Flow {
-                            id: factsFlow
+                        // The rule. Fades out over its last few percent at
+                        // each end rather than stopping square.
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
                             width: parent.width
-                            spacing: 0
+                            height: 2
+                            radius: 1
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0;  color: "#00FFFFFF" }
+                                GradientStop { position: 0.06; color: "#E6FFFFFF" }
+                                GradientStop { position: 0.94; color: "#E6FFFFFF" }
+                                GradientStop { position: 1.0;  color: "#00FFFFFF" }
+                            }
+                        }
 
-                            // Placeholders the bridge fills a missing field with
-                            // are left out rather than printed.
-                            readonly property var facts: {
-                                const row = detailsRoot.gameData
-                                const field = function (key) {
-                                    const value = row ? row[key] : undefined
-                                    return (value && value !== "Unknown" && value !== "N/A") ? String(value) : ""
+                        Item {
+                            id: moreButton
+                            readonly property bool hovered: moreArea.containsMouse && detailsRoot.mouseInControl
+
+                            anchors.centerIn: parent
+                            width: moreRow.implicitWidth + 44
+                            height: 40
+                            scale: moreArea.pressed ? 0.97 : (moreButton.hovered ? 1.05 : 1.0)
+                            Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutQuart } }
+
+                            // The pill: white, shading to a cool grey at the
+                            // bottom, lit a touch brighter on hover, and lifted
+                            // off the rule by a soft drop shadow.
+                            Rectangle {
+                                id: morePill
+                                anchors.fill: parent
+                                radius: height / 2
+                                border.width: 1
+                                border.color: "#FFFFFF"
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: "#FFFFFF" }
+                                    GradientStop {
+                                        position: 1.0
+                                        color: moreButton.hovered ? "#E9ECF1" : "#CDD2DA"
+                                    }
                                 }
-                                return [
-                                    ["Developer", field("developer")],
-                                    ["Genres", field("genres")],
-                                    ["Rating", row && row.rating > 0 ? row.rating.toFixed(1) + " / 100" : ""],
-                                    ["Time to beat", field("timeToBeat")],
-                                    ["Source", field("source")]
-                                ].filter(function (fact) { return fact[1] !== "" })
+                                layer.enabled: true
+                                layer.effect: MultiEffect {
+                                    shadowEnabled: true
+                                    shadowColor: "#B3000000"
+                                    shadowBlur: moreButton.hovered ? 1.0 : 0.7
+                                    shadowVerticalOffset: moreButton.hovered ? 6 : 4
+                                    shadowHorizontalOffset: 0
+                                    autoPaddingEnabled: true
+                                }
                             }
 
-                            Repeater {
-                                model: factsFlow.facts
-                                delegate: Row {
-                                    id: factRow
-                                    required property var modelData
-                                    width: factsFlow.width >= 900 ? factsFlow.width / 2 : factsFlow.width
-                                    height: Math.max(factValue.implicitHeight, 22) + 14
-                                    spacing: 16
+                            Row {
+                                id: moreRow
+                                anchors.centerIn: parent
+                                spacing: 10
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: detailsRoot.metadataExpanded ? "SHOW LESS" : "SHOW MORE"
+                                    color: "#15181E"
+                                    font.pixelSize: 12; font.bold: true; font.letterSpacing: 1.5
+                                }
+
+                                // The arrow flips over as the sections open
+                                // and fold, and nods toward where it will take
+                                // you while the pointer is on the button.
+                                Item {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14; height: 14
 
                                     Text {
-                                        width: 140
-                                        text: factRow.modelData[0]
-                                        color: Theme.textMuted
-                                        font.pixelSize: 14
-                                    }
-                                    Text {
-                                        id: factValue
-                                        width: factRow.width - 176
-                                        text: factRow.modelData[1]
-                                        color: Theme.textBody
-                                        font.pixelSize: 14
-                                        wrapMode: Text.WordWrap
+                                        id: moreArrow
+                                        anchors.centerIn: parent
+                                        text: String.fromCharCode(0xE70D)   // chevron down
+                                        font.family: detailsRoot.iconFont
+                                        font.pixelSize: 12
+                                        color: "#15181E"
+                                        rotation: detailsRoot.metadataExpanded ? 180 : 0
+                                        Behavior on rotation {
+                                            NumberAnimation { duration: 380; easing.type: Easing.OutBack }
+                                        }
+
+                                        property real nod: 0
+                                        transform: Translate {
+                                            y: detailsRoot.metadataExpanded ? -moreArrow.nod : moreArrow.nod
+                                        }
+                                        SequentialAnimation on nod {
+                                            running: moreButton.hovered
+                                            loops: Animation.Infinite
+                                            alwaysRunToEnd: true
+                                            NumberAnimation { from: 0; to: 3; duration: 260; easing.type: Easing.OutQuad }
+                                            NumberAnimation { from: 3; to: 0; duration: 260; easing.type: Easing.InQuad }
+                                            PauseAnimation { duration: 180 }
+                                        }
                                     }
                                 }
+                            }
+
+                            MouseArea {
+                                id: moreArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: detailsRoot.metadataExpanded = !detailsRoot.metadataExpanded
+                            }
+                        }
+                    }
+
+                    // The folded sections. The height runs between nothing and
+                    // the column's own, clipped, so they slide open under the
+                    // rule; out of the layout entirely while shut, so the
+                    // page's spacing leaves no gap below the button.
+                    //
+                    // Wider than the column by popRoom on each side: the
+                    // trailer and screenshot rows let a hovered card grow past
+                    // their edges, which a clip at the column's own width
+                    // would cut off.
+                    Item {
+                        id: moreSections
+                        readonly property int popRoom: 16
+                        x: -moreSections.popRoom
+                        width: parent.width + 2 * moreSections.popRoom
+                        height: detailsRoot.metadataExpanded ? moreColumn.implicitHeight : 0
+                        visible: height > 0
+                        clip: true
+                        opacity: detailsRoot.metadataExpanded ? 1.0 : 0.0
+                        Behavior on height { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
+                        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+                        Column {
+                            id: moreColumn
+                            x: moreSections.popRoom
+                            width: parent.width - 2 * moreSections.popRoom
+                            spacing: 40
+
+                            // About -- IGDB's, so it waits for the answer.
+                            AboutSection {
+                                id: aboutSection
+                                width: parent.width
+                                details: detailsRoot.details
+                                visible: !detailsRoot.loading && aboutSection.hasContent
+                                opacity: detailsRoot.revealAt(0)
+                                transform: Translate { y: 16 * (1 - detailsRoot.revealAt(0)) }
+                            }
+
+                            // Details. The library row answers wherever IGDB has
+                            // nothing, so this shows straight away and fills in.
+                            FactsSection {
+                                id: factsSection
+                                width: parent.width
+                                details: detailsRoot.details
+                                row: detailsRoot.gameData
+                                visible: factsSection.facts.length > 0
+                            }
+
+                            // Trailers
+                            TrailerStrip {
+                                width: parent.width
+                                trailers: pageMedia.trailers
+                                mouseInControl: detailsRoot.mouseInControl
+                                visible: !detailsRoot.loading && pageMedia.trailers.length > 0
+                                opacity: detailsRoot.revealAt(1)
+                                transform: Translate { y: 16 * (1 - detailsRoot.revealAt(1)) }
+                                onPicked: (index) => pageMedia.openTrailer(index)
+                            }
+
+                            // Screenshots
+                            ScreenshotStrip {
+                                width: parent.width
+                                screenshots: pageMedia.screenshots
+                                mouseInControl: detailsRoot.mouseInControl
+                                visible: !detailsRoot.loading && pageMedia.screenshots.length > 0
+                                opacity: detailsRoot.revealAt(2)
+                                transform: Translate { y: 16 * (1 - detailsRoot.revealAt(2)) }
+                                onPicked: (index) => pageMedia.openScreenshot(index)
+                            }
+
+                            // Reviews. Steam's off the library's own app id, so a
+                            // Steam game has them even when IGDB has no answer.
+                            ReviewsSection {
+                                width: parent.width
+                                api: detailsRoot.api
+                                details: detailsRoot.details
+                                reviews: detailsRoot.reviews
+                                visible: !detailsRoot.loading
+                                opacity: detailsRoot.revealAt(3)
+                                transform: Translate { y: 16 * (1 - detailsRoot.revealAt(3)) }
                             }
                         }
                     }
@@ -1387,6 +1810,12 @@ Popup {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: parent.radius
                 color: parent.color
+            }
+
+            // The banner, blurred and tinted, as a translucent pane.
+            BannerGlass {
+                source: heroBanner.glassSource
+                radius: stickyHeader.radius
             }
 
             Rectangle {
@@ -1447,6 +1876,19 @@ Popup {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: detailsRoot.close()
             }
+        }
+
+        // ── Lightboxes ──────────────────────────────────────────────────────
+        // Over everything, CLOSE included; see DetailsMedia.qml.
+        ScreenshotLightbox {
+            anchors.fill: parent
+            media: pageMedia
+        }
+        TrailerLightbox {
+            anchors.fill: parent
+            media: pageMedia
+            api: detailsRoot.api
+            pageVisible: detailsRoot.visible
         }
     }
 }

@@ -16,14 +16,15 @@ on a rank-<=1 matrix. See the plan's "Decision: drop collaborative filtering".
 
 import sys
 
-import pandas as pd
-
-from db import get_connection
 from model import fit_vectorizer, save_vectorizer, build_documents
+from recommend import load_frames
 
-conn = get_connection()
-games = pd.read_sql("SELECT * FROM games", conn)
-conn.close()
+# Through recommend.load_frames() rather than a raw SELECT, so the corpus is
+# the one the launcher fits on -- PC games only, whatever platforms are ticked
+# in Settings (console rows are transformed into that space, never fitted). A
+# raw SELECT would fit on console rows from an all-platforms catalog and write
+# a cache recommend.py then rejects on its documents hash.
+games, _ = load_frames()
 
 documents = build_documents(games)
 

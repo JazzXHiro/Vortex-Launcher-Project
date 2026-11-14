@@ -46,7 +46,8 @@ except Exception:  # pragma: no cover - depends on the install, not the code
 # CREATE TABLE for `games` -- a column missing here comes back as a raw JSON
 # string, and _labels() would then split it on commas into garbage tokens
 # rather than failing loudly.
-ARRAY_COLUMNS = frozenset({"genres", "tags", "themes", "game_modes", "keywords"})
+ARRAY_COLUMNS = frozenset({"genres", "tags", "themes", "game_modes", "keywords",
+                           "platforms", "steam_tags"})
 
 # Columns the v2 schema declared TIMESTAMP. psycopg2 returned real datetime
 # objects for these and callers rely on it -- interest.recency_weight() does
@@ -177,6 +178,23 @@ def _migrate(conn):
     if "synthetic" not in columns:
         conn.execute(
             "ALTER TABLE sessions ADD COLUMN synthetic INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+
+    # The platform picker's on_pc/platforms, NULL on existing rows -- which
+    # every reader treats as "PC", true of every catalog fetched before them.
+    # The Steam columns: review numbers and tags from steam_store.py, and which
+    # admission rule let a catalog row in. All NULL on existing rows -- "never
+    # asked Steam" and "admitted by IGDB", which is what they were.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(games)")}
+    added = False
+    for name, sql_type in (("on_pc", "INTEGER"), ("platforms", "TEXT"),
+                           ("steam_reviews", "INTEGER"), ("steam_positive", "INTEGER"),
+                           ("steam_label", "TEXT"), ("steam_tags", "TEXT"),
+                           ("steam_checked_at", "TEXT"), ("admitted_by", "TEXT")):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE games ADD COLUMN {name} {sql_type}")
+            added = True
+    if added:
         conn.commit()
 
 

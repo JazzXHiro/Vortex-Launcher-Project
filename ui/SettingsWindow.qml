@@ -11,9 +11,20 @@ Popup {
     id: settingsRoot
 
     property var api: vortexApi
-    readonly property var sections: ["General", "Directories", "Removed games", "Recommendations", "Connections"]
+    readonly property var sections: ["General", "UI", "Directories", "Removed games", "Recommendations", "Connections"]
     property string activeSection: "General"
     property string statusMessage: ""
+
+    // The card size the slider on the UI page is showing while it is held, or
+    // -1. main.qml sizes the cards from this during the drag, and only the
+    // release is handed to the bridge and written to settings.json.
+    property real cardScalePreview: -1
+
+    // While that slider is held the whole panel drops to translucent white
+    // outlines -- no fills, no text -- so the cards resizing behind it stay in
+    // view. Only the UI page can be showing then, so only it and the frame
+    // around it need a ghost look.
+    readonly property bool ghosted: cardSizeSlider.pressed
 
     // Mood ids match scoring.MOOD_LABELS / MOOD_NAMES in analytics/scoring.py
     // and the picker cards in main.qml. The names are user-visible in both
@@ -100,11 +111,19 @@ Popup {
         if (settingsRoot.api) settingsRoot.api.refreshLocalDirectories();
     }
 
+    // Basic's own modal dim, made explicit so it can clear while ghosted.
+    Overlay.modal: Rectangle {
+        color: settingsRoot.ghosted ? "transparent" : Theme.dim
+        Behavior on color { ColorAnimation { duration: 150 } }
+    }
+
     background: Rectangle {
-        color: Theme.bgPanel
+        color: settingsRoot.ghosted ? "transparent" : Theme.bgPanel
         radius: 20
-        border.color: Theme.borderQuiet
+        border.color: settingsRoot.ghosted ? Theme.ghostLine : Theme.borderQuiet
         border.width: 1
+        Behavior on color { ColorAnimation { duration: 150 } }
+        Behavior on border.color { ColorAnimation { duration: 150 } }
     }
 
     contentItem: RowLayout {
@@ -115,8 +134,9 @@ Popup {
             id: sidebar
             Layout.preferredWidth: 230
             Layout.fillHeight: true
-            color: Theme.bgSunken
+            color: settingsRoot.ghosted ? "transparent" : Theme.bgSunken
             radius: 20
+            Behavior on color { ColorAnimation { duration: 150 } }
 
             // Square off the inner edge so only the outer corners stay rounded.
             Rectangle {
@@ -132,6 +152,8 @@ Popup {
                 Text {
                     text: "SETTINGS"
                     color: Theme.textFaint; font.pixelSize: 12; font.bold: true; font.letterSpacing: 2
+                    opacity: settingsRoot.ghosted ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
                 }
 
                 Column {
@@ -144,24 +166,31 @@ Popup {
                             id: sectionButton
                             required property string modelData
 
+                            readonly property bool active:
+                                settingsRoot.activeSection === sectionButton.modelData
+
                             width: parent.width; height: 40; radius: 8
-                            color: settingsRoot.activeSection === sectionButton.modelData
-                                   ? Theme.bgActive
-                                   : (sectionArea.containsMouse ? Theme.bgRaised : "transparent")
+                            color: settingsRoot.ghosted ? "transparent"
+                                 : sectionButton.active ? Theme.bgActive
+                                 : (sectionArea.containsMouse ? Theme.bgRaised : "transparent")
+                            border.width: settingsRoot.ghosted ? 1 : 0
+                            border.color: sectionButton.active ? Theme.ghostLine : Theme.ghostLineFaint
 
                             Rectangle {
                                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                                 width: 3; height: 20; radius: 2
-                                color: Theme.accent
-                                visible: settingsRoot.activeSection === sectionButton.modelData
+                                color: settingsRoot.ghosted ? Theme.ghostLine : Theme.accent
+                                visible: sectionButton.active
                             }
 
                             Text {
                                 anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
                                 text: sectionButton.modelData
                                 font.pixelSize: 14
-                                font.bold: settingsRoot.activeSection === sectionButton.modelData
-                                color: settingsRoot.activeSection === sectionButton.modelData ? Theme.textPrimary : Theme.textMuted
+                                font.bold: sectionButton.active
+                                color: sectionButton.active ? Theme.textPrimary : Theme.textMuted
+                                opacity: settingsRoot.ghosted ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: 150 } }
                             }
 
                             MouseArea {
@@ -186,10 +215,15 @@ Popup {
                 anchors { left: parent.left; bottom: parent.bottom; margins: 25 }
                 text: "VORTEX v" + Qt.application.version
                 color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                opacity: settingsRoot.ghosted ? 0 : 1
+                Behavior on opacity { NumberAnimation { duration: 150 } }
             }
         }
 
-        Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Theme.divider }
+        Rectangle {
+            Layout.preferredWidth: 1; Layout.fillHeight: true
+            color: settingsRoot.ghosted ? Theme.ghostLineFaint : Theme.divider
+        }
 
         // ── RIGHT PANE: active section ───────────────────────────────────────
         Item {
@@ -201,8 +235,14 @@ Popup {
                 anchors { top: parent.top; right: parent.right; margins: 20 }
                 z: 5
                 width: 32; height: 32; radius: 8
-                color: closeArea.containsMouse ? Theme.bgEmphasis : "transparent"
-                Text { anchors.centerIn: parent; text: "✕"; color: Theme.textMuted; font.pixelSize: 14 }
+                color: closeArea.containsMouse && !settingsRoot.ghosted ? Theme.bgEmphasis : "transparent"
+                border.width: settingsRoot.ghosted ? 1 : 0
+                border.color: Theme.ghostLineFaint
+                Text {
+                    anchors.centerIn: parent; text: "✕"; color: Theme.textMuted; font.pixelSize: 14
+                    opacity: settingsRoot.ghosted ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                }
                 MouseArea {
                     id: closeArea
                     anchors.fill: parent
@@ -222,6 +262,8 @@ Popup {
                     Layout.rightMargin: 40
                     text: settingsRoot.activeSection
                     color: Theme.textPrimary; font.pixelSize: 24; font.bold: true
+                    opacity: settingsRoot.ghosted ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
                 }
 
                 // One page per entry in `sections`, in the same order.
@@ -288,10 +330,10 @@ Popup {
                                     implicitWidth: 52
                                     implicitHeight: 30
                                     radius: height / 2
-                                    color: trailersMutedSwitch.checked ? Theme.positiveBg : Theme.bgSurface
+                                    color: trailersMutedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
                                     border.width: 1
                                     border.color: trailersMutedSwitch.checked
-                                                  ? Theme.positive
+                                                  ? Theme.switchOn
                                                   : (trailersMutedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
 
                                     Behavior on color { ColorAnimation { duration: 150 } }
@@ -302,7 +344,472 @@ Popup {
                                         radius: height / 2
                                         anchors.verticalCenter: parent.verticalCenter
                                         x: trailersMutedSwitch.checked ? parent.width - width - 4 : 4
-                                        color: trailersMutedSwitch.checked ? Theme.positive : Theme.bgSwitchHandle
+                                        color: trailersMutedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
+
+                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                    }
+                                }
+
+                                contentItem: Item {}
+                            }
+                        }
+
+                        Text {
+                            Layout.topMargin: 10
+                            text: "BACKGROUND"
+                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                        }
+
+                        // Closing the launcher hands over to VortexTray.exe, a
+                        // few-MB process that watches the library and records
+                        // sessions exactly as the launcher does.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 420
+                            spacing: 14
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    text: "Keep tracking in the system tray"
+                                    color: Theme.textBody; font.pixelSize: 14
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "When you close Vortex, a small tray app keeps recording playtime for "
+                                          + "games you start from Steam, shortcuts or other launchers. "
+                                          + "Click its icon to open Vortex again."
+                                    color: Theme.textMuted; font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            Switch {
+                                id: runInTraySwitch
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                Layout.alignment: Qt.AlignTop
+                                padding: 0
+                                implicitWidth: 52
+                                implicitHeight: 30
+
+                                Binding {
+                                    target: runInTraySwitch
+                                    property: "checked"
+                                    value: settingsRoot.api ? settingsRoot.api.runInTray : false
+                                }
+
+                                onToggled: {
+                                    if (settingsRoot.api)
+                                        settingsRoot.api.setRunInTray(runInTraySwitch.checked);
+                                }
+
+                                indicator: Rectangle {
+                                    implicitWidth: 52
+                                    implicitHeight: 30
+                                    radius: height / 2
+                                    color: runInTraySwitch.checked ? Theme.switchOnBg : Theme.bgSurface
+                                    border.width: 1
+                                    border.color: runInTraySwitch.checked
+                                                  ? Theme.switchOn
+                                                  : (runInTraySwitch.hovered ? Theme.borderControl : Theme.borderMuted)
+
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                    Rectangle {
+                                        width: 22; height: 22
+                                        radius: height / 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: runInTraySwitch.checked ? parent.width - width - 4 : 4
+                                        color: runInTraySwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
+
+                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                    }
+                                }
+
+                                contentItem: Item {}
+                            }
+                        }
+
+                        // Only does anything while the tray is on: it starts the
+                        // tray at sign-in, so a reboot does not leave games
+                        // untracked until Vortex has been opened once.
+                        RowLayout {
+                            id: startWithWindowsRow
+                            readonly property bool available: settingsRoot.api ? settingsRoot.api.runInTray : false
+
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 420
+                            spacing: 14
+                            enabled: available
+                            opacity: available ? 1 : 0.4
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    text: "Start with Windows"
+                                    color: Theme.textBody; font.pixelSize: 14
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: startWithWindowsRow.available
+                                          ? "Starts the tray app when you sign in, so games are tracked after a restart "
+                                            + "without opening Vortex first."
+                                          : "Turn on tray tracking first."
+                                    color: Theme.textMuted; font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            Switch {
+                                id: startWithWindowsSwitch
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                Layout.alignment: Qt.AlignTop
+                                padding: 0
+                                implicitWidth: 52
+                                implicitHeight: 30
+
+                                Binding {
+                                    target: startWithWindowsSwitch
+                                    property: "checked"
+                                    value: settingsRoot.api ? settingsRoot.api.startWithWindows : false
+                                }
+
+                                onToggled: {
+                                    if (settingsRoot.api)
+                                        settingsRoot.api.setStartWithWindows(startWithWindowsSwitch.checked);
+                                }
+
+                                indicator: Rectangle {
+                                    implicitWidth: 52
+                                    implicitHeight: 30
+                                    radius: height / 2
+                                    color: startWithWindowsSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
+                                    border.width: 1
+                                    border.color: startWithWindowsSwitch.checked
+                                                  ? Theme.switchOn
+                                                  : (startWithWindowsSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
+
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                    Rectangle {
+                                        width: 22; height: 22
+                                        radius: height / 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: startWithWindowsSwitch.checked ? parent.width - width - 4 : 4
+                                        color: startWithWindowsSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
+
+                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                    }
+                                }
+
+                                contentItem: Item {}
+                            }
+                        }
+
+                        // Holds the rows at the top of the page.
+                        Item { Layout.fillHeight: true }
+                    }
+
+                    // ── PAGE: UI ─────────────────────────────────────────────
+                    ColumnLayout {
+                        spacing: 18
+
+                        Text {
+                            text: "GAME CARDS"
+                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            opacity: settingsRoot.ghosted ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+
+                        // Library, Recommendations, Wishlist and Browse's
+                        // results all follow it; the Browse rails do not. Held,
+                        // it ghosts the panel (see `ghosted`) so the cards can be
+                        // watched resizing, and it is saved once, on release.
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 420
+                            spacing: 3
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Game card size"
+                                    color: Theme.textBody; font.pixelSize: 14
+                                    opacity: settingsRoot.ghosted ? 0 : 1
+                                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                                }
+
+                                // Stays readable while ghosted: it is the one
+                                // thing worth reading mid-drag.
+                                Text {
+                                    text: Math.round(cardSizeSlider.value * 100) + "%"
+                                    color: settingsRoot.ghosted ? Theme.ghostText : Theme.textSecondary
+                                    font.pixelSize: 13; font.bold: true
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "How large the cover art is on Library, Recommendations, Wishlist "
+                                      + "and Browse search results. 100% is the original size."
+                                color: Theme.textMuted; font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                                opacity: settingsRoot.ghosted ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: 150 } }
+                            }
+
+                            Slider {
+                                id: cardSizeSlider
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                Layout.fillWidth: true
+                                Layout.topMargin: 10
+                                implicitHeight: 24
+                                padding: 0
+
+                                // Matches the bridge's clamp. Below 0.7 the PLAY
+                                // strip no longer fits across the cover.
+                                //
+                                // No step: the handle, and the cards with it,
+                                // follow the pointer continuously. The cover
+                                // sizes round to whole pixels on their own.
+                                from: 0.7; to: 1.2
+
+                                // api.cardScale is the source of truth, but
+                                // dragging makes Slider write `value` itself --
+                                // the Binding element again, as on the switches.
+                                // Held off mid-drag, so the commit on release
+                                // cannot snap the handle back first.
+                                Binding {
+                                    target: cardSizeSlider
+                                    property: "value"
+                                    value: settingsRoot.api ? settingsRoot.api.cardScale : 0.85
+                                    when: !cardSizeSlider.pressed
+                                }
+
+                                onMoved: settingsRoot.cardScalePreview = cardSizeSlider.value
+                                onPressedChanged: {
+                                    if (cardSizeSlider.pressed) {
+                                        settingsRoot.cardScalePreview = cardSizeSlider.value;
+                                        return;
+                                    }
+                                    if (settingsRoot.api)
+                                        // Saved as a whole percent, which is
+                                        // also what the readout shows.
+                                        settingsRoot.api.setCardScale(
+                                            Math.round(cardSizeSlider.value * 100) / 100);
+                                    settingsRoot.cardScalePreview = -1;
+                                }
+
+                                background: Rectangle {
+                                    x: cardSizeSlider.leftPadding
+                                    y: cardSizeSlider.topPadding + cardSizeSlider.availableHeight / 2 - height / 2
+                                    width: cardSizeSlider.availableWidth
+                                    height: 6; radius: 3
+                                    color: settingsRoot.ghosted ? "transparent" : Theme.bgSurface
+                                    border.width: 1
+                                    border.color: settingsRoot.ghosted ? Theme.ghostLine : Theme.borderMuted
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                    Rectangle {
+                                        width: cardSizeSlider.visualPosition * parent.width
+                                        height: parent.height; radius: 3
+                                        color: settingsRoot.ghosted ? "transparent" : Theme.accent
+                                        border.width: settingsRoot.ghosted ? 1 : 0
+                                        border.color: Theme.ghostLine
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                    }
+                                }
+
+                                handle: Rectangle {
+                                    x: cardSizeSlider.leftPadding
+                                       + cardSizeSlider.visualPosition * (cardSizeSlider.availableWidth - width)
+                                    y: cardSizeSlider.topPadding + cardSizeSlider.availableHeight / 2 - height / 2
+                                    width: 20; height: 20; radius: 10
+                                    color: settingsRoot.ghosted ? "transparent"
+                                         : (cardSizeSlider.hovered ? Theme.bgPressed : Theme.accent)
+                                    border.width: settingsRoot.ghosted ? 2 : 0
+                                    border.color: Theme.ghostText
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                }
+                            }
+                        }
+
+                        // The name and store mark under the Library, Favorites
+                        // and Played covers. On by default: the art carries the
+                        // card. Played and Favorites keep their caption line.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 420
+                            spacing: 14
+                            opacity: settingsRoot.ghosted ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    text: "Hide game names"
+                                    color: Theme.textBody; font.pixelSize: 14
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Drops the name and store logo below the Library, "
+                                          + "Favorites and Played cards, leaving the cover art."
+                                    color: Theme.textMuted; font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            Switch {
+                                id: hideTitlesSwitch
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                Layout.alignment: Qt.AlignTop
+                                padding: 0
+                                implicitWidth: 52
+                                implicitHeight: 30
+
+                                Binding {
+                                    target: hideTitlesSwitch
+                                    property: "checked"
+                                    value: settingsRoot.api ? settingsRoot.api.hideCardTitles : true
+                                }
+
+                                onToggled: {
+                                    if (settingsRoot.api)
+                                        settingsRoot.api.setHideCardTitles(hideTitlesSwitch.checked);
+                                }
+
+                                indicator: Rectangle {
+                                    implicitWidth: 52
+                                    implicitHeight: 30
+                                    radius: height / 2
+                                    color: hideTitlesSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
+                                    border.width: 1
+                                    border.color: hideTitlesSwitch.checked
+                                                  ? Theme.switchOn
+                                                  : (hideTitlesSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
+
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                    Rectangle {
+                                        width: 22; height: 22
+                                        radius: height / 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: hideTitlesSwitch.checked ? parent.width - width - 4 : 4
+                                        color: hideTitlesSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
+
+                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                    }
+                                }
+
+                                contentItem: Item {}
+                            }
+                        }
+
+                        Text {
+                            Layout.topMargin: 12
+                            text: "BROWSE"
+                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            opacity: settingsRoot.ghosted ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+
+                        // The Upcoming rail's interest floor. On by default:
+                        // without it the rail fills with tomorrow's placeholders.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 420
+                            spacing: 14
+                            opacity: settingsRoot.ghosted ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    text: "Only hyped upcoming games"
+                                    color: Theme.textBody; font.pixelSize: 14
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "Hides unreleased games few people on IGDB are "
+                                          + "following, which are mostly placeholder listings."
+                                    color: Theme.textMuted; font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            Switch {
+                                id: upcomingHypedSwitch
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                Layout.alignment: Qt.AlignTop
+                                padding: 0
+                                implicitWidth: 52
+                                implicitHeight: 30
+
+                                Binding {
+                                    target: upcomingHypedSwitch
+                                    property: "checked"
+                                    value: settingsRoot.api ? settingsRoot.api.upcomingHypedOnly : true
+                                }
+
+                                onToggled: {
+                                    if (settingsRoot.api)
+                                        settingsRoot.api.setUpcomingHypedOnly(upcomingHypedSwitch.checked);
+                                }
+
+                                indicator: Rectangle {
+                                    implicitWidth: 52
+                                    implicitHeight: 30
+                                    radius: height / 2
+                                    color: upcomingHypedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
+                                    border.width: 1
+                                    border.color: upcomingHypedSwitch.checked
+                                                  ? Theme.switchOn
+                                                  : (upcomingHypedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
+
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                    Rectangle {
+                                        width: 22; height: 22
+                                        radius: height / 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: upcomingHypedSwitch.checked ? parent.width - width - 4 : 4
+                                        color: upcomingHypedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
 
                                         Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -875,10 +1382,10 @@ Popup {
                                         implicitWidth: 52
                                         implicitHeight: 30
                                         radius: height / 2
-                                        color: curatedSwitch.checked ? Theme.positiveBg : Theme.bgSurface
+                                        color: curatedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
                                         border.width: 1
                                         border.color: curatedSwitch.checked
-                                                      ? Theme.positive
+                                                      ? Theme.switchOn
                                                       : (curatedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
 
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -889,7 +1396,7 @@ Popup {
                                             radius: height / 2
                                             anchors.verticalCenter: parent.verticalCenter
                                             x: curatedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: curatedSwitch.checked ? Theme.positive : Theme.bgSwitchHandle
+                                            color: curatedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
 
                                             Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                             Behavior on color { ColorAnimation { duration: 150 } }
@@ -899,6 +1406,462 @@ Popup {
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
                                     contentItem: Item {}
+                                }
+                            }
+
+                            Text {
+                                Layout.topMargin: 8
+                                text: "PLATFORMS"
+                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            }
+
+                            // The platform picker. Nothing ticked (the default) is PC
+                            // only, exactly as recommendations always were. Ticked
+                            // platforms get their own "ON YOUR PLATFORMS" row and,
+                            // optionally, reserved Discover slots; the first tick
+                            // downloads them in the background. One checkbox per
+                            // console is a long list, so it folds away behind this
+                            // header, the way the mood picker folds into its button.
+                            Rectangle {
+                                id: platformHeader
+
+                                property bool expanded: false
+                                readonly property var enabled_: settingsRoot.api
+                                                                ? settingsRoot.api.enabledPlatforms : []
+
+                                HoverHandler { id: platformHeaderHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: platformHeader.expanded = !platformHeader.expanded }
+
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 560
+                                Layout.preferredHeight: 62
+                                radius: 10
+                                color: platformHeaderHover.hovered ? Theme.bgRaised : Theme.bgPanel
+                                border.width: 1
+                                border.color: platformHeader.expanded ? Theme.borderControl : Theme.borderMuted
+
+                                Behavior on color { ColorAnimation { duration: 150 } }
+                                Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                ColumnLayout {
+                                    anchors {
+                                        left: parent.left; leftMargin: 16
+                                        right: platformChevron.left; rightMargin: 12
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                    spacing: 3
+
+                                    Text {
+                                        text: "Platforms you play on"
+                                        color: Theme.textBody; font.pixelSize: 14
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        readonly property int n: platformHeader.enabled_.length
+                                        text: n === 0
+                                              ? "PC only. Tick consoles to get picks for them too."
+                                              : "PC + " + n + (n === 1 ? " platform" : " platforms")
+                                                + (settingsRoot.api && settingsRoot.api.catalogRefreshing
+                                                   ? " — downloading their games…" : "")
+                                        color: n === 0 ? Theme.textMuted : Theme.switchOn
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                Text {
+                                    id: platformChevron
+                                    anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                                    text: "▾"
+                                    color: Theme.textMuted; font.pixelSize: 12
+                                    rotation: platformHeader.expanded ? 180 : 0
+                                    Behavior on rotation { NumberAnimation { duration: 150 } }
+                                }
+                            }
+
+                            // The checkboxes, grouped as platforms.json groups them.
+                            Rectangle {
+                                id: platformBox
+
+                                visible: platformHeader.expanded
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 560
+                                Layout.topMargin: -8
+                                implicitHeight: platformColumn.implicitHeight + 28
+                                radius: 10
+                                color: Theme.bgPanel
+                                border.width: 1
+                                border.color: Theme.borderMuted
+
+                                Column {
+                                    id: platformColumn
+
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                                    spacing: 16
+
+                                    Row {
+                                        spacing: 16
+
+                                        Repeater {
+                                            model: [
+                                                { label: "Select all", all: true },
+                                                { label: "Clear", all: false }
+                                            ]
+                                            delegate: Text {
+                                                id: bulkLink
+                                                required property var modelData
+                                                text: bulkLink.modelData.label
+                                                color: bulkHover.hovered ? Theme.linkHover : Theme.link
+                                                font.pixelSize: 12
+                                                HoverHandler { id: bulkHover; cursorShape: Qt.PointingHandCursor }
+                                                TapHandler {
+                                                    onTapped: {
+                                                        if (!settingsRoot.api) return;
+                                                        if (!bulkLink.modelData.all) {
+                                                            settingsRoot.api.setEnabledPlatforms([]);
+                                                            return;
+                                                        }
+                                                        const ids = [];
+                                                        const groups = settingsRoot.api.platformGroups;
+                                                        for (let g = 0; g < groups.length; ++g)
+                                                            for (let e = 0; e < groups[g].entries.length; ++e)
+                                                                ids.push(groups[g].entries[e].id);
+                                                        settingsRoot.api.setEnabledPlatforms(ids);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Repeater {
+                                        model: settingsRoot.api ? settingsRoot.api.platformGroups : []
+
+                                        delegate: Column {
+                                            id: platformGroup
+                                            required property var modelData
+                                            width: platformColumn.width
+                                            spacing: 6
+
+                                            Text {
+                                                text: platformGroup.modelData.title.toUpperCase()
+                                                color: Theme.textFaint
+                                                font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.5
+                                            }
+
+                                            Flow {
+                                                id: platformFlow
+                                                width: platformGroup.width
+                                                spacing: 4
+
+                                                // Three to a row on the usual width, two
+                                                // when narrow, so the labels line up.
+                                                readonly property int columns: width >= 480 ? 3 : 2
+                                                readonly property real cell:
+                                                    (width - spacing * (columns - 1)) / columns
+
+                                                Repeater {
+                                                    model: platformGroup.modelData.entries
+
+                                                    delegate: Rectangle {
+                                                        id: platformCheck
+                                                        required property var modelData
+
+                                                        readonly property bool checked:
+                                                            platformHeader.enabled_.indexOf(platformCheck.modelData.id) >= 0
+                                                        readonly property var count:
+                                                            settingsRoot.api ? settingsRoot.api.platformCounts[platformCheck.modelData.id]
+                                                                             : undefined
+
+                                                        width: platformFlow.cell
+                                                        height: 32
+                                                        radius: 6
+                                                        color: checkHover.hovered ? Theme.bgRaised : "transparent"
+
+                                                        HoverHandler { id: checkHover; cursorShape: Qt.PointingHandCursor }
+                                                        TapHandler {
+                                                            onTapped: if (settingsRoot.api)
+                                                                settingsRoot.api.setPlatformEnabled(platformCheck.modelData.id,
+                                                                                                    !platformCheck.checked)
+                                                        }
+
+                                                        Rectangle {
+                                                            id: checkBox
+                                                            anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
+                                                            width: 18; height: 18; radius: 4
+                                                            color: platformCheck.checked ? Theme.positive : Theme.bgSurface
+                                                            border.width: 1
+                                                            border.color: platformCheck.checked ? Theme.positive : Theme.borderControl
+                                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                visible: platformCheck.checked
+                                                                text: "✓"
+                                                                color: Theme.textInverse
+                                                                font.pixelSize: 12; font.bold: true
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            anchors {
+                                                                left: checkBox.right; leftMargin: 8
+                                                                right: parent.right; rightMargin: 6
+                                                                verticalCenter: parent.verticalCenter
+                                                            }
+                                                            // The count appears once the catalog has
+                                                            // been fetched with every platform.
+                                                            text: platformCheck.modelData.label
+                                                                  + (platformCheck.count !== undefined
+                                                                     ? "  <font color=\"" + Theme.textFaint + "\">"
+                                                                       + platformCheck.count + "</font>" : "")
+                                                            textFormat: Text.StyledText
+                                                            color: platformCheck.checked ? Theme.textPrimary : Theme.textBody
+                                                            font.pixelSize: 13
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Reserved Discover slots. The platforms' own row shows
+                            // them either way; this decides whether they also get a
+                            // few of Discover's twelve places. Inert until a
+                            // platform is ticked -- there is nothing to reserve for.
+                            RowLayout {
+                                id: reserveRow
+
+                                readonly property bool active: platformHeader.enabled_.length > 0
+
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 420
+                                Layout.topMargin: 4
+                                spacing: 14
+                                enabled: reserveRow.active
+                                opacity: reserveRow.active ? 1.0 : 0.45
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 3
+
+                                    Text {
+                                        text: "Reserve Discover slots for your platforms"
+                                        color: Theme.textBody; font.pixelSize: 14
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: reserveRow.active
+                                              ? "Hold some of Discover's 12 places for games on the platforms you ticked. "
+                                                + "Off, they only appear in their own row."
+                                              : "Tick a platform above to use this."
+                                        color: Theme.textMuted; font.pixelSize: 12
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    // − n + : how many of the twelve.
+                                    Row {
+                                        id: stepRow
+                                        Layout.topMargin: 6
+                                        spacing: 8
+                                        visible: reserveSwitch.checked
+                                        readonly property int value: settingsRoot.api
+                                                                     ? settingsRoot.api.reservedDiscoverSlotCount : 3
+
+                                        Repeater {
+                                            model: [-1, 1]
+                                            delegate: Rectangle {
+                                                id: stepButton
+                                                required property int modelData
+                                                readonly property int next: stepRow.value + stepButton.modelData
+                                                readonly property bool usable: stepButton.next >= 1 && stepButton.next <= 6
+
+                                                width: 28; height: 28; radius: 8
+                                                color: stepHover.hovered && stepButton.usable ? Theme.bgRaised : Theme.bgSurface
+                                                border.width: 1; border.color: Theme.borderMuted
+                                                opacity: stepButton.usable ? 1.0 : 0.4
+
+                                                HoverHandler { id: stepHover; cursorShape: Qt.PointingHandCursor }
+                                                TapHandler {
+                                                    onTapped: if (stepButton.usable && settingsRoot.api)
+                                                        settingsRoot.api.setReservedDiscoverSlotCount(stepButton.next)
+                                                }
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: stepButton.modelData < 0 ? "−" : "+"
+                                                    color: Theme.textBody; font.pixelSize: 15; font.bold: true
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: stepRow.value + (stepRow.value === 1 ? " slot" : " slots") + " of 12"
+                                            color: Theme.textBody; font.pixelSize: 13
+                                        }
+                                    }
+                                }
+
+                                Switch {
+                                    id: reserveSwitch
+
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                    Layout.alignment: Qt.AlignTop
+                                    padding: 0
+                                    implicitWidth: 52
+                                    implicitHeight: 30
+
+                                    // Same reason curatedSwitch above uses a Binding
+                                    // element: flicking the switch makes it write
+                                    // `checked` itself, clobbering a plain binding.
+                                    Binding {
+                                        target: reserveSwitch
+                                        property: "checked"
+                                        value: settingsRoot.api ? settingsRoot.api.reserveDiscoverSlots : true
+                                    }
+
+                                    onToggled: {
+                                        if (settingsRoot.api)
+                                            settingsRoot.api.setReserveDiscoverSlots(reserveSwitch.checked);
+                                    }
+
+                                    indicator: Rectangle {
+                                        implicitWidth: 52
+                                        implicitHeight: 30
+                                        radius: height / 2
+                                        color: reserveSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
+                                        border.width: 1
+                                        border.color: reserveSwitch.checked
+                                                      ? Theme.switchOn
+                                                      : (reserveSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
+
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                        Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                        Rectangle {
+                                            width: 22; height: 22
+                                            radius: height / 2
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            x: reserveSwitch.checked ? parent.width - width - 4 : 4
+                                            color: reserveSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
+
+                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                            Behavior on color { ColorAnimation { duration: 150 } }
+                                        }
+                                    }
+
+                                    // The label lives in the RowLayout above, so the
+                                    // control itself contributes no extra text.
+                                    contentItem: Item {}
+                                }
+                            }
+
+                            Text {
+                                Layout.topMargin: 8
+                                text: "CATALOG"
+                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            }
+
+                            // The games Discover picks from: every platform, plus
+                            // the Steam-popular PC games IGDB has too few ratings
+                            // for. It refreshes itself every five days; this
+                            // starts one now. The current picks stay until the new
+                            // catalog is stored.
+                            RowLayout {
+                                id: catalogRow
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 420
+                                spacing: 14
+
+                                readonly property bool busy:
+                                    !!settingsRoot.api && settingsRoot.api.catalogRefreshing
+                                // The last refresh's failure, if it failed. Cleared
+                                // when a new one starts.
+                                property string failure: ""
+
+                                Connections {
+                                    target: settingsRoot.api
+                                    ignoreUnknownSignals: true
+                                    function onCatalogRefreshFinished(ok, details) {
+                                        catalogRow.failure = ok ? "" : (details || "The download failed.")
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 3
+
+                                    Text {
+                                        text: "Game catalog"
+                                        color: Theme.textBody; font.pixelSize: 14
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            const api = settingsRoot.api
+                                            if (!api) return ""
+                                            if (catalogRow.busy) {
+                                                const n = api.catalogFetched
+                                                return (api.catalogPhase || "Downloading")
+                                                       + (n > 0 ? " — " + n + " games" : "") + "…"
+                                            }
+                                            if (catalogRow.failure !== "")
+                                                return catalogRow.failure
+                                            const age = api.catalogAgeDays
+                                            let when
+                                            if (age < 0) when = "Not downloaded yet."
+                                            else if (age < 1) when = "Downloaded today."
+                                            else {
+                                                const d = Math.floor(age)
+                                                when = "Downloaded " + d + (d === 1 ? " day" : " days") + " ago."
+                                            }
+                                            return when + (age >= 0 && !api.fullCatalogFetched
+                                                           ? " Steam games and other platforms aren't in it yet."
+                                                           : " Refreshes itself every 5 days; takes about 5 minutes.")
+                                        }
+                                        color: catalogRow.failure !== "" && !catalogRow.busy
+                                               ? Theme.caution : Theme.textMuted
+                                        font.pixelSize: 12
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: catalogButton
+                                    Layout.alignment: Qt.AlignTop
+                                    implicitWidth: 92; implicitHeight: 28; radius: 14
+                                    opacity: catalogRow.busy ? 0.5 : 1.0
+                                    readonly property bool hot: catalogArea.containsMouse && !catalogRow.busy
+                                    color: hot ? Theme.accent : "transparent"
+                                    border.color: hot ? Theme.focusRing : Theme.borderControl
+                                    border.width: 1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: catalogRow.busy ? "UPDATING" : "REFRESH"
+                                        color: catalogButton.hot ? Theme.textInverse : Theme.textSecondary
+                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
+                                    }
+
+                                    MouseArea {
+                                        id: catalogArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: !catalogRow.busy
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            catalogRow.failure = ""
+                                            if (settingsRoot.api)
+                                                settingsRoot.api.refreshCatalog()
+                                        }
+                                    }
                                 }
                             }
 
@@ -965,10 +1928,10 @@ Popup {
                                         implicitWidth: 52
                                         implicitHeight: 30
                                         radius: height / 2
-                                        color: ignorePlayedSwitch.checked ? Theme.positiveBg : Theme.bgSurface
+                                        color: ignorePlayedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
                                         border.width: 1
                                         border.color: ignorePlayedSwitch.checked
-                                                      ? Theme.positive
+                                                      ? Theme.switchOn
                                                       : (ignorePlayedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
 
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -979,7 +1942,7 @@ Popup {
                                             radius: height / 2
                                             anchors.verticalCenter: parent.verticalCenter
                                             x: ignorePlayedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: ignorePlayedSwitch.checked ? Theme.positive : Theme.bgSwitchHandle
+                                            color: ignorePlayedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
 
                                             Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                             Behavior on color { ColorAnimation { duration: 150 } }
@@ -1045,10 +2008,10 @@ Popup {
                                         implicitWidth: 52
                                         implicitHeight: 30
                                         radius: height / 2
-                                        color: ignoreLikedSwitch.checked ? Theme.positiveBg : Theme.bgSurface
+                                        color: ignoreLikedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
                                         border.width: 1
                                         border.color: ignoreLikedSwitch.checked
-                                                      ? Theme.positive
+                                                      ? Theme.switchOn
                                                       : (ignoreLikedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
 
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -1059,7 +2022,7 @@ Popup {
                                             radius: height / 2
                                             anchors.verticalCenter: parent.verticalCenter
                                             x: ignoreLikedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: ignoreLikedSwitch.checked ? Theme.positive : Theme.bgSwitchHandle
+                                            color: ignoreLikedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
 
                                             Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                             Behavior on color { ColorAnimation { duration: 150 } }
@@ -1143,10 +2106,10 @@ Popup {
                                         implicitWidth: 52
                                         implicitHeight: 30
                                         radius: height / 2
-                                        color: steamPlaytimeSwitch.checked ? Theme.positiveBg : Theme.bgSurface
+                                        color: steamPlaytimeSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
                                         border.width: 1
                                         border.color: steamPlaytimeSwitch.checked
-                                                      ? Theme.positive
+                                                      ? Theme.switchOn
                                                       : (steamPlaytimeSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
 
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -1157,7 +2120,7 @@ Popup {
                                             radius: height / 2
                                             anchors.verticalCenter: parent.verticalCenter
                                             x: steamPlaytimeSwitch.checked ? parent.width - width - 4 : 4
-                                            color: steamPlaytimeSwitch.checked ? Theme.positive : Theme.bgSwitchHandle
+                                            color: steamPlaytimeSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
 
                                             Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                             Behavior on color { ColorAnimation { duration: 150 } }

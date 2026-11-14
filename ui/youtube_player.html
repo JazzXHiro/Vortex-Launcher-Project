@@ -1,0 +1,69 @@
+<!doctype html>
+<!--
+  The page YouTubePlayer.qml plays an IGDB trailer in, served from loopback by
+  TrailerPlaylistServer (see youtubePageUrl() there for why it has to be).
+
+  youtube.html?v=<11-character video id>&m=1   (m=1: start muted)
+
+  YouTube's IFrame API rather than a bare iframe, for its error events. The
+  page cannot tell QML anything itself (Qt's WebView2 backend reports no title
+  changes), so QML polls window.vortexError and document.fullscreenElement,
+  and calls window.vortexToggle and window.vortexExitFullscreen.
+
+  YouTube's own full-screen button is on: in WebView2 it only fills the view,
+  and QML, seeing the page go full screen, takes the view (and the window) to
+  the whole screen to match.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #player { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+  var query = new URLSearchParams(location.search);
+  var videoId = query.get("v") || "";
+  var muted = query.get("m") === "1";
+  var player = null;
+
+  // YouTube's error code (2, 5, 100, 101, 150, 153), or 0 while all is well.
+  window.vortexError = /^[A-Za-z0-9_-]{11}$/.test(videoId) ? 0 : 2;
+
+  window.vortexExitFullscreen = function () {
+    if (document.fullscreenElement) document.exitFullscreen();
+  };
+
+  window.vortexToggle = function () {
+    if (!player || !player.getPlayerState) return;
+    if (player.getPlayerState() === 1) player.pauseVideo();
+    else player.playVideo();
+  };
+
+  function onYouTubeIframeAPIReady() {
+    if (window.vortexError) return;
+    player = new YT.Player("player", {
+      host: "https://www.youtube-nocookie.com",
+      videoId: videoId,
+      playerVars: { autoplay: 1, rel: 0, fs: 1, playsinline: 1, iv_load_policy: 3,
+                    origin: location.origin },
+      events: {
+        onReady: function (e) {
+          if (muted) e.target.mute();
+          e.target.playVideo();
+        },
+        onError: function (e) { window.vortexError = e.data || 5; }
+      }
+    });
+  }
+
+  var api = document.createElement("script");
+  api.src = "https://www.youtube.com/iframe_api";
+  api.onerror = function () { window.vortexError = 5; };
+  document.head.appendChild(api);
+</script>
+</body>
+</html>

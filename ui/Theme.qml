@@ -55,6 +55,10 @@ QtObject {
 
     // The knob on a switch that is off.
     readonly property color bgSwitchHandle:  "#555555"
+    // A switch that is on: Steam's navy track, its blue knob and rim -- the
+    // same pair as the Library's NOT INSTALLED toggle when it is on.
+    readonly property color switchOnBg:      steamBg
+    readonly property color switchOn:        steamAccent
 
     // The three dots on a capsule's overflow button — a foreground mark that
     // happens to be drawn as three Rectangles rather than as text.
@@ -103,8 +107,8 @@ QtObject {
     // Semantic
     // ─────────────────────────────────────────────────────────────────────────
 
-    readonly property color positive:        "#27ae60"  // installed, switch on, success
-    readonly property color positiveBg:      "#1e4d2f"  // switch track at on
+    readonly property color positive:        "#27ae60"  // installed, success
+    readonly property color positiveBg:      "#1e4d2f"  // a green track or fill
     readonly property color positiveDim:     "#1d4a2b"  // wishlisted button fill
     readonly property color positiveText:    "#7fe0a0"  // the INSTALLED badge label
     readonly property color playHover:       "#4ade80"  // the library card's PLAY, hovered
@@ -116,6 +120,40 @@ QtObject {
     readonly property color dangerBorder:    "#5c2b2b"  // that row's edge
     readonly property color dangerText:      "#ff8a7a"  // "delete this game's files?"
     readonly property color dangerIcon:      "#ff6b5b"  // the trash glyph, focused
+
+    // A review card's backlight, edge and verdict label: brighter than
+    // positive/danger so the cards read as lit panels, not status chips.
+    readonly property color reviewUp:        "#22e07a"  // recommended glow and edge
+    readonly property color reviewUpText:    "#8dffbe"  // "Recommended"
+    readonly property color reviewDown:      "#ff3d55"  // not-recommended glow and edge
+    readonly property color reviewDownText:  "#ff9c94"  // "Not recommended"
+    readonly property color gloss:           "#ffffff"  // reflection and sheen, used at low alpha
+
+    // The frosted genre pill on the details pages (GlassChip). Translucent
+    // white so whatever is behind it shows through as fog.
+    readonly property color glassChipTop:    "#33ffffff"  // the face, top of its fade
+    readonly property color glassChipBottom: "#14ffffff"  // the face, bottom of its fade
+    readonly property color glassChipRim:    "#52ffffff"  // the face's outline
+    readonly property color glassChipLedge:  "#47c3cad6"  // the raised edge showing below it
+
+    // The brushed-silver panel behind About and Details (GlossPanel). A dark
+    // gunmetal rather than a mid grey: a mid grey fogs over on the black page
+    // and takes the body text's contrast with it.
+    readonly property color silverHi:        "#454a54"  // the lit top-left corner
+    readonly property color silverMid:       "#2c3037"  // the first band
+    readonly property color silverLow:       "#1c1e23"  // the dark band across the middle
+    readonly property color silverRise:      "#2b2e35"  // the second, dimmer highlight
+    readonly property color silverEdge:      "#6b727e"  // its outline at rest
+    readonly property color silverEdgeHover: "#d9dee6"  // its outline under the cursor
+    readonly property color silverTabLine:   "#bcc3cd"  // the line under its heading, at rest
+    readonly property color silverTabShade:  "#101215"  // the heading's tab, used at partial alpha
+    readonly property color silverTabShadow: "#000000"  // the shadow its line casts, at partial alpha
+    readonly property color silverHalo:      "#c7cdd6"  // the soft ring around it
+    readonly property color onSilverTitle:   "#c9ced6"  // section title on the panel
+    readonly property color onSilverLabel:   "#98a0ac"  // a fact's label on the panel
+    readonly property color onSilverRule:    "#1affffff"  // the hairline between two facts
+    readonly property color onSilverLink:    "#7fcbff"  // a link on the panel
+    readonly property color onSilverLinkHover: "#b5e1ff"
 
     readonly property color warning:         "#e67e22"  // step unavailable
     readonly property color caution:         "#e0a33a"  // a blocker worth acting on
@@ -171,10 +209,19 @@ QtObject {
     // ─────────────────────────────────────────────────────────────────────────
 
     readonly property color scrim:           "#cc000000"  // behind a modal
+    readonly property color dim:             "#80000000"  // behind the settings panel
     readonly property color overlayBadge:    "#D9000000"  // playtime badge
     readonly property color overlayStrong:   "#E6000000"  // the ML PICK badge
     readonly property color overlayButton:   "#B3000000"  // overflow button at rest
+    readonly property color overlayMenu:     "#8C000000"  // trailer quality menu, video shows through
     readonly property color overlayPositive: "#D91e4d2f"  // the INSTALLED badge
+
+    // The settings panel while its card-size slider is held: every fill drops
+    // out and the panel is drawn as outlines, so the cards resizing behind it
+    // stay in view.
+    readonly property color ghostLine:       "#66ffffff"  // panel edge, controls
+    readonly property color ghostLineFaint:  "#33ffffff"  // dividers, idle rows
+    readonly property color ghostText:       "#b3ffffff"  // the slider's readout
 
     // ─────────────────────────────────────────────────────────────────────────
     // Scrollbar
@@ -183,7 +230,12 @@ QtObject {
     // named separately so restyling text does not move the scrollbar with it.
     // ─────────────────────────────────────────────────────────────────────────
 
-    readonly property color scrollHandle:      "#3a3a3a"
-    readonly property color scrollHandleHover: "#888888"
-    readonly property color scrollHandleDown:  "white"
+    // Translucent whites rather than greys, so the handle reads the same over
+    // the dark page and over bright hero art.
+    readonly property color scrollHandle:       "#40ffffff"  // idle hairline
+    readonly property color scrollHandleActive: "#80ffffff"  // while scrolling
+    readonly property color scrollHandleHover:  "#c0ffffff"
+    readonly property color scrollHandleDown:   "white"
+    readonly property color scrollHandleEdge:   "#40000000"  // keeps it off light art
+    readonly property color scrollTrack:        "#12ffffff"  // hover only
 }

@@ -399,9 +399,10 @@ Popup {
                     lineHeight: 1.3
                     color: Theme.textSecondary
                     font.pixelSize: 14
-                    text: "Vortex can download around 5,700 games from IGDB to recommend "
-                        + "titles you don't already own. This takes several minutes and "
-                        + "only needs doing once."
+                    text: "Vortex can download around 13,000 games to recommend titles "
+                        + "you don't already own: rated games on every platform from IGDB, "
+                        + "plus well-reviewed games popular on Steam. This takes about five "
+                        + "minutes and only needs doing once."
                 }
 
                 Text {

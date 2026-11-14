@@ -13,7 +13,15 @@ struct SteamGame {
 	std::string name;
 	fs::path installDir;
 	long long igdb_id = 0;
+	// The manifest's LastOwner: the SteamID64 whose licence the install uses.
+	// Someone other than steam_current_steamid() means it is family shared.
+	unsigned long long lastOwner = 0;
 };
+
+// The signed-in Steam account as a SteamID64, from the running client
+// (ActiveProcess\ActiveUser), else the most recent login in loginusers.vdf.
+// 0 when neither knows.
+unsigned long long steam_current_steamid();
 
 // Discover installed Steam games.
 //
@@ -126,6 +134,33 @@ unsigned long long steam_id_from_webapi_token(const std::string& token);
 std::vector<SteamOwnedGame> fetch_steam_owned_games(const std::string& token,
                                                     std::string& error,
                                                     bool& expired);
+
+// ── Steam Family ─────────────────────────────────────────────────────────────
+// GetOwnedGames sees only the account's own licences. The games family
+// members lend come from IFamilyGroupsService, authorised by the same token.
+struct SteamFamilyApp {
+	int appid = 0;
+	std::string name;
+	std::vector<unsigned long long> owners;   // lenders' SteamID64s
+	long long playtimeMinutes = 0;
+	long long lastPlayed = 0;                 // Unix time, 0 when never played
+};
+
+struct SteamFamilyLibrary {
+	unsigned long long groupId = 0;           // 0: not in a family
+	std::vector<SteamFamilyApp> apps;         // shared with this account, not its own
+	// Other members as SteamID64 -> persona name ("" when the name lookup failed).
+	std::vector<std::pair<unsigned long long, std::string>> members;
+};
+
+// The family group and the games its members share with the token's account.
+// Not being in a family is an empty result, not an error. Same contract as
+// fetch_steam_owned_games(): blocking, `error` / `expired` on failure, and the
+// token is never logged.
+SteamFamilyLibrary fetch_steam_family_library(const std::string& token,
+                                              std::string& error,
+                                              bool& expired);
+
 int get_steam_appid_for_install_dir(const fs::path& installDir);
 
 // Every Steam library root (the folders holding steamapps\), from

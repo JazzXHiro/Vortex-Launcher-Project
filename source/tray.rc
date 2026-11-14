@@ -1,0 +1,4 @@
+// VortexTray.exe's icon: the tray icon, and the exe's own in Explorer and Task
+// Manager. vortex.ico is in ui/assets, which CMake puts on this target's
+// resource include path.
+1 ICON "vortex.ico"

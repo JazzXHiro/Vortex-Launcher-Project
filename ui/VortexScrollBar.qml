@@ -4,42 +4,66 @@ import Vortex
 
 // Shared vertical scrollbar for the launcher's scrollable views.
 //
-// Deliberately quiet: the track only paints while the mouse is on it, and the
-// handle sits at a dim hint until then, so a library that fits on one screen
-// shows no furniture at all (AsNeeded hides the whole bar in that case).
+// An overlay bar with three resting widths:
+//   idle      3px hairline, dim: just enough to say "this scrolls"
+//   scrolling 6px, brighter, for ~0.9s after the position last moved
+//   hover     8px on a faint pill track, the size worth grabbing
+// A view that fits on one screen shows nothing (AsNeeded hides the bar).
 //
-// Vertical only — the widen-on-hover below grows the handle by shrinking the
-// left padding, which assumes the bar runs down the right edge.
+// "Scrolling" is tracked from position changes rather than ScrollBar.active:
+// WheelScroller animates contentY directly, so the Flickable never reports
+// moving and active would stay false on wheel scrolls.
+//
+// Vertical only — the width changes come from shrinking the left padding,
+// which assumes the bar runs down the right edge.
 ScrollBar {
     id: control
 
     policy: ScrollBar.AsNeeded
     minimumSize: 0.06
 
-    implicitWidth: 14
-    // 5 → 3 takes the handle from 6px wide to 8px once it is worth grabbing.
-    leftPadding: control.hovered || control.pressed ? 3 : 5
-    rightPadding: 3
-    topPadding: 4
-    bottomPadding: 4
+    property bool recentlyMoved: false
+    readonly property bool grabbing: control.hovered || control.pressed
+    readonly property bool awake: control.grabbing || control.recentlyMoved
 
-    Behavior on leftPadding { NumberAnimation { duration: 120 } }
+    onPositionChanged: {
+        control.recentlyMoved = true
+        settle.restart()
+    }
+
+    Timer {
+        id: settle
+        interval: 900
+        onTriggered: control.recentlyMoved = false
+    }
+
+    implicitWidth: 14
+    // 14 - rightPadding 3 leaves 11: padding 8/5/3 gives a 3/6/8px handle.
+    leftPadding: control.grabbing ? 3 : (control.awake ? 5 : 8)
+    rightPadding: 3
+    topPadding: 6
+    bottomPadding: 6
+
+    Behavior on leftPadding {
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
 
     contentItem: Rectangle {
         implicitWidth: 6
         radius: width / 2
         color: control.pressed ? Theme.scrollHandleDown
-                               : (control.hovered ? Theme.scrollHandleHover
-                                                 : Theme.scrollHandle)
-        Behavior on color { ColorAnimation { duration: 150 } }
+             : control.hovered ? Theme.scrollHandleHover
+             : control.awake   ? Theme.scrollHandleActive
+                               : Theme.scrollHandle
+        border.color: Theme.scrollHandleEdge
+        border.width: 1
+        Behavior on color { ColorAnimation { duration: 180 } }
     }
 
     background: Rectangle {
         radius: width / 2
-        color: Theme.bgSurface
-        border.color: Theme.borderQuiet
-        border.width: 1
-        opacity: control.hovered || control.pressed ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 150 } }
+        color: Theme.scrollTrack
+        opacity: control.grabbing ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
     }
 }

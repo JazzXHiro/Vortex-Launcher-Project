@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 import model
+import platforms
 import scoring
 from db import get_connection
 from interest import build_interest
@@ -41,6 +42,15 @@ META_PATH = os.path.join(BASE_DIR, "recommendations_meta.json")
 # by how many unplayed games the user actually owns.
 LIBRARY_N = 10
 DISCOVER_N = 12
+
+# The "ON YOUR PLATFORMS" row: picks from the platforms ticked in Settings.
+# Smaller than Discover because the pool is -- a few hundred games for a
+# typical one-or-two-console selection, against ~6,000 PC ones.
+CONSOLE_N = 6
+
+# Ceiling on the Discover slots Settings can reserve for those platforms. Half
+# of DISCOVER_N: past that Discover would stop being mostly PC.
+MAX_RESERVED = 6
 
 # The basis for the exploration temperature, deliberately NOT the slot count.
 # section_temperature() measures the score range over ranks 1..k, so raising k
@@ -90,7 +100,9 @@ def _write_json(path, payload):
 
 
 def write_output(items, run_id, mood, status, candidate_count=0, curated=False,
-                 ignore_played=False, ignore_liked=False, catalog_age_days=None):
+                 ignore_played=False, ignore_liked=False, catalog_age_days=None,
+                 selected_platforms=None, reserve=0, catalog_non_pc_rows=None,
+                 platform_counts=None):
     _write_json(OUTPUT_PATH, items)
     _write_json(META_PATH, {
         "run_id": run_id,
@@ -103,6 +115,8 @@ def write_output(items, run_id, mood, status, candidate_count=0, curated=False,
         "curated": bool(curated),
         "ignore_played": bool(ignore_played),
         "ignore_liked": bool(ignore_liked),
+        "platforms": sorted(selected_platforms or ()),
+        "reserved_slots": int(reserve or 0),
         "status": status,
         "candidate_count": candidate_count,
         "returned": len(items),
@@ -110,6 +124,13 @@ def write_output(items, run_id, mood, status, candidate_count=0, curated=False,
         # none. The launcher starts a background refresh from this.
         "catalog_age_days": (round(catalog_age_days, 2)
                              if catalog_age_days is not None else None),
+        # Catalog rows not on PC, whatever the setting; 0 means the catalog
+        # holds PC games only. With "Include all platforms" on, the launcher
+        # starts an all-platforms download when this is 0.
+        "catalog_non_pc_rows": catalog_non_pc_rows,
+        # Settings checkbox id -> games on it in the catalog, so the picker can
+        # show "PlayStation 5 (160)". Empty until an all-platforms fetch.
+        "platform_counts": platform_counts or {},
     })
 
 
@@ -126,7 +147,127 @@ def _read_sql(cur, query):
     return pd.DataFrame(cur.fetchall(), columns=columns)
 
 
-def load_frames():
+def console_mask(games):
+    """Catalog rows IGDB says are not on PC -- the platform picker's rows.
+
+    Only `on_pc == 0`. NULL is every catalog row fetched before the column
+    existed -- when the catalog was PC-only -- and every owned row, which is on
+    this PC by definition; both count as PC.
+    """
+    if games.empty or "on_pc" not in games.columns:
+        return pd.Series([False] * len(games), index=games.index)
+    on_pc = pd.to_numeric(games["on_pc"], errors="coerce")
+    return _catalog_mask(games) & (on_pc == 0)
+
+
+def steam_mask(games):
+    """Catalog rows igdb_catalog.py admitted on Steam reviews alone."""
+    if games.empty or "admitted_by" not in games.columns:
+        return pd.Series([False] * len(games), index=games.index)
+    return _catalog_mask(games) & (games["admitted_by"].astype(str) == "steam")
+
+
+STEAM_COLUMNS = ("steam_reviews", "steam_positive", "steam_label", "steam_tags",
+                 "steam_checked_at")
+
+
+def without_steam(games):
+    """The frame as it was before Steam data existed: no Steam-admitted rows,
+    no Steam columns. What --no-steam ranks over, so a run with it can be
+    diffed against a pre-Steam baseline byte for byte."""
+    games = games.loc[~steam_mask(games)].reset_index(drop=True)
+    return games.drop(columns=[c for c in STEAM_COLUMNS if c in games.columns])
+
+
+def _with_steam_quality(games, ratings, counts, rows):
+    """`ratings`/`counts` with Steam-calibrated values at `rows` (the
+    Steam-admitted games). Unchanged lists when there are none, or when too
+    few games have both IGDB and Steam numbers to calibrate on -- those games
+    then get the plain prior, i.e. "quality unknown"."""
+    rows = list(rows)
+    if not rows or "steam_reviews" not in games.columns or counts is None:
+        return ratings, counts
+    calibration = scoring.steam_calibration(
+        ratings, counts, games["steam_reviews"].tolist(), games["steam_positive"].tolist())
+    ratings, counts = list(ratings), list(counts)
+    if calibration is None:
+        print("[warn] too few games with both IGDB and Steam scores to calibrate; "
+              "Steam-admitted games get the catalog average quality", file=sys.stderr)
+        for row in rows:
+            ratings[row], counts[row] = None, None
+        return ratings, counts
+    for row in rows:
+        reviews = scoring.as_float(games["steam_reviews"].iloc[row])
+        positive = scoring.as_float(games["steam_positive"].iloc[row])
+        if np.isnan(reviews) or np.isnan(positive):
+            ratings[row], counts[row] = None, None
+            continue
+        ratings[row], counts[row] = scoring.steam_rating(calibration, positive, reviews)
+    return ratings, counts
+
+
+def _steam_rng(run_id):
+    """The noise stream for Steam-admitted rows. Separate from the main one
+    for the reason _console_rng() is: drawing them from it would change every
+    existing PC game's draw."""
+    if not run_id:
+        return np.random.default_rng()
+    seed = hashlib.sha256(f"steam:{run_id}".encode("utf-8")).hexdigest()[:16]
+    return np.random.default_rng(int(seed, 16))
+
+
+def _steam_tag_label(row_is_steam, label, reviews):
+    """"Steam · Very Positive (950)" for a Steam-admitted pick, else "" --
+    the card's explanation for a game IGDB has no rating for."""
+    if not row_is_steam or not label:
+        return ""
+    try:
+        return f"Steam · {label} ({int(reviews):,})"
+    except (TypeError, ValueError):
+        return f"Steam · {label}"
+
+
+def restrict_to_pc(games):
+    """Drop every non-PC catalog row.
+
+    With no platform ticked in Settings, the frame the ranking sees is then the
+    PC catalog exactly as it was before the picker existed: same rows in the
+    same order, same documents, same TF-IDF fit, same quality prior.
+    """
+    not_pc = console_mask(games)
+    if not not_pc.any():
+        return games
+    return games.loc[~not_pc].reset_index(drop=True)
+
+
+def select_platforms(games, selected):
+    """PC rows, then the non-PC rows on a ticked platform -- in that order.
+
+    The order is load-bearing. Every PC row keeps the index it has in the
+    PC-only frame, which is what lets build_recommendations() keep the PC
+    sections byte-identical when platforms are ticked: the Gumbel draws are
+    taken over that prefix alone, and tie-breaks fall the same way.
+    """
+    selected = set(selected or ())
+    base = restrict_to_pc(games)
+    if not selected or games.empty:
+        return base
+    mask = console_mask(games)
+    if not mask.any():
+        return base
+    lists = games["platforms"] if "platforms" in games.columns else [None] * len(games)
+    keep = [bool(m) and platforms.matches(names if isinstance(names, list) else [], selected)
+            for m, names in zip(mask, lists)]
+    consoles = games.loc[keep]
+    if consoles.empty:
+        return base
+    return pd.concat([base, consoles], ignore_index=True)
+
+
+def load_frames(selected_platforms=None):
+    """games and sessions. PC games only unless platforms are passed, so every
+    caller that does not ask -- evaluate.py, explain_game.py, the tests --
+    keeps the PC-only behaviour."""
     conn = get_connection()
     try:
         cur = conn.cursor()
@@ -138,7 +279,57 @@ def load_frames():
         cur.close()
     finally:
         conn.close()
-    return games, sessions
+    return select_platforms(games, selected_platforms), sessions
+
+
+def catalog_platform_stats():
+    """(non-PC catalog rows, entry id -> game count), whatever is ticked.
+
+    The row count tells the launcher whether ticking a platform needs a
+    catalog download first (0 = the catalog was fetched PC-only); the counts
+    label the Settings checkboxes. (None, {}) when the database cannot say.
+    """
+    try:
+        conn = get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT platforms FROM games "
+                "WHERE source = 'IGDB_Catalog' AND on_pc = 0").fetchall()
+        finally:
+            conn.close()
+        lists = [row[0] if isinstance(row[0], list) else [] for row in rows]
+        return len(rows), platforms.counts(lists)
+    except Exception as exc:
+        print(f"[warn] could not read catalog platforms: {exc}", file=sys.stderr)
+        return None, {}
+
+
+def parse_platform_flags(flags):
+    """The ticked platforms from argv. --platforms=<JSON array> is what the
+    launcher passes (JSON because IGDB names carry '|' and '/'); the older
+    --all-platforms means every box ticked. Malformed JSON ticks nothing,
+    which is PC-only -- the safe reading."""
+    selected = set()
+    for flag in flags:
+        if flag == "--all-platforms":
+            selected |= platforms.all_ids()
+        elif flag.startswith("--platforms="):
+            try:
+                value = json.loads(flag[len("--platforms="):])
+                selected |= {str(v) for v in value if v}
+            except (ValueError, TypeError):
+                print(f"[warn] ignoring malformed {flag!r}", file=sys.stderr)
+    return selected
+
+
+def parse_reserve(flags):
+    for flag in flags:
+        if flag.startswith("--reserve="):
+            try:
+                return max(0, min(int(flag[len("--reserve="):]), MAX_RESERVED))
+            except ValueError:
+                print(f"[warn] ignoring malformed {flag!r}", file=sys.stderr)
+    return 0
 
 
 def load_recent_impressions(runs=scoring.FATIGUE_RUNS):
@@ -274,9 +465,37 @@ def warn_if_catalog_stale(games):
     return age
 
 
+def _platform_tag(on_pc, names, selected):
+    """"PS5 · Switch" for a game not on PC, else "" -- so a PC pick's card is
+    unchanged. See platforms.tag_label() for which names are shown."""
+    try:
+        if on_pc is None or int(on_pc) != 0:
+            return ""
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(names, (list, tuple)):
+        return ""
+    return platforms.tag_label(names, selected)
+
+
+def _console_rng(run_id):
+    """A SEPARATE random stream for everything the platform picker adds --
+    the reserved Discover slots and the console row.
+
+    Same reasoning as _explanation_rng(): drawing these from the main stream
+    would shift every Gumbel draw after them, and the PC sections must come out
+    exactly as they would with nothing ticked.
+    """
+    if not run_id:
+        return np.random.default_rng()
+    seed = hashlib.sha256(f"console:{run_id}".encode("utf-8")).hexdigest()[:16]
+    return np.random.default_rng(int(seed, 16))
+
+
 def build_recommendations(games, sessions, favorites, mood,
                           explore=True, impressions=None, run_id="", curated=False,
-                          ignore_played=False, ignore_liked=False):
+                          ignore_played=False, ignore_liked=False,
+                          selected_platforms=None, reserve=0):
     """Rank candidates.
 
     explore=False disables fatigue and Gumbel noise entirely, which is what
@@ -291,11 +510,38 @@ def build_recommendations(games, sessions, favorites, mood,
     user has PLAYED and the ones they merely HEARTED from the profile -- the
     other two Settings toggles. Either way the games stay excluded from the
     candidates, and both together leave the mood alone to rank with; see below.
+
+    Non-PC catalog rows in `games` are the platform picker's (load_frames()
+    only lets in the ticked ones). They fill the "console" section, and
+    `reserve` of the Discover slots when there are enough of them. Everything
+    the PC sections are computed from -- the TF-IDF fit, the quality prior, the
+    Gumbel draws -- is taken over the PC rows alone, so ticking a platform
+    never moves a PC pick; only a reserved slot replaces one.
     """
     if games.empty:
         return [], 0
 
+    # Three blocks, in this order:
+    #   [0, n_igdb)        the PC rows as they have always been -- owned games
+    #                      and the IGDB-admitted catalog
+    #   [n_igdb, n_base)   Steam-admitted PC games (steam_mask)
+    #   [n_base, end)      the platform picker's console rows
+    # With no Steam rows and nothing ticked the frame is untouched. The first
+    # block is what the vectorizer is fitted on, what the quality prior is
+    # measured on and what the main Gumbel stream is drawn over, so existing
+    # PC games keep exactly the scores and draws they had: the other blocks can
+    # only compete with them, never move them.
     games = games.reset_index(drop=True)
+    picked = console_mask(games)
+    steam_rows = steam_mask(games) & ~picked
+    igdb_rows = ~picked & ~steam_rows
+    if picked.any() or steam_rows.any():
+        games = pd.concat([games.loc[igdb_rows], games.loc[steam_rows], games.loc[picked]],
+                          ignore_index=True)
+    n_igdb = int(igdb_rows.sum())
+    n_base = n_igdb + int(steam_rows.sum())
+    selected_platforms = set(selected_platforms or ())
+
     names = games["name"].tolist()
     index_of = {gid: row for row, gid in enumerate(games["game_id"].astype(str))}
 
@@ -312,20 +558,25 @@ def build_recommendations(games, sessions, favorites, mood,
     # raising, so the launcher reports "ML returned no results" (the recommender
     # ran and had nothing to work with) rather than "ML unavailable" (it did not
     # run at all). The difference is the whole diagnosis.
-    if not any(document.strip() for document in documents):
-        print(f"[warn] none of the {len(games)} games have genre or theme data, "
+    # The fit, the cache and this check all use the PC rows (owned + PC
+    # catalog) alone: identical to the whole frame when nothing is ticked, and
+    # the same vocabulary and IDF weights when something is. Console rows are
+    # only transformed into that space, never allowed to reshape it.
+    base_documents = documents[:n_igdb]
+    if not any(document.strip() for document in base_documents):
+        print(f"[warn] none of the {n_igdb} games have genre or theme data, "
               "so similarity cannot be computed.\n"
               "       IGDB metadata was never fetched -- check IGDB_CLIENT_ID "
               "and IGDB_CLIENT_SECRET in analytics/.env.",
               file=sys.stderr)
         return [], 0
 
-    vectorizer = model.load_vectorizer(expected_rows=len(games), documents=documents)
+    vectorizer = model.load_vectorizer(expected_rows=n_igdb, documents=base_documents)
     if vectorizer is None:
         # Refitting costs well under 100ms at catalog size, which is far
         # cheaper than the correctness risk of a stale vocabulary.
-        vectorizer = model.fit_vectorizer(documents)
-        model.save_vectorizer(vectorizer, n_rows=len(games), documents=documents)
+        vectorizer = model.fit_vectorizer(base_documents)
+        model.save_vectorizer(vectorizer, n_rows=n_igdb, documents=base_documents)
     item_vectors = vectorizer.transform(documents).toarray()
 
     session_records = [
@@ -385,7 +636,16 @@ def build_recommendations(games, sessions, favorites, mood,
         item_vectors, index_of, profile_interest, disinterest, vectorizer, mood)
 
     counts = games["total_rating_count"].tolist() if "total_rating_count" in games.columns else None
-    quality = scoring.quality_scores(games["rating"].tolist(), counts)
+    # Steam-admitted games get a rating and confidence built from their Steam
+    # reviews (calibrated onto IGDB's scale), in place of the IGDB numbers they
+    # do not have. Only those rows, and only here -- the database keeps what
+    # IGDB said. Every other row is passed through untouched.
+    ratings, counts = _with_steam_quality(games, games["rating"].tolist(), counts,
+                                          range(n_igdb, n_base))
+    # Prior from the IGDB-rated PC rows only, for the reason the vectorizer is
+    # fitted on them: neither a console catalog nor the Steam-admitted games
+    # may move every existing PC game's quality term.
+    quality = scoring.quality_scores(ratings, counts, prior_rows=n_igdb)
 
     source = games["source"].astype(str) if "source" in games.columns else pd.Series(["Local"] * len(games))
     owned_mask = source.isin(OWNED_SOURCES).to_numpy()
@@ -441,7 +701,10 @@ def build_recommendations(games, sessions, favorites, mood,
     # library, so the best of 5,700 beats the best of 26 essentially always,
     # and games the user could actually launch right now vanish from the tab.
     library_rows = [r for r in eligible if owned_mask[r]]
-    discover_rows = [r for r in eligible if not owned_mask[r]]
+    # Rows from n_base on are the platform picker's; they never enter the PC
+    # Discover pool, only the reserved slots and the console row.
+    discover_rows = [r for r in eligible if not owned_mask[r] and r < n_base]
+    console_rows = [r for r in eligible if r >= n_base]
 
     def drop_off_mood(rows, k):
         """Remove candidates the mood actively points away from.
@@ -480,6 +743,10 @@ def build_recommendations(games, sessions, favorites, mood,
     discover_rows = drop_off_mood(discover_rows, DISCOVER_N)
     library_rows = drop_single_player_only(library_rows, LIBRARY_N)
     discover_rows = drop_single_player_only(discover_rows, DISCOVER_N)
+    # The console rows get the same eligibility rules as any Discover candidate,
+    # each with its own starvation guard sized to the console row.
+    console_rows = drop_off_mood(console_rows, CONSOLE_N)
+    console_rows = drop_single_player_only(console_rows, CONSOLE_N)
 
     if curated:
         # Discover only, and not by preference -- by what the data can answer.
@@ -487,9 +754,12 @@ def build_recommendations(games, sessions, favorites, mood,
         # "popular" and "trending" are unanswerable there; filtering the library
         # would mean filtering on rating alone, over an 18-game pool that has to
         # fill 10 slots.
+        # The Steam-calibrated numbers, so a well-reviewed Steam-only game is
+        # judged "well known" on the same footing as everything else rather
+        # than failing for want of IGDB ratings it was never going to have.
         keep = scoring.curated_mask(
-            games["rating"].tolist(),
-            games["total_rating_count"].tolist() if "total_rating_count" in games.columns else [None] * len(games),
+            ratings,
+            counts if counts is not None else [None] * len(games),
             games["released_at"].tolist() if "released_at" in games.columns else None)
         kept = [r for r in discover_rows if keep[r]]
         # Same starvation guard as drop_off_mood. Measured pools are ~100x the
@@ -500,6 +770,12 @@ def build_recommendations(games, sessions, favorites, mood,
         else:
             print(f"[warn] curated filter left only {len(kept)} discover candidates; "
                   f"showing the unfiltered pool instead", file=sys.stderr)
+        # "Only well-known games" applies to the platform picker's rows too --
+        # they are discovery candidates like any other. Quietly: a one-console
+        # selection can legitimately be small.
+        console_kept = [r for r in console_rows if keep[r]]
+        if len(console_kept) >= 2 * CONSOLE_N:
+            console_rows = console_kept
 
     def column(row, name, default=None):
         if name not in games.columns:
@@ -515,20 +791,45 @@ def build_recommendations(games, sessions, favorites, mood,
         developers = [str(games["developer"].iloc[r] or "").strip()
                       for r in range(len(games))]
 
-    def build(rows, section, k):
+    console_stream = _console_rng(run_id)
+    steam_stream = _steam_rng(run_id)
+
+    def select(rows, k, grouped, stream=None):
+        """MMR top-k of `rows`, with this section's own Gumbel draw.
+
+        stream=None is the main stream, drawn over the first block (existing
+        PC rows) only -- with no Steam rows and nothing ticked that block IS
+        the whole vector, so this is the draw the launcher has always made.
+        Steam-admitted rows, which compete in the same PC sections, take their
+        noise from steam_stream at the same temperature. The platform picker's
+        selections pass console_stream and may draw over everything.
+        """
         section_scores = ranking_scores
         if explore and rows:
             # Temperature from this section's own visible range: the library
             # and the catalog differ by ~19x in how tightly packed their top
-            # scores are, so one absolute value cannot serve both.
-            section_scores = scoring.gumbel_perturb(
-                ranking_scores, rng,
-                scoring.section_temperature(ranking_scores, rows,
-                                            k=TEMPERATURE_BASIS_N))
-        selected = scoring.mmr_rerank(
+            # scores are, so one absolute value cannot serve both. Measured on
+            # the existing PC rows of the section, so adding Steam games to
+            # the pool does not rescale the noise everything else gets.
+            basis = [r for r in rows if r < n_igdb] if stream is None else rows
+            temperature = scoring.section_temperature(ranking_scores, basis or rows,
+                                                      k=TEMPERATURE_BASIS_N)
+            if stream is None:
+                section_scores = np.concatenate([
+                    scoring.gumbel_perturb(ranking_scores[:n_igdb], rng, temperature),
+                    scoring.gumbel_perturb(ranking_scores[n_igdb:n_base], steam_stream,
+                                           temperature) if n_base > n_igdb
+                    else ranking_scores[n_igdb:n_base],
+                    ranking_scores[n_base:]])
+            else:
+                section_scores = scoring.gumbel_perturb(ranking_scores, stream,
+                                                        temperature)
+        return scoring.mmr_rerank(
             rows, section_scores, item_vectors, k=k,
-            group_of=developers if section == "discover" else None,
-            max_per_group=scoring.MAX_PER_DEVELOPER if section == "discover" else None)
+            group_of=developers if grouped else None,
+            max_per_group=scoring.MAX_PER_DEVELOPER if grouped else None)
+
+    def build(selected, section):
 
         # How many cards this refresh reserves for games actually played, drawn
         # fresh each time. Ranking sources on similarity alone makes every card
@@ -581,7 +882,7 @@ def build_recommendations(games, sessions, favorites, mood,
                 "owned": section == "library",
                 "section": section,
             }
-            if section == "discover":
+            if section != "library":
                 # Unowned games are absent from the launcher's game list, so
                 # everything the details page renders has to travel with them.
                 # Keys mirror buildGameMap() in vortex_bridge.cpp so the same
@@ -597,15 +898,57 @@ def build_recommendations(games, sessions, favorites, mood,
                     "coverUrl": column(row, "cover_url", "") or "",
                     "steamAppId": int(column(row, "steam_appid", 0) or 0),
                     "releasedAt": str(column(row, "released_at", "") or ""),
+                    # Filled only for games NOT on PC, which only the platform
+                    # picker lets through. A PC pick carries an empty string
+                    # and its card is unchanged.
+                    "platforms": _platform_tag(column(row, "on_pc"),
+                                               column(row, "platforms"),
+                                               selected_platforms),
                 })
+                # Only for games Steam's reviews let in -- why a game with no
+                # IGDB rating is on the tab. Absent, not empty, everywhere
+                # else, so every other item stays byte-for-byte what it was.
+                steam_label = _steam_tag_label(n_igdb <= row < n_base,
+                                               column(row, "steam_label"),
+                                               column(row, "steam_reviews"))
+                if steam_label:
+                    item["steamLabel"] = steam_label
             items.append(item)
         return items
 
     # One flat array, each item tagged with its section. The bridge rejects
     # anything that isn't a top-level array (vortex_bridge.cpp:382), so the
     # split is expressed per-item and the UI groups on it.
-    items = (build(library_rows, "library", LIBRARY_N)
-             + build(discover_rows, "discover", DISCOVER_N))
+    #
+    # Selection order is library, Discover's PC slots, then everything the
+    # platform picker adds -- the first two on the main stream exactly as
+    # before, the rest on console_stream, so none of it can move a PC pick.
+    library_selected = select(library_rows, LIBRARY_N, grouped=False)
+
+    # Reserved slots: Settings can hold some of Discover's places for the
+    # ticked platforms. Never more than there are console candidates, so a
+    # thin selection gives the slots back to PC rather than leaving them empty.
+    reserved = min(max(int(reserve or 0), 0), MAX_RESERVED, len(console_rows))
+    pc_selected = select(discover_rows, DISCOVER_N - reserved, grouped=True)
+    discover_selected = pc_selected
+    if reserved:
+        console_picks = select(console_rows, reserved, grouped=True,
+                               stream=console_stream)
+        # Merged by the honest ranking score (fatigue included, no noise), so a
+        # console pick sits where its match strength puts it, not at the end.
+        # sorted() is stable: ties keep PC first.
+        discover_selected = sorted(pc_selected + console_picks,
+                                   key=lambda r: -ranking_scores[r])
+
+    # The console row: the ticked platforms' best, minus anything Discover
+    # already shows, so no game appears twice on the tab.
+    shown = set(discover_selected)
+    console_selected = select([r for r in console_rows if r not in shown],
+                              CONSOLE_N, grouped=True, stream=console_stream)
+
+    items = (build(library_selected, "library")
+             + build(discover_selected, "discover")
+             + build(console_selected, "console"))
     return items, len(eligible)
 
 
@@ -675,6 +1018,12 @@ def main():
     curated = "--curated" in flags
     ignore_played = "--ignore-played" in flags
     ignore_liked = "--ignore-liked" in flags
+    selected = parse_platform_flags(flags)
+    reserve = parse_reserve(flags)
+    # Debug and regression flag: rank as if Steam data had never been fetched.
+    # The output must then match the pre-Steam baseline byte for byte, which is
+    # how Steam is proven to be the only thing that changed the PC picks.
+    no_steam = "--no-steam" in flags
 
     # Defaults to Neutral, matching the launcher's pre-picker default: with no
     # mood stated, assume none rather than silently applying Relaxed's weights.
@@ -682,7 +1031,9 @@ def main():
     run_id = argv[1] if len(argv) > 1 else ""
 
     try:
-        games, sessions = load_frames()
+        games, sessions = load_frames(selected)
+        if no_steam:
+            games = without_steam(games)
     except Exception as exc:
         # Leave any previous recommendations.json alone; the bridge will reject
         # it on the nonce mismatch and fall back to its own ranking.
@@ -690,20 +1041,26 @@ def main():
         return 1
 
     catalog_age = warn_if_catalog_stale(games)
+    non_pc_rows, platform_counts = catalog_platform_stats()
 
     items, candidates = build_recommendations(
         games, sessions, load_favorites(), mood,
         explore=True, impressions=load_recent_impressions(), run_id=run_id,
-        curated=curated, ignore_played=ignore_played, ignore_liked=ignore_liked)
+        curated=curated, ignore_played=ignore_played, ignore_liked=ignore_liked,
+        selected_platforms=selected, reserve=reserve)
     status = "ok" if items else "no candidates"
     write_output(items, run_id, mood, status, candidates, curated=curated,
                  ignore_played=ignore_played, ignore_liked=ignore_liked,
-                 catalog_age_days=catalog_age)
+                 catalog_age_days=catalog_age, selected_platforms=selected,
+                 reserve=reserve, catalog_non_pc_rows=non_pc_rows,
+                 platform_counts=platform_counts)
     if run_id:
         record_served(items, run_id, mood)
     notes = "".join([", curated" if curated else "",
                      ", ignoring played" if ignore_played else "",
-                     ", ignoring liked" if ignore_liked else ""])
+                     ", ignoring liked" if ignore_liked else "",
+                     f", {len(selected)} platforms" if selected else "",
+                     f", {reserve} reserved" if selected and reserve else ""])
     print(f"{len(items)} recommendations from {candidates} candidates "
           f"(mood {mood}{notes}).")
     return 0

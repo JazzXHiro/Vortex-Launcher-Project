@@ -17,6 +17,7 @@
 #include "vortex_log.h"
 
 #include <QMetaObject>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -33,6 +34,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -45,6 +47,7 @@
 #include <QUuid>
 
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <QVersionNumber>
 #include <QtWebEngineCore/QWebEngineCookieStore>
@@ -77,6 +80,10 @@ static fs::path resolveBaseDir() {
     return app_data_dir();
 }
 
+// Defined with writeInstalledGames(); the constructor's quit handler calls it.
+static void writeTrayWatchlist(const fs::path &baseDir,
+                               const std::vector<BridgeGame> &games);
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Constructor
 // ─────────────────────────────────────────────────────────────────────────────
@@ -92,8 +99,27 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     loadPlayedLedger();
     seedPlayedLedgerFromStats();
     backfillPlayedLedgerMetadata();
+    loadPlatformGroups();
     loadSettings();
     loadOwnedSteamCache();
+    loadDetailsCache();
+    loadUnassignedSessions();
+    // The exe path in the Run value follows this install, should it have moved.
+    applyStartWithWindows();
+    watchForTrayExit();
+
+    // The details cache saves on a short debounce; whatever is still waiting
+    // when the app quits is written now rather than lost.
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_detailsSaveTimer && m_detailsSaveTimer->isActive()) {
+            m_detailsSaveTimer->stop();
+            saveDetailsCache();
+        }
+        // The library the tray is about to watch is the one on screen now,
+        // renames and removals included.
+        if (m_runInTray)
+            writeTrayWatchlist(m_baseDir, m_internalGames);
+    });
 }
 
 static std::string trimCopy(std::string value) {
@@ -646,6 +672,7 @@ static bool runPythonScriptStreaming(const fs::path &scriptPath,
 static bool runRecommendationScript(const fs::path &scriptPath, int mood,
                                     const QString &runId, bool curated,
                                     bool ignorePlayed, bool ignoreLiked,
+                                    const QStringList &platforms, int reserve,
                                     QString *details) {
     const QString script = pathToQString(scriptPath);
     const QString moodArg = QString::number(mood);
@@ -663,6 +690,19 @@ static bool runRecommendationScript(const fs::path &scriptPath, int mood,
         scriptArgs << "--ignore-played";
     if (ignoreLiked)
         scriptArgs << "--ignore-liked";
+    // The platform picker, as one JSON argument: the ids are plain today, but
+    // IGDB's names carry '|' and '/', and JSON is the one encoding recommend.py
+    // already parses without a second escaping scheme. Nothing ticked passes
+    // nothing at all, so the PC-only command line is unchanged.
+    if (!platforms.isEmpty()) {
+        QStringList sorted = platforms;
+        sorted.sort();
+        scriptArgs << QStringLiteral("--platforms=")
+                          + QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(sorted))
+                                                  .toJson(QJsonDocument::Compact));
+        if (reserve > 0)
+            scriptArgs << QStringLiteral("--reserve=%1").arg(reserve);
+    }
 
     const QList<QPair<QString, QStringList>> commands = pythonCommands(scriptArgs);
 
@@ -850,6 +890,46 @@ static QVariantMap bareSnapshotFor(const QString &name) {
     return snapshot;
 }
 
+// tray_watchlist.txt -- the library as VortexTray.exe watches it while the
+// launcher is closed: KEY \t NAME \t SOURCE \t APPID \t INSTALL_DIR \t
+// GAME_PATH. The key is the one this launcher records sessions under, so the
+// tray's sessions land on the same row. A game removed from the library is not
+// in m_internalGames and so is not watched.
+static void writeTrayWatchlist(const fs::path &baseDir,
+                               const std::vector<BridgeGame> &games) {
+    // Same rule as installed_games.txt: an empty or interrupted scan must not
+    // leave the tray watching nothing.
+    if (games.empty()) return;
+
+    const fs::path path = baseDir / "tray_watchlist.txt";
+    const fs::path temp = baseDir / "tray_watchlist.txt.tmp";
+    {
+        std::ofstream out(temp, std::ios::trunc);
+        if (!out) return;
+        const auto clean = [](std::string s) {
+            std::replace(s.begin(), s.end(), '\t', ' ');
+            std::replace(s.begin(), s.end(), '\n', ' ');
+            return s;
+        };
+        out << "# Library for VortexTray.exe. Written by the launcher.\n";
+        out << "# Format: KEY\tNAME\tSOURCE\tAPPID\tINSTALL_DIR\tGAME_PATH\n";
+        for (const BridgeGame &game : games) {
+            if (game.installDir.empty()) continue;
+            const std::string source = game.source == "Steam" ? "Steam"
+                                       : game.isRiot          ? "Riot"
+                                       : game.isEa            ? "EA"
+                                                              : "Local";
+            out << clean(makePtKey(game)) << '\t' << clean(game.name) << '\t' << source
+                << '\t' << game.appid << '\t' << clean(game.installDir.u8string()) << '\t'
+                << clean(game.gamePath.u8string()) << '\n';
+        }
+        if (!out) return;
+    }
+    std::error_code ec;
+    fs::rename(temp, path, ec);
+    if (ec) fs::remove(temp, ec);
+}
+
 // The set of games that exist on this machine right now, with the exact names
 // the UI shows. The analytics side cannot work either of those out for itself:
 // igdb_cache.txt is append-only and is never pruned on uninstall, and it is
@@ -967,9 +1047,15 @@ static QVariantMap recommendationFromGameMap(QVariantMap game, double score, boo
 // copies analytics/ next to the exe on every build, rewriting mtimes.
 // catalogAgeDays, when given, receives the sidecar's catalog_age_days for a
 // matching run, or -1 when the run did not match or the catalog is empty.
+// catalogNonPcRows likewise receives catalog_non_pc_rows, or -1, and
+// platformCounts the platform picker's per-checkbox game counts.
 static bool recommendationRunMatches(const fs::path &metaPath, const QString &runId,
-                                     double *catalogAgeDays = nullptr) {
+                                     double *catalogAgeDays = nullptr,
+                                     int *catalogNonPcRows = nullptr,
+                                     QVariantMap *platformCounts = nullptr) {
     if (catalogAgeDays) *catalogAgeDays = -1.0;
+    if (catalogNonPcRows) *catalogNonPcRows = -1;
+    if (platformCounts) platformCounts->clear();
 
     QFile file(pathToQString(metaPath));
     if (!file.open(QIODevice::ReadOnly))
@@ -988,6 +1074,13 @@ static bool recommendationRunMatches(const fs::path &metaPath, const QString &ru
         if (age.isDouble())
             *catalogAgeDays = age.toDouble();
     }
+    if (catalogNonPcRows) {
+        const QJsonValue rows = meta.value("catalog_non_pc_rows");
+        if (rows.isDouble())
+            *catalogNonPcRows = rows.toInt(-1);
+    }
+    if (platformCounts)
+        *platformCounts = meta.value("platform_counts").toObject().toVariantMap();
     return true;
 }
 
@@ -1039,7 +1132,8 @@ static QVariantList readRecommendationJson(const fs::path &jsonPath, const QVari
             // ended up presented as a discovery. Fixed at the source in
             // sync_local_data.py; kept here so a future mismatch is caught
             // and named rather than drawn on screen.
-            if (section == "discover") {
+            // Both unowned sections: Discover and the platform picker's row.
+            if (section != "library") {
                 vlog::item("Recommend", name.toStdString(), vlog::Status::Skipped,
                            "listed as discovery but it is in the library");
                 continue;
@@ -1085,6 +1179,12 @@ static QVariantList readRecommendationJson(const fs::path &jsonPath, const QVari
         item["steamAppId"] = object.value("steamAppId").toInt(0);
         item["coverUrl"] = object.value("coverUrl").toString();
         item["releasedAt"] = object.value("releasedAt").toString();
+        // Empty for PC games; "PlayStation 5 · Nintendo Switch" for a pick the
+        // "Include all platforms" setting let in. The card shows it as a pill.
+        item["platforms"] = object.value("platforms").toString();
+        // "Steam · Very Positive (950)" for a game admitted on Steam reviews
+        // alone (IGDB has too few ratings for it); absent, so empty, otherwise.
+        item["steamLabel"] = object.value("steamLabel").toString();
         item["playtime"] = "Not in library";
         item["lastPlayed"] = "N/A";
         // Nothing is installed for these, but the key has to exist: the details
@@ -1094,9 +1194,10 @@ static QVariantList readRecommendationJson(const fs::path &jsonPath, const QVari
         item["matched"] = false;
 
         // Art loads live by URL; nothing is downloaded for these. IGDB's cover
-        // stands in until the live-art lookup answers (applyLiveArtwork()),
-        // and for the hero too -- GameDetails blurs a portrait stand-in
-        // deliberately rather than stretching it sharp.
+        // goes in only for prepareLiveArtwork() to judge: it stays only once
+        // SteamGridDB has answered with no grid, and is cleared until then
+        // (applyLiveArtFallback()). The hero likewise -- GameDetails blurs a
+        // portrait stand-in deliberately rather than stretching it sharp.
         const QString coverUrl = item.value("coverUrl").toString();
         const QString heroUrl = igdbHeroUrl(coverUrl);
         item["coverPath"] = coverUrl;
@@ -1157,6 +1258,11 @@ QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     game["isEa"]       = bg.isEa;
     game["isRiot"]     = bg.isRiot;
     game["appid"]      = bg.appid;
+    // The key every details page and the Steam lookups read; the other row
+    // kinds (played, owned, recommended) already carry it.
+    game["steamAppId"] = bg.source == "Steam" ? bg.appid : 0;
+    game["familyShared"] = bg.sharedBy != 0;
+    game["sharedById"]   = bg.sharedBy != 0 ? QString::number(bg.sharedBy) : QString();
     game["installDir"] = QString::fromStdString(bg.installDir.string());
     game["gamePath"]   = QString::fromStdString(bg.gamePath.string());   // empty for Steam
 
@@ -1271,19 +1377,25 @@ void VortexBridge::startRecommendationRun() {
         return;
     }
     setRecommendationLoading(true);
-    setRecommendationStatus("Loading recommendations...");
+    if (!m_initialLoadStatusShown) {
+        m_initialLoadStatusShown = true;
+        setRecommendationStatus("Loading recommendations...");
+    }
 
     const fs::path baseDir = m_baseDir;
     const int mood = m_currentMood;
     const bool curated = m_curatedOnly;
     const bool ignorePlayed = m_ignorePlayedGames;
     const bool ignoreLiked = m_ignoreLikedGames;
+    const QStringList platforms = m_enabledPlatforms;
+    const int reserve = m_reserveDiscoverSlots ? m_reservedDiscoverSlotCount : 0;
     const QVariantList gameListSnapshot = m_gameList;
     // Nonce proving the JSON we read came from the run we just started.
     const QString runId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
     QThread *thread = QThread::create([this, baseDir, mood, curated, ignorePlayed,
-                                       ignoreLiked, gameListSnapshot, runId]() {
+                                       ignoreLiked, platforms, reserve, gameListSnapshot,
+                                       runId]() {
         const std::optional<fs::path> scriptPath =
             existingPath(analyticsDir(baseDir) / "recommend.py");
 
@@ -1297,7 +1409,7 @@ void VortexBridge::startRecommendationRun() {
             scriptAttempted = true;
             scriptOk = runRecommendationScript(*scriptPath, mood, runId, curated,
                                                ignorePlayed, ignoreLiked,
-                                               &scriptDetails);
+                                               platforms, reserve, &scriptDetails);
 
             // scriptDetails used to be captured here and then never read, so
             // the one thing that could explain a failure -- the Python stderr,
@@ -1308,7 +1420,13 @@ void VortexBridge::startRecommendationRun() {
                            "mood " + std::to_string(mood) +
                            (curated ? ", curated" : "") +
                            (ignorePlayed ? ", ignoring played" : "") +
-                           (ignoreLiked ? ", ignoring liked" : ""));
+                           (ignoreLiked ? ", ignoring liked" : "") +
+                           (platforms.isEmpty()
+                                ? std::string()
+                                : ", platforms " + platforms.join(',').toStdString()
+                                      + (reserve > 0 ? ", " + std::to_string(reserve)
+                                                           + " reserved"
+                                                     : std::string())));
                 // Warnings from a successful run: "no genre data", "catalog is
                 // N days old". These are why an empty list is empty.
                 for (const QString &warning : scriptDetails.split('\n', Qt::SkipEmptyParts))
@@ -1342,10 +1460,16 @@ void VortexBridge::startRecommendationRun() {
         removeLegacyCandidateImages(baseDir);
 
         double catalogAgeDays = -1.0;
-        if (jsonPath && recommendationRunMatches(metaPath, runId, &catalogAgeDays)) {
+        int catalogNonPcRows = -1;
+        QVariantMap platformCounts;
+        const bool runMatched =
+            jsonPath && recommendationRunMatches(metaPath, runId, &catalogAgeDays,
+                                                 &catalogNonPcRows, &platformCounts);
+        if (runMatched) {
             recommendations = readRecommendationJson(*jsonPath, gameListSnapshot);
+            // Success says nothing in the header; only problems are worth a line.
             if (!recommendations.isEmpty())
-                status = "ML recommendations ready";
+                status = QString();
         }
 
         if (recommendations.isEmpty()) {
@@ -1363,7 +1487,9 @@ void VortexBridge::startRecommendationRun() {
         // The same sentence the UI shows, in the log, so a screenshot of one
         // and a copy of the other cannot disagree.
         vlog::line("Recommend", std::to_string(recommendations.size()) +
-                                " shown -- " + status.toStdString());
+                                " shown -- " +
+                                (status.isEmpty() ? std::string("ML recommendations ready")
+                                                  : status.toStdString()));
 
         // How many discovery picks survived. Zero with no download running is
         // what the Discover empty state keys off, and what decides whether the
@@ -1375,7 +1501,8 @@ void VortexBridge::startRecommendationRun() {
         }
 
         QMetaObject::invokeMethod(this, [this, recommendations, status, discoverCount,
-                                         catalogAgeDays]() {
+                                         catalogAgeDays, catalogNonPcRows,
+                                         platformCounts, runMatched]() {
             m_recommendationList = recommendations;
             // Live art the cache already knows goes on before the first paint;
             // the rest is looked up, the visible picks ahead of the saved lists.
@@ -1387,7 +1514,18 @@ void VortexBridge::startRecommendationRun() {
                 entry = item;
             }
             m_discoverCandidateCount = discoverCount;
-            m_catalogAgeDays = catalogAgeDays;
+            if (catalogAgeDays != m_catalogAgeDays) {
+                m_catalogAgeDays = catalogAgeDays;
+                emit catalogInfoChanged();
+            }
+            m_catalogNonPcRows = catalogNonPcRows;
+            // Only from a run that actually reported them: a failed run says
+            // nothing about the catalog, and must not blank the counts the
+            // checkboxes are showing.
+            if (runMatched && platformCounts != m_platformCounts) {
+                m_platformCounts = platformCounts;
+                emit platformCountsChanged();
+            }
             setRecommendationLoading(false);
             setRecommendationStatus(status);
 
@@ -1544,14 +1682,44 @@ void VortexBridge::applyResolvedMetadata(const QString &name, long long igdbId) 
 // ─────────────────────────────────────────────────────────────────────────────
 
 // A game SteamGridDB and Steam both had nothing for is asked again after this
-// long, as the old .artwork_state negative cache did; one with art never is --
-// a CDN URL does not go stale.
+// long, as the old .artwork_state negative cache did; one with art is not
+// asked again unless one of its URLs dies -- an asset deleted upstream --
+// which liveArtFailed() finds out from the image that would not load.
 static constexpr qint64 kLiveArtEmptyRetrySeconds = 7 * 24 * 60 * 60;
 
 static const char *const kLiveArtKeys[] = { "liveCoverUrl", "liveHeroUrl", "liveLogoUrl" };
 
 static QString liveArtKey(const QString &name) {
     return name.trimmed().toLower();
+}
+
+// Which SteamGridDB matching an answer came from. Before 1 the search took its
+// first result whatever its name, so a game SteamGridDB does not know got a
+// namesake's art -- "Silver Palace" showed 1999's "Silver". Those answers, in
+// live_artwork.json and in the saved rows alike, are dropped and asked again.
+static constexpr int kLiveArtMatchVersion = 1;
+
+static bool liveArtIsCurrent(const QVariantMap &art) {
+    return art.value("liveArtVersion").toInt() >= kLiveArtMatchVersion;
+}
+
+// Strips a row of live art an older matching put there: the URLs, and any art
+// slot still pointing at one of them, which applyLiveArtFallback() then
+// refills from IGDB's cover. Art of the row's own under Images/ is untouched.
+static void dropStaleLiveArt(QVariantMap &item) {
+    if (liveArtIsCurrent(item) || !item.value("liveArtResolved").toBool())
+        return;
+    QSet<QString> stale;
+    for (const char *key : kLiveArtKeys) {
+        const QString url = item.value(key).toString();
+        if (!url.isEmpty())
+            stale.insert(url);
+        item.remove(key);
+    }
+    for (const char *slot : { "coverPath", "heroPath", "logoPath" })
+        if (stale.contains(item.value(slot).toString()))
+            item.remove(slot);
+    item.remove("liveArtResolved");
 }
 
 static bool liveArtHasAny(const QVariantMap &art) {
@@ -1587,15 +1755,34 @@ static bool isMissingLocalFile(const QString &value) {
 // carries, so a better answer replaces an earlier stand-in -- but only when
 // there is something to put there, so an owned game's ledger row with no
 // Images/ art and no coverUrl is left as it was.
-static void applyLiveArtFallback(QVariantMap &item, const fs::path &candidateRoot) {
+//
+// IGDB's cover is the grid only once SteamGridDB has answered with none
+// (`gridKnown`, `knownGrid`: VortexBridge::liveCoverAnswer()), so it is never
+// shown only to be swapped for SteamGridDB's. Until then a slot holding it --
+// put there by the row's builder, or saved by an earlier run -- is emptied and
+// the card shows its placeholder. The hero built from IGDB's cover follows the
+// same rule; with a SteamGridDB grid and no hero anywhere, the grid stands in.
+static void applyLiveArtFallback(QVariantMap &item, const fs::path &candidateRoot,
+                                 bool gridKnown, const QString &knownGrid) {
     const QString coverUrl = item.value("coverUrl").toString();
-    QString cover = item.value("liveCoverUrl").toString();
-    if (cover.isEmpty())
-        cover = coverUrl;
+    const QString igdbHero = igdbHeroUrl(coverUrl);
+    QString grid = item.value("liveCoverUrl").toString();
+    if (grid.isEmpty())
+        grid = knownGrid;   // an answer this row has not been handed yet
+    const bool igdbAllowed = grid.isEmpty() && gridKnown;
+    const QString cover = !grid.isEmpty() ? grid : igdbAllowed ? coverUrl : QString();
     QString hero = item.value("liveHeroUrl").toString();
     if (hero.isEmpty())
-        hero = igdbHeroUrl(coverUrl);
+        hero = igdbAllowed && !igdbHero.isEmpty() ? igdbHero : cover;
     const QString logo = item.value("liveLogoUrl").toString();
+
+    if (!igdbAllowed) {
+        for (const char *slot : { "coverPath", "heroPath" }) {
+            const QString current = item.value(slot).toString();
+            if (!current.isEmpty() && (current == coverUrl || current == igdbHero))
+                item[slot] = QString();
+        }
+    }
 
     auto rebuild = [&](const char *key, const QString &value) {
         const QString current = item.value(key).toString();
@@ -1606,7 +1793,7 @@ static void applyLiveArtFallback(QVariantMap &item, const fs::path &candidateRoo
             item[key] = value;
     };
     rebuild("coverPath", cover);
-    rebuild("heroPath", hero.isEmpty() ? cover : hero);
+    rebuild("heroPath", hero);
     rebuild("logoPath", logo);
 }
 
@@ -1630,8 +1817,11 @@ void VortexBridge::loadLiveArtCache() {
         return;
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
     for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
-        if (it.value().isObject())
-            m_liveArtCache.insert(it.key(), it.value().toObject().toVariantMap());
+        if (!it.value().isObject())
+            continue;
+        const QVariantMap art = it.value().toObject().toVariantMap();
+        if (liveArtIsCurrent(art))
+            m_liveArtCache.insert(it.key(), art);
     }
 }
 
@@ -1658,6 +1848,62 @@ bool VortexBridge::liveArtCacheIsFresh(const QString &name) const {
     return at > 0 && now >= at && now - at < kLiveArtEmptyRetrySeconds;
 }
 
+// A cache entry with an age is a definitive answer, even one aged out and due
+// asking again: SteamGridDB had no grid then, so IGDB's cover may show while
+// it is re-asked. A dead-URL stub (no age) is not, nor is no entry at all.
+VortexBridge::LiveCoverAnswer VortexBridge::liveCoverAnswer(const QString &name) const {
+    LiveCoverAnswer answer;
+    const QString key = liveArtKey(name);
+    const auto session = m_liveCoverAnswers.constFind(key);
+    if (session != m_liveCoverAnswers.constEnd()) {
+        answer.known = true;
+        answer.url   = session.value();
+        return answer;
+    }
+    const auto cached = m_liveArtCache.constFind(key);
+    if (cached != m_liveArtCache.constEnd() && cached.value().value("at").toLongLong() != 0) {
+        answer.known = true;
+        answer.url   = cached.value().value("liveCoverUrl").toString();
+    }
+    return answer;
+}
+
+// SteamGridDB reached, so its grid is settled whatever becomes of Steam's CDN
+// probes or a Discover page's wait for an app id. A URL liveArtFailed() found
+// dead counts as no grid.
+void VortexBridge::noteLiveCoverAnswer(const QString &name, QString grid) {
+    const QString key = liveArtKey(name);
+    if (!grid.isEmpty()
+        && m_liveArtCache.value(key).value("deadUrls").toStringList().contains(grid))
+        grid.clear();
+    m_liveCoverAnswers.insert(key, grid);
+
+    // A page waiting on this game shows the cover now, not after a parked
+    // answer's wait for IGDB's app id.
+    if (browseDetailsAreFor(name)) {
+        setBrowseCover(m_browseDetails, name);
+        emit browseDetailsChanged();
+    }
+}
+
+bool VortexBridge::browseDetailsAreFor(const QString &name) const {
+    return !name.isEmpty()
+        && (QString::compare(m_browseDetails.value("name").toString(), name,
+                             Qt::CaseInsensitive) == 0
+            || QString::compare(m_browseDetails.value("liveArtName").toString(), name,
+                                Qt::CaseInsensitive) == 0);
+}
+
+void VortexBridge::setBrowseCover(QVariantMap &details, const QString &name) const {
+    // An owned game's page settled its cover in applyBrowseDetails(); a lookup
+    // for a namesake row must not take it away.
+    if (!details.value("ownedName").toString().isEmpty())
+        return;
+    const LiveCoverAnswer answer = liveCoverAnswer(name);
+    details["liveCoverUrl"] = answer.url;
+    details["coverSettled"] = answer.known;
+}
+
 QVariantMap VortexBridge::savedRowFor(const QString &name) const {
     QVariantMap row = findGameByName(m_wishlist, name);
     if (row.isEmpty())
@@ -1670,6 +1916,7 @@ QVariantMap VortexBridge::savedRowFor(const QString &name) const {
 void VortexBridge::prepareLiveArtwork(QVariantMap &row, bool urgent) {
     const QString name = row.value("name").toString();
     const fs::path legacyRoot = legacyCandidateImagesDir(m_baseDir);
+    dropStaleLiveArt(row);
 
     const auto cached = m_liveArtCache.constFind(liveArtKey(name));
     if (cached != m_liveArtCache.constEnd()) {
@@ -1685,11 +1932,13 @@ void VortexBridge::prepareLiveArtwork(QVariantMap &row, bool urgent) {
         for (const char *key : kLiveArtKeys)
             art[key] = row.value(key).toString();
         art["at"] = QDateTime::currentSecsSinceEpoch();
+        art["liveArtVersion"] = kLiveArtMatchVersion;
         m_liveArtCache.insert(liveArtKey(name), art);
         saveLiveArtCache();
     }
 
-    applyLiveArtFallback(row, legacyRoot);
+    const LiveCoverAnswer grid = liveCoverAnswer(name);
+    applyLiveArtFallback(row, legacyRoot, grid.known, grid.url);
     if (!hasLocalCover(row, legacyRoot) && !liveArtCacheIsFresh(name))
         resolveLiveArtwork(name, urgent);
 }
@@ -1737,6 +1986,8 @@ void VortexBridge::pumpLiveArtwork() {
                 // The slot is SteamGridDB's. Steam's probes are cheap HEADs and
                 // may sit waiting on IGDB, so they do not hold it.
                 --m_liveArtRunning;
+                if (reachable)
+                    noteLiveCoverAnswer(name, art.value("liveCoverUrl").toString());
                 finishLiveArtwork(name, art, reachable);
                 pumpLiveArtwork();
             }, Qt::QueuedConnection);
@@ -1749,8 +2000,18 @@ void VortexBridge::pumpLiveArtwork() {
 // Fills whatever SteamGridDB had no answer for from Steam's CDN. HEAD, not GET:
 // the question is only whether the URL exists, and an old app 404s on
 // library_hero.jpg -- a URL QML would otherwise draw as a blank banner.
-void VortexBridge::finishLiveArtwork(const QString &name, const QVariantMap &art,
+void VortexBridge::finishLiveArtwork(const QString &name, const QVariantMap &answer,
                                      bool definitive) {
+    // SteamGridDB can go on listing an asset its CDN no longer serves. A URL
+    // liveArtFailed() found dead is not taken back: the slot goes to Steam's
+    // CDN below, or to the fallbacks.
+    QVariantMap art = answer;
+    const QStringList dead =
+        m_liveArtCache.value(liveArtKey(name)).value("deadUrls").toStringList();
+    for (const char *key : kLiveArtKeys)
+        if (dead.contains(art.value(key).toString()))
+            art[key] = QString();
+
     QVariantMap row = findGameByName(m_recommendationList, name);
     if (row.isEmpty())
         row = savedRowFor(name);
@@ -1864,11 +2125,17 @@ void VortexBridge::applyLiveArtwork(const QString &name, const QVariantMap &art,
         for (const char *key : kLiveArtKeys)
             entry[key] = art.value(key).toString();
         entry["at"] = QDateTime::currentSecsSinceEpoch();
+        entry["liveArtVersion"] = kLiveArtMatchVersion;
+        // Kept across answers, so a URL found dead stays refused next launch.
+        const QVariant dead = m_liveArtCache.value(liveArtKey(name)).value("deadUrls");
+        if (dead.isValid())
+            entry["deadUrls"] = dead;
         m_liveArtCache.insert(liveArtKey(name), entry);
         saveLiveArtCache();
     }
 
     const fs::path legacyRoot = legacyCandidateImagesDir(m_baseDir);
+    const LiveCoverAnswer grid = liveCoverAnswer(name);
     auto apply = [&](QVariantList &list) {
         bool changed = false;
         for (QVariant &entry : list) {
@@ -1880,13 +2147,16 @@ void VortexBridge::applyLiveArtwork(const QString &name, const QVariantMap &art,
                 continue;
 
             const QVariantMap before = item;
+            dropStaleLiveArt(item);
             for (auto it = art.constBegin(); it != art.constEnd(); ++it) {
                 if (!it.value().toString().isEmpty())
                     item[it.key()] = it.value();
             }
-            if (definitive)
+            if (definitive) {
                 item["liveArtResolved"] = true;
-            applyLiveArtFallback(item, legacyRoot);
+                item["liveArtVersion"] = kLiveArtMatchVersion;
+            }
+            applyLiveArtFallback(item, legacyRoot, grid.known, grid.url);
             if (item == before)
                 continue;
             entry = item;
@@ -1921,19 +2191,165 @@ void VortexBridge::applyLiveArtwork(const QString &name, const QVariantMap &art,
     // wait is over either way, so IGDB's banner may stand in for the rest. A
     // not-installed game's page asked under its Steam name, kept as
     // liveArtName once IGDB's title replaces it.
-    if (QString::compare(m_browseDetails.value("name").toString(), name,
-                         Qt::CaseInsensitive) == 0
-        || QString::compare(m_browseDetails.value("liveArtName").toString(), name,
-                            Qt::CaseInsensitive) == 0) {
+    if (browseDetailsAreFor(name)) {
         const QString hero = art.value("liveHeroUrl").toString();
         const QString logo = art.value("liveLogoUrl").toString();
         if (!hero.isEmpty())
             m_browseDetails["bannerUrl"] = hero;
         if (!logo.isEmpty())
             m_browseDetails["logoUrl"] = logo;
+        setBrowseCover(m_browseDetails, name);
         m_browseDetails["artPending"] = false;
         emit browseDetailsChanged();
     }
+}
+
+void VortexBridge::liveArtFailed(QString name, QString url) {
+    if (name.isEmpty() || !url.startsWith(QLatin1String("http")))
+        return;
+
+    // Only a URL this cache handed out is its to evict: IGDB's cover, Steam's
+    // header or a row's own file failing says nothing about live_artwork.json.
+    const auto cached = m_liveArtCache.constFind(liveArtKey(name));
+    if (cached == m_liveArtCache.constEnd())
+        return;
+    bool ours = false;
+    for (const char *key : kLiveArtKeys)
+        ours = ours || cached.value().value(key).toString() == url;
+    if (!ours || m_liveArtDeadChecked.contains(url))
+        return;
+    m_liveArtDeadChecked.insert(url);
+
+    // An image that would not load says nothing about why. Only the CDN saying
+    // the file is gone counts; offline, the cache stays and a later failure
+    // asks again.
+    if (!m_network)
+        m_network = new QNetworkAccessManager(this);
+    QNetworkRequest request { QUrl(url) };
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = m_network->head(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, name, url]() {
+        reply->deleteLater();
+        const QNetworkReply::NetworkError error = reply->error();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (error == QNetworkReply::NoError && status == 200)
+            return;   // it is there: a decode hiccup, not a dead link
+        if (!isDefinitiveMiss(error)) {
+            m_liveArtDeadChecked.remove(url);
+            return;
+        }
+
+        // Answered again while the HEAD was out: nothing left to evict.
+        const QString key = liveArtKey(name);
+        const auto it = m_liveArtCache.find(key);
+        if (it == m_liveArtCache.end())
+            return;
+        bool stillCached = false;
+        for (const char *k : kLiveArtKeys)
+            stillCached = stillCached || it.value().value(k).toString() == url;
+        if (!stillCached)
+            return;
+
+        // The entry becomes a stub: no URLs and no age, so it is not fresh and
+        // the lookup below -- or the next launch's, if that one is cut short --
+        // runs; deadUrls keeps SteamGridDB from handing the same link back.
+        QStringList dead = it.value().value("deadUrls").toStringList();
+        if (!dead.contains(url))
+            dead << url;
+        // The stub has no age, so liveCoverAnswer() stops counting the grid as
+        // known. A dead grid is unknown until the lookup below answers; a dead
+        // hero or logo leaves the grid answer standing, so IGDB's cover (or
+        // SteamGridDB's grid) is not blanked while the rest is re-asked.
+        const QString grid = it.value().value("liveCoverUrl").toString();
+        if (grid == url)
+            m_liveCoverAnswers.remove(key);
+        else if (!m_liveCoverAnswers.contains(key))
+            m_liveCoverAnswers.insert(key, grid);
+        QVariantMap stub;
+        stub["deadUrls"]       = dead;
+        stub["at"]             = 0;
+        stub["liveArtVersion"] = kLiveArtMatchVersion;
+        it.value() = stub;
+        saveLiveArtCache();
+
+        vlog::line("Artwork", name.toStdString() + ": cached art is gone ("
+                              + url.toStdString() + "), asking SteamGridDB again");
+        dropDeadLiveArt(name, url);
+        m_liveArtAsked.remove(key);
+        resolveLiveArtwork(name, true);
+    });
+}
+
+// The same lists applyLiveArtwork() writes. The row's other live URLs stay:
+// only this one is known to be dead, and the lookup refreshes the rest.
+void VortexBridge::dropDeadLiveArt(const QString &name, const QString &url) {
+    const fs::path legacyRoot = legacyCandidateImagesDir(m_baseDir);
+    const LiveCoverAnswer grid = liveCoverAnswer(name);
+    auto strip = [&](QVariantList &list) {
+        bool changed = false;
+        for (QVariant &entry : list) {
+            QVariantMap item = entry.toMap();
+            if (item.value("matched").toBool())
+                continue;
+            if (QString::compare(item.value("name").toString(), name,
+                                 Qt::CaseInsensitive) != 0)
+                continue;
+
+            bool hit = false;
+            for (const char *key : kLiveArtKeys) {
+                if (item.value(key).toString() == url) {
+                    item.remove(key);
+                    hit = true;
+                }
+            }
+            for (const char *slot : { "coverPath", "heroPath", "logoPath" }) {
+                if (item.value(slot).toString() == url) {
+                    item.remove(slot);
+                    hit = true;
+                }
+            }
+            if (!hit)
+                continue;
+            // Unresolved again, so prepareLiveArtwork() does not adopt the
+            // row's leftovers back into the cache.
+            item.remove("liveArtResolved");
+            applyLiveArtFallback(item, legacyRoot, grid.known, grid.url);
+            entry = item;
+            changed = true;
+        }
+        return changed;
+    };
+
+    if (strip(m_recommendationList))
+        emit recommendationListChanged();
+    if (strip(m_wishlist)) {
+        saveWishlist();
+        emit wishlistChanged();
+    }
+    if (strip(m_favoriteSnapshots)) {
+        saveFavoriteSnapshots();
+        emit favoritesChanged();   // not gameListChanged, as in applyLiveArtwork()
+    }
+    if (strip(m_playedLedger)) {
+        savePlayedLedger();
+        emit playedGamesChanged();
+    }
+    strip(m_browseSnapshots);
+
+    bool browse = false;
+    for (const char *key : { "bannerUrl", "logoUrl" }) {
+        if (m_browseDetails.value(key).toString() == url) {
+            m_browseDetails.remove(key);
+            browse = true;
+        }
+    }
+    if (m_browseDetails.value("liveCoverUrl").toString() == url) {
+        setBrowseCover(m_browseDetails, name);
+        browse = true;
+    }
+    if (browse)
+        emit browseDetailsChanged();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2723,10 +3139,41 @@ void VortexBridge::loadSettings() {
         m_ignorePlayedGames = object.value("ignorePlayedGames").toBool(false);
     if (object.contains("ignoreLikedGames"))
         m_ignoreLikedGames = object.value("ignoreLikedGames").toBool(false);
+    if (object.contains("enabledPlatforms")) {
+        // Validated against platforms.json, so an id a later build retired
+        // drops out instead of being passed to recommend.py forever.
+        for (const QJsonValue &value : object.value("enabledPlatforms").toArray()) {
+            const QString id = value.toString();
+            if (m_platformIds.contains(id) && !m_enabledPlatforms.contains(id))
+                m_enabledPlatforms << id;
+        }
+    } else if (object.value("includeAllPlatforms").toBool(false)) {
+        // Migration from the single "Include all platforms" switch: it meant
+        // every platform, so every box starts ticked. Untick from there.
+        m_enabledPlatforms = QStringList(m_platformIds.cbegin(), m_platformIds.cend());
+        m_enabledPlatforms.sort();
+    }
+    if (object.contains("reserveDiscoverSlots"))
+        m_reserveDiscoverSlots = object.value("reserveDiscoverSlots").toBool(true);
+    if (object.contains("reservedDiscoverSlotCount"))
+        m_reservedDiscoverSlotCount =
+            std::clamp(object.value("reservedDiscoverSlotCount").toInt(3), 1, 6);
     if (object.contains("useSteamPlaytime"))
         m_useSteamPlaytime = object.value("useSteamPlaytime").toBool(false);
+    m_runInTray = object.value("runInTray").toBool(false);
+    m_startWithWindows = object.value("startWithWindows").toBool(false);
+    m_fullCatalogFetched = object.value("fullCatalogFetched").toBool(false);
+    m_fullCatalogAttempts = object.value("fullCatalogAttempts").toInt(0);
     if (object.contains("trailersStartMuted"))
         m_trailersStartMuted = object.value("trailersStartMuted").toBool(false);
+    if (object.contains("trailerQuality"))
+        m_trailerQuality = std::clamp(object.value("trailerQuality").toInt(0), 0, 4320);
+    if (object.contains("cardScale"))
+        m_cardScale = std::clamp(object.value("cardScale").toDouble(0.85), 0.7, 1.2);
+    if (object.contains("hideCardTitles"))
+        m_hideCardTitles = object.value("hideCardTitles").toBool(true);
+    if (object.contains("upcomingHypedOnly"))
+        m_upcomingHypedOnly = object.value("upcomingHypedOnly").toBool(true);
     if (object.contains("showUninstalled"))
         m_showUninstalled = object.value("showUninstalled").toBool(false);
     // A flag only -- the session itself is in SteamLogin.qml's WebEngine
@@ -2740,10 +3187,25 @@ void VortexBridge::saveSettings() const {
     object["curatedOnly"] = m_curatedOnly;
     object["ignorePlayedGames"] = m_ignorePlayedGames;
     object["ignoreLikedGames"] = m_ignoreLikedGames;
+    // Replaces the old "includeAllPlatforms" key, which saving drops; the
+    // migration in loadSettings() only ever reads it once.
+    object["enabledPlatforms"] = QJsonArray::fromStringList(m_enabledPlatforms);
+    object["reserveDiscoverSlots"] = m_reserveDiscoverSlots;
+    object["reservedDiscoverSlotCount"] = m_reservedDiscoverSlotCount;
     // stats_manager::use_steam_playtime() reads this same key straight off disk,
     // so the CLI shows whichever total the launcher is showing.
     object["useSteamPlaytime"] = m_useSteamPlaytime;
+    // VortexTray.exe reads runInTray straight off disk (read_settings_flag) and
+    // exits when it is off, so a stale Run entry cannot keep it alive.
+    object["runInTray"] = m_runInTray;
+    object["startWithWindows"] = m_startWithWindows;
+    object["fullCatalogFetched"] = m_fullCatalogFetched;
+    object["fullCatalogAttempts"] = m_fullCatalogAttempts;
     object["trailersStartMuted"] = m_trailersStartMuted;
+    object["trailerQuality"] = m_trailerQuality;
+    object["cardScale"] = m_cardScale;
+    object["hideCardTitles"] = m_hideCardTitles;
+    object["upcomingHypedOnly"] = m_upcomingHypedOnly;
     object["showUninstalled"] = m_showUninstalled;
     object["steamSignedIn"] = m_steamSignedIn;
 
@@ -2798,6 +3260,119 @@ void VortexBridge::setIgnoreLikedGames(bool enabled) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// loadPlatformGroups — the platform picker's checkboxes, from the same
+// analytics/platforms.json recommend.py reads, so a checkbox and the filter it
+// drives can never disagree. A missing or broken file leaves the picker empty
+// and the launcher PC-only, which is the safe failure.
+// ─────────────────────────────────────────────────────────────────────────────
+void VortexBridge::loadPlatformGroups() {
+    m_platformGroups.clear();
+    m_platformIds.clear();
+
+    QFile file(pathToQString(analyticsDir(m_baseDir) / "platforms.json"));
+    if (!file.open(QIODevice::ReadOnly)) {
+        vlog::line("Settings", "platforms.json not found; the platform picker is empty");
+        emit platformGroupsChanged();
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+
+    const QJsonArray groups = root.value("groups").toArray();
+    for (int g = 0; g < groups.size(); ++g) {
+        const QJsonObject group = groups.at(g).toObject();
+        QVariantList entries;
+        for (const QJsonValue &value : group.value("entries").toArray()) {
+            const QJsonObject entry = value.toObject();
+            const QString id = entry.value("id").toString();
+            if (id.isEmpty()) continue;
+            entries << QVariantMap{ { "id", id },
+                                    { "label", entry.value("label").toString(id) },
+                                    { "short", entry.value("short").toString(id) } };
+            m_platformIds.insert(id);
+        }
+        // "Other platforms" closes the last group rather than standing alone:
+        // one box would make a lonely group of its own.
+        if (g == groups.size() - 1) {
+            const QJsonObject other = root.value("other").toObject();
+            const QString id = other.value("id").toString(QStringLiteral("__other__"));
+            entries << QVariantMap{ { "id", id },
+                                    { "label", other.value("label").toString("Other platforms") },
+                                    { "short", other.value("short").toString("Other") } };
+            m_platformIds.insert(id);
+        }
+        m_platformGroups << QVariantMap{ { "title", group.value("title").toString() },
+                                         { "entries", entries } };
+    }
+    emit platformGroupsChanged();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The platform picker. Nothing ticked: recommend.py drops every non-PC catalog
+// row before ranking and the PC recommendations are exactly what they were
+// before the picker existed. Something ticked: those platforms fill the "ON
+// YOUR PLATFORMS" row (and the reserved Discover slots) -- once the catalog
+// has them. Every download now fetches all platforms, but a catalog from an
+// older build may be PC-only: the run this triggers then reports
+// catalog_non_pc_rows = 0 and maybeAutoFetchCatalog() downloads the rest.
+// ─────────────────────────────────────────────────────────────────────────────
+void VortexBridge::applyEnabledPlatforms(QStringList ids) {
+    QStringList clean;
+    for (const QString &id : ids) {
+        if (m_platformIds.contains(id) && !clean.contains(id))
+            clean << id;
+    }
+    clean.sort();
+    QStringList current = m_enabledPlatforms;
+    current.sort();
+    if (clean == current)
+        return;
+
+    const bool firstTicked = m_enabledPlatforms.isEmpty() && !clean.isEmpty();
+    m_enabledPlatforms = clean;
+    saveSettings();
+    emit enabledPlatformsChanged();
+    // The six-hour retry window exists to stop a failing fetch being retried
+    // on every heart. Ticking the first platform is a deliberate request for a
+    // different catalog, not a retry, so it must not wait behind one.
+    if (firstTicked)
+        m_catalogAutoFetchClock.invalidate();
+    loadRecommendations();
+}
+
+void VortexBridge::setPlatformEnabled(const QString &id, bool enabled) {
+    QStringList ids = m_enabledPlatforms;
+    if (enabled) ids << id;
+    else ids.removeAll(id);
+    applyEnabledPlatforms(ids);
+}
+
+void VortexBridge::setEnabledPlatforms(const QStringList &ids) {
+    applyEnabledPlatforms(ids);
+}
+
+void VortexBridge::setReserveDiscoverSlots(bool enabled) {
+    if (enabled == m_reserveDiscoverSlots)
+        return;
+    m_reserveDiscoverSlots = enabled;
+    saveSettings();
+    emit reserveDiscoverSlotsChanged();
+    // Nothing to re-rank when no platform is ticked: the flag is not passed.
+    if (!m_enabledPlatforms.isEmpty())
+        loadRecommendations();
+}
+
+void VortexBridge::setReservedDiscoverSlotCount(int count) {
+    count = std::clamp(count, 1, 6);  // 6 = MAX_RESERVED in recommend.py
+    if (count == m_reservedDiscoverSlotCount)
+        return;
+    m_reservedDiscoverSlotCount = count;
+    saveSettings();
+    emit reservedDiscoverSlotCountChanged();
+    if (!m_enabledPlatforms.isEmpty() && m_reserveDiscoverSlots)
+        loadRecommendations();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // setUseSteamPlaytime — "use Steam's own playtime" toggle from the settings
 // panel. Changes which figure Steam games display, nothing else: the baseline
 // import and the idle tracking run in both positions, so this can be flipped
@@ -2816,12 +3391,221 @@ void VortexBridge::setUseSteamPlaytime(bool enabled) {
     refreshGameList();
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Background tracking -- VortexTray.exe. See source/tray_main.cpp.
+// ─────────────────────────────────────────────────────────────────────────────
+static const char *kRunKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const char *kRunValue = "VortexTray";
+
+void VortexBridge::setRunInTray(bool enabled) {
+    if (enabled == m_runInTray)
+        return;
+    m_runInTray = enabled;
+    saveSettings();
+    if (enabled)
+        writeTrayWatchlist(m_baseDir, m_internalGames);
+    applyStartWithWindows();
+    vlog::line("Settings", std::string("keep tracking in the system tray: ") +
+                               (enabled ? "on" : "off"));
+    emit runInTrayChanged();
+}
+
+void VortexBridge::setStartWithWindows(bool enabled) {
+    if (enabled == m_startWithWindows)
+        return;
+    m_startWithWindows = enabled;
+    saveSettings();
+    applyStartWithWindows();
+    vlog::line("Settings", std::string("start tray with Windows: ") +
+                               (enabled ? "on" : "off"));
+    emit startWithWindowsChanged();
+}
+
+void VortexBridge::applyStartWithWindows() const {
+    QSettings run(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
+    const QString tray = QDir::toNativeSeparators(
+        QCoreApplication::applicationDirPath() + "/VortexTray.exe");
+    if (m_runInTray && m_startWithWindows && QFileInfo::exists(tray)) {
+        const QString value = "\"" + tray + "\"";
+        if (run.value(kRunValue).toString() != value)
+            run.setValue(kRunValue, value);
+    } else if (run.contains(kRunValue)) {
+        // Only ours: another install's entry is left to that install.
+        const QString current = run.value(kRunValue).toString();
+        if (current.contains(tray, Qt::CaseInsensitive))
+            run.remove(kRunValue);
+    }
+}
+
+// A session the tray was still recording when the launcher opened lands in
+// the stats file after this launcher has read it. The tray exits once the
+// game closes; when it has gone, the list is rebuilt and the session synced.
+void VortexBridge::watchForTrayExit() {
+    const auto trayRunning = []() {
+        HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\Vortex.Tray");
+        if (!mutex)
+            return false;
+        CloseHandle(mutex);
+        return true;
+    };
+    if (!trayRunning())
+        return;
+    vlog::line("Tray", "VortexTray.exe is still recording a game -- its session "
+                       "is picked up when it finishes");
+    m_trayWaitTimer = new QTimer(this);
+    m_trayWaitTimer->setInterval(5000);
+    connect(m_trayWaitTimer, &QTimer::timeout, this, [this, trayRunning]() {
+        // A scan in progress reads the stats file itself, and its own sync
+        // runs afterwards; wait for it rather than sync alongside it.
+        if (trayRunning() || m_isLoading)
+            return;
+        m_trayWaitTimer->stop();
+        m_trayWaitTimer->deleteLater();
+        m_trayWaitTimer = nullptr;
+        vlog::line("Tray", "VortexTray.exe has finished -- refreshing playtime");
+        loadUnassignedSessions();
+        if (!m_internalGames.empty()) {
+            refreshGameList();
+            resyncPlayData();
+        }
+    });
+    m_trayWaitTimer->start();
+}
+
+static QString formatSessionWhen(std::time_t start) {
+    return QDateTime::fromSecsSinceEpoch(static_cast<qint64>(start))
+        .toString(QStringLiteral("ddd d MMM, HH:mm"));
+}
+
+void VortexBridge::loadUnassignedSessions() {
+    QVariantList list;
+    for (const UnassignedSession &s : read_unassigned_sessions()) {
+        QVariantMap row;
+        row["exe"] = QString::fromStdString(s.exe);
+        row["start"] = static_cast<qlonglong>(s.start);
+        row["end"] = static_cast<qlonglong>(s.end);
+        row["idle"] = static_cast<qlonglong>(s.idle_seconds);
+        row["duration"] = formatPlaytimeLabel(static_cast<long long>(s.end - s.start));
+        row["when"] = formatSessionWhen(s.start);
+        QVariantList candidates;
+        for (const auto &[key, name] : s.candidates)
+            candidates << QVariantMap{{"key", QString::fromStdString(key)},
+                                      {"name", QString::fromStdString(name)}};
+        row["candidates"] = candidates;
+        list << row;
+    }
+    if (list == m_unassignedSessions)
+        return;
+    m_unassignedSessions = list;
+    emit unassignedSessionsChanged();
+}
+
+void VortexBridge::assignSession(int index, QString key) {
+    if (index < 0 || index >= m_unassignedSessions.size())
+        return;
+    const QVariantMap row = m_unassignedSessions.at(index).toMap();
+    const std::string exe = row.value("exe").toString().toStdString();
+    const std::time_t start = static_cast<std::time_t>(row.value("start").toLongLong());
+    const std::time_t end = static_cast<std::time_t>(row.value("end").toLongLong());
+
+    QString name;
+    for (const QVariant &c : row.value("candidates").toList())
+        if (c.toMap().value("key").toString() == key)
+            name = c.toMap().value("name").toString();
+
+    // Removed first: should recording fail half-way, the prompt must not come
+    // back and record it a second time.
+    remove_unassigned_session(exe, start, end);
+    if (!key.isEmpty() && !name.isEmpty()) {
+        record_play_session(key.toStdString(), name.toStdString(), start, end,
+                            row.value("idle").toLongLong());
+        vlog::item("Tray", name.toStdString(), vlog::Status::Ok,
+                   exe + " session assigned by hand: " +
+                       vlog::duration(static_cast<long long>(end - start)));
+    } else {
+        vlog::line("Tray", exe + " session dropped: not one of the library's games");
+    }
+    loadUnassignedSessions();
+    // Before the library has loaded the scan reads the stats file itself.
+    if (!key.isEmpty() && !name.isEmpty() && !m_internalGames.empty() && !m_isLoading) {
+        refreshGameList();
+        resyncPlayData();
+    }
+}
+
+void VortexBridge::resyncPlayData() {
+    const fs::path baseDir = m_baseDir;
+    const std::vector<BridgeGame> games = m_internalGames;
+    QThread *thread = QThread::create([this, baseDir, games]() {
+        writeInstalledGames(baseDir, games);
+        bool syncOk = false;
+        if (const std::optional<fs::path> syncScript =
+                existingPath(analyticsDir(baseDir) / "sync_local_data.py")) {
+            QString syncError, syncOutput;
+            syncOk = runPythonScript(*syncScript, &syncError, &syncOutput);
+            vlog::item("Playtime", "sync_local_data.py",
+                       syncOk ? vlog::Status::Ok : vlog::Status::Fail,
+                       syncOk ? syncOutput.trimmed().remove('\r').replace('\n', " | ").toStdString()
+                              : (syncError.isEmpty() ? "no output" : syncError.toStdString()));
+        }
+        QMetaObject::invokeMethod(this, [this, syncOk]() {
+            if (syncOk)
+                loadRecommendations();
+            else
+                setRecommendationStatus("Could not sync play data; recommendations may be stale");
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
 void VortexBridge::setTrailersStartMuted(bool enabled) {
     if (enabled == m_trailersStartMuted)
         return;
     m_trailersStartMuted = enabled;
     saveSettings();
     emit trailersStartMutedChanged();
+}
+
+void VortexBridge::setTrailerQuality(int height) {
+    height = std::clamp(height, 0, 4320);
+    if (m_trailerServer)
+        m_trailerServer->setQuality(height);
+    if (height == m_trailerQuality)
+        return;
+    m_trailerQuality = height;
+    saveSettings();
+    emit trailerQualityChanged();
+}
+
+void VortexBridge::setCardScale(double scale) {
+    scale = std::clamp(scale, 0.7, 1.2);
+    if (qFuzzyCompare(scale, m_cardScale))
+        return;
+    m_cardScale = scale;
+    saveSettings();
+    emit cardScaleChanged();
+}
+
+void VortexBridge::setHideCardTitles(bool enabled) {
+    if (enabled == m_hideCardTitles)
+        return;
+    m_hideCardTitles = enabled;
+    saveSettings();
+    emit hideCardTitlesChanged();
+}
+
+void VortexBridge::setUpcomingHypedOnly(bool enabled) {
+    if (enabled == m_upcomingHypedOnly)
+        return;
+    m_upcomingHypedOnly = enabled;
+    saveSettings();
+    emit upcomingHypedOnlyChanged();
+    // Refetch now rather than at the next visit an hour on. A fetch still in
+    // flight was asked under the old filter; loadUpcoming() makes it stale.
+    m_browseUpcomingClock.invalidate();
+    m_browseUpcomingLoading = false;
+    loadUpcoming();
 }
 
 // A row taken off the wishlist keeps its "wishlisted" flag at false rather than
@@ -3197,6 +3981,68 @@ void VortexBridge::applyNewReleases(const QByteArray &json, const QString &error
     emit browseNewReleasesChanged();
 }
 
+// Unreleased games run far thinner than recent ones -- most are placeholder
+// listings nobody follows -- so the Upcoming rail asks for more interest.
+static constexpr int    kUpcomingMinHypes     = 10;
+
+void VortexBridge::loadUpcoming() {
+    if (m_browseUpcomingLoading)
+        return;
+    if (m_browseUpcomingClock.isValid()
+        && m_browseUpcomingClock.elapsed() < kNewReleaseRefreshMs)
+        return;
+    const int seq = ++m_browseUpcomingSeq;
+
+    m_browseUpcomingLoading = true;
+    m_browseUpcomingStatus.clear();
+    emit browseUpcomingChanged();
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const std::string hypes = m_upcomingHypedOnly
+        ? " & hypes >= " + std::to_string(kUpcomingMinHypes) : std::string();
+    const std::string body =
+        "fields id,name,cover.image_id,first_release_date,total_rating,"
+        "genres.name,involved_companies.company.name,involved_companies.developer; "
+        "where first_release_date > " + std::to_string(now) +
+        " & game_type = 0 & version_parent = null & cover != null" + hypes + "; "
+        "sort first_release_date asc; limit 60;";
+
+    QThread *thread = QThread::create([this, seq, body]() {
+        QByteArray json;
+        QString error;
+        try {
+            json = QByteArray::fromStdString(igdb_query("games", body));
+        } catch (const std::exception &e) {
+            error = QString::fromStdString(e.what());
+        }
+        QMetaObject::invokeMethod(this, [this, seq, json, error]() {
+            applyUpcoming(seq, json, error);
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+void VortexBridge::applyUpcoming(int seq, const QByteArray &json, const QString &error) {
+    if (seq != m_browseUpcomingSeq)
+        return;                     // asked before the hype filter changed
+    m_browseUpcomingLoading = false;
+
+    if (!error.isEmpty()) {
+        // The clock is left alone, so the next visit to the tab retries.
+        vlog::line("Browse", "Upcoming failed: " + error.toStdString());
+        m_browseUpcomingStatus = browseErrorMessage(error);
+        emit browseUpcomingChanged();
+        return;
+    }
+
+    m_browseUpcoming = browseRows(json, m_gameList);
+    m_browseUpcomingStatus = m_browseUpcoming.isEmpty()
+        ? QStringLiteral("No upcoming games found.") : QString();
+    m_browseUpcomingClock.start();
+    emit browseUpcomingChanged();
+}
+
 void VortexBridge::loadBrowseDetails(qlonglong igdbId) {
     if (igdbId <= 0)
         return;
@@ -3205,7 +4051,7 @@ void VortexBridge::loadBrowseDetails(qlonglong igdbId) {
     // The grid row stands in until the full answer lands, so the page opens
     // on a title and a cover rather than on nothing.
     QVariantMap seed;
-    for (const QVariantList *list : {&m_browseResults, &m_browseNewReleases}) {
+    for (const QVariantList *list : {&m_browseResults, &m_browseNewReleases, &m_browseUpcoming}) {
         for (const QVariant &entry : *list) {
             const QVariantMap row = entry.toMap();
             if (row.value("igdbId").toLongLong() == igdbId) {
@@ -3231,12 +4077,19 @@ void VortexBridge::loadBrowseDetails(qlonglong igdbId) {
     // Only Steam's CDN, the fallback, waits for IGDB's Steam app id.
     const QString name = seed.value("name").toString();
     const bool owned = !name.isEmpty() && !findGameByName(m_gameList, name).isEmpty();
+    // The grid row's coverUrl is IGDB's: held back like every other unowned
+    // cover until SteamGridDB has answered without one. An owned game's page
+    // keeps IGDB's cover as before.
     if (!name.isEmpty() && !owned) {
         const auto cached = m_liveArtCache.constFind(liveArtKey(name));
         if (cached != m_liveArtCache.constEnd()) {
             seed["bannerUrl"] = cached.value().value("liveHeroUrl").toString();
             seed["logoUrl"]   = cached.value().value("liveLogoUrl").toString();
         }
+        setBrowseCover(seed, name);
+    } else {
+        seed["liveCoverUrl"] = QString();
+        seed["coverSettled"] = true;
     }
 
     m_browseDetails = seed;
@@ -3276,6 +4129,11 @@ void VortexBridge::loadBrowseDetailsForGame(QString name) {
     QVariantMap seed;
     seed["name"]       = row.isEmpty() ? name : row.value("name").toString();
     seed["coverUrl"]   = row.value("coverPath").toString();
+    // The row's own cover, already judged by applyLiveArtFallback(): not
+    // IGDB's unless SteamGridDB has none. applyBrowseDetails() re-judges once
+    // IGDB's cover replaces it.
+    seed["liveCoverUrl"] = QString();
+    seed["coverSettled"] = true;
     seed["developers"] = known(row.value("developer").toString());
     QStringList genres;
     for (const QString &genre : known(row.value("genres").toString()).split(',', Qt::SkipEmptyParts))
@@ -3372,6 +4230,401 @@ void VortexBridge::finishUnresolvedBrowseDetails(int seq) {
     loadBrowseTrailers(seq);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Details cache on disk, and the library prefetch
+//
+// A details page reads IGDB's facts, Steam's reviews and Steam's trailers.
+// Each is cached in memory by what it is keyed on, and the lot is saved to
+// details_cache.json, so after a restart a page opens on what it showed last
+// time. A page uses an entry of any age -- an old review count beats a
+// spinner -- and after every library scan prefetchLibraryDetails() fetches
+// whatever an installed game is missing or has let go stale.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Everything a details page reads from IGDB's /games, for one game or a batch.
+static const char *const kIgdbDetailsFields =
+    "id,name,summary,storyline,first_release_date,"
+    "total_rating,total_rating_count,aggregated_rating,aggregated_rating_count,"
+    "rating,rating_count,cover.image_id,screenshots.image_id,"
+    "videos.video_id,videos.name,"
+    "artworks.image_id,artworks.width,artworks.height,"
+    "genres.name,themes.name,game_modes.name,player_perspectives.name,"
+    "platforms.name,involved_companies.company.name,"
+    "involved_companies.developer,involved_companies.publisher,"
+    "external_games.uid,external_games.external_game_source";
+
+// How long each kind of entry counts as current. IGDB's facts barely move;
+// review counts do, daily.
+static constexpr qint64 kIgdbDetailsFreshSeconds = 14 * 24 * 60 * 60;
+static constexpr qint64 kSteamReviewsFreshSeconds = 24 * 60 * 60;
+static constexpr qint64 kSteamTrailersFreshSeconds = 7 * 24 * 60 * 60;
+// Entries this old are dropped when the file is read, so games long gone
+// from the library and the Discover pages do not pile up forever.
+static constexpr qint64 kDetailsCacheMaxAgeSeconds = 90 * 24 * 60 * 60;
+static constexpr int kDetailsCacheVersion = 1;
+// IGDB caps a query at 500 results; 200 keeps each request small.
+static constexpr int kIgdbPrefetchChunk = 200;
+// The store's appdetails allows about 200 calls in five minutes.
+static constexpr int kSteamPrefetchIntervalMs = 1500;
+
+// A stamp in the future (the clock went backwards) counts as stale, as in
+// liveArtCacheIsFresh().
+static bool detailsEntryFresh(qint64 at, qint64 maxAge) {
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    return at > 0 && now >= at && now - at < maxAge;
+}
+
+// Steam is external_game_source 1 -- the same mapping igdb_resolve_game()
+// uses for its appid lookup.
+static int igdbSteamAppId(const QJsonObject &game) {
+    for (const QJsonValue &entry : game.value("external_games").toArray()) {
+        const QJsonObject ext = entry.toObject();
+        if (ext.value("external_game_source").toInt() != 1)
+            continue;
+        const int appId = ext.value("uid").toString().toInt();
+        if (appId > 0)
+            return appId;
+    }
+    return 0;
+}
+
+fs::path VortexBridge::detailsCachePath() const {
+    return m_baseDir / "details_cache.json";
+}
+
+void VortexBridge::loadDetailsCache() {
+    QFile file(pathToQString(detailsCachePath()));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    if (root.value("version").toInt() != kDetailsCacheVersion)
+        return;                       // an older shape: start over
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const auto keep = [now](const QJsonObject &entry) {
+        const qint64 at = entry.value("at").toVariant().toLongLong();
+        return at > 0 && now - at < kDetailsCacheMaxAgeSeconds;
+    };
+
+    const QJsonObject igdb = root.value("igdb").toObject();
+    for (auto it = igdb.constBegin(); it != igdb.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        const qlonglong id = it.key().toLongLong();
+        if (id <= 0 || !keep(entry))
+            continue;
+        m_browseDetailsCache.insert(id, { entry.value("game").toString().toUtf8(),
+                                          entry.value("ttb").toString().toUtf8() });
+        m_browseDetailsAt.insert(id, entry.value("at").toVariant().toLongLong());
+    }
+
+    const QJsonObject reviews = root.value("reviews").toObject();
+    for (auto it = reviews.constBegin(); it != reviews.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        const int appId = it.key().toInt();
+        if (appId <= 0 || !keep(entry))
+            continue;
+        m_browseReviewsCache.insert(appId, entry.value("data").toObject().toVariantMap());
+        m_browseReviewsAt.insert(appId, entry.value("at").toVariant().toLongLong());
+    }
+
+    const QJsonObject trailers = root.value("trailers").toObject();
+    for (auto it = trailers.constBegin(); it != trailers.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        const int appId = it.key().toInt();
+        if (appId <= 0 || !keep(entry))
+            continue;
+        m_browseTrailersCache.insert(appId, entry.value("movies").toArray().toVariantList());
+        m_browseTrailersAt.insert(appId, entry.value("at").toVariant().toLongLong());
+    }
+
+    const QJsonObject search = root.value("search").toObject();
+    for (auto it = search.constBegin(); it != search.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        if (it.key().isEmpty() || !keep(entry))
+            continue;
+        m_steamSearchCache.insert(it.key(), entry.value("appId").toInt());
+        m_steamSearchAt.insert(it.key(), entry.value("at").toVariant().toLongLong());
+    }
+
+    vlog::line("Details", "Cache loaded: " + std::to_string(m_browseDetailsCache.size())
+               + " games, " + std::to_string(m_browseReviewsCache.size()) + " reviews, "
+               + std::to_string(m_browseTrailersCache.size()) + " trailer lists");
+}
+
+// QSaveFile, so a crash halfway through leaves the last good file in place.
+void VortexBridge::saveDetailsCache() const {
+    QJsonObject igdb;
+    for (auto it = m_browseDetailsCache.constBegin(); it != m_browseDetailsCache.constEnd(); ++it) {
+        QJsonObject entry;
+        entry["game"] = QString::fromUtf8(it.value().first);
+        entry["ttb"]  = QString::fromUtf8(it.value().second);
+        entry["at"]   = m_browseDetailsAt.value(it.key());
+        igdb.insert(QString::number(it.key()), entry);
+    }
+    QJsonObject reviews;
+    for (auto it = m_browseReviewsCache.constBegin(); it != m_browseReviewsCache.constEnd(); ++it) {
+        QJsonObject entry;
+        entry["data"] = QJsonObject::fromVariantMap(it.value());
+        entry["at"]   = m_browseReviewsAt.value(it.key());
+        reviews.insert(QString::number(it.key()), entry);
+    }
+    QJsonObject trailers;
+    for (auto it = m_browseTrailersCache.constBegin(); it != m_browseTrailersCache.constEnd(); ++it) {
+        QJsonObject entry;
+        entry["movies"] = QJsonArray::fromVariantList(it.value());
+        entry["at"]     = m_browseTrailersAt.value(it.key());
+        trailers.insert(QString::number(it.key()), entry);
+    }
+    QJsonObject search;
+    for (auto it = m_steamSearchCache.constBegin(); it != m_steamSearchCache.constEnd(); ++it) {
+        QJsonObject entry;
+        entry["appId"] = it.value();
+        entry["at"]    = m_steamSearchAt.value(it.key());
+        search.insert(it.key(), entry);
+    }
+
+    QJsonObject root;
+    root["version"]  = kDetailsCacheVersion;
+    root["igdb"]     = igdb;
+    root["reviews"]  = reviews;
+    root["trailers"] = trailers;
+    root["search"]   = search;
+
+    QSaveFile file(pathToQString(detailsCachePath()));
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    if (!file.commit())
+        vlog::line("Details", "Could not write details_cache.json");
+}
+
+// Answers tend to land in bursts -- a page's three, or a prefetch batch -- so
+// they are written once things go quiet rather than once each.
+void VortexBridge::scheduleDetailsCacheSave() {
+    if (!m_detailsSaveTimer) {
+        m_detailsSaveTimer = new QTimer(this);
+        m_detailsSaveTimer->setSingleShot(true);
+        m_detailsSaveTimer->setInterval(3000);
+        connect(m_detailsSaveTimer, &QTimer::timeout, this, [this]() { saveDetailsCache(); });
+    }
+    m_detailsSaveTimer->start();
+}
+
+// Steam's raw trailers as the page plays them: an mp4 as it is, an HLS
+// master through this run's TrailerPlaylistServer.
+QVariantList VortexBridge::trailersForPage(const QVariantList &raw) {
+    QVariantList trailers;
+    for (const QVariant &value : raw) {
+        const QVariantMap movie = value.toMap();
+        QString stream = movie.value("mp4").toString();
+        const QString hls = movie.value("hls").toString();
+        if (stream.isEmpty() && !hls.isEmpty()) {
+            if (!m_network) m_network = new QNetworkAccessManager(this);
+            if (!m_trailerServer) {
+                m_trailerServer = new TrailerPlaylistServer(m_network, this);
+                m_trailerServer->setQuality(m_trailerQuality);
+            }
+            stream = m_trailerServer->localUrlFor(hls);
+        }
+        if (stream.isEmpty())
+            continue;
+        QVariantMap one;
+        one["name"]  = movie.value("name").toString();
+        one["thumb"] = movie.value("thumb").toString();
+        one["url"]   = stream;
+        trailers << one;
+    }
+    return trailers;
+}
+
+// Every installed game's details, fetched ahead of its page. IGDB's facts
+// for all the stale or missing ones come in one batched query per 200 games;
+// Steam's reviews and trailers, one request per app, go through a paced
+// queue. Nothing here touches the open page: the entries just land in the
+// caches the page reads, and a page that opens meanwhile fetches for itself.
+void VortexBridge::prefetchLibraryDetails() {
+    if (m_detailsPrefetching)
+        return;
+
+    QList<qlonglong> wanted;          // IGDB ids to fetch
+    QSet<qlonglong>  seen;
+    QSet<qlonglong>  steamLinked;     // non-Steam games: follow IGDB's Steam link
+    QList<int>       appIds;
+    QSet<int>        seenApps;
+    const auto addApp = [&](int appId) {
+        if (appId > 0 && !seenApps.contains(appId)) {
+            seenApps.insert(appId);
+            appIds << appId;
+        }
+    };
+
+    for (const BridgeGame &bg : m_internalGames) {
+        const bool steam = bg.source == "Steam" && bg.appid > 0;
+        if (steam)
+            addApp(bg.appid);
+        if (bg.igdb_id <= 0 || seen.contains(bg.igdb_id))
+            continue;
+        seen.insert(bg.igdb_id);
+        if (!steam)
+            steamLinked.insert(bg.igdb_id);
+
+        const auto cached = m_browseDetailsCache.constFind(bg.igdb_id);
+        if (cached == m_browseDetailsCache.constEnd()
+            || !detailsEntryFresh(m_browseDetailsAt.value(bg.igdb_id), kIgdbDetailsFreshSeconds)) {
+            wanted << bg.igdb_id;
+        } else if (!steam) {
+            addApp(igdbSteamAppId(QJsonDocument::fromJson(cached.value().first)
+                                      .array().at(0).toObject()));
+        }
+    }
+
+    if (wanted.isEmpty()) {
+        queueSteamPrefetch(appIds);
+        return;
+    }
+
+    m_detailsPrefetching = true;
+    vlog::line("Details", "Prefetching IGDB details for " + std::to_string(wanted.size())
+               + " library games");
+
+    QThread *thread = QThread::create([this, wanted, steamLinked, appIds]() {
+        // One pair of answers per chunk; a failed chunk leaves both empty.
+        QList<QPair<QByteArray, QByteArray>> answers;
+        for (int start = 0; start < wanted.size(); start += kIgdbPrefetchChunk) {
+            QStringList ids;
+            const int end = std::min<int>(start + kIgdbPrefetchChunk, int(wanted.size()));
+            for (int i = start; i < end; ++i)
+                ids << QString::number(wanted.at(i));
+            const std::string list = "(" + ids.join(',').toStdString() + ")";
+            QByteArray games, ttbs;
+            try {
+                games = QByteArray::fromStdString(igdb_query("games",
+                    std::string("fields ") + kIgdbDetailsFields
+                    + "; where id = " + list + "; limit 500;"));
+                ttbs = QByteArray::fromStdString(igdb_query("game_time_to_beats",
+                    "fields game_id,hastily,normally,completely; where game_id = "
+                    + list + "; limit 500;"));
+            } catch (const std::exception &e) {
+                vlog::line("Details", std::string("Prefetch chunk failed: ") + e.what());
+                games.clear();
+                ttbs.clear();
+            } catch (...) {
+                games.clear();
+                ttbs.clear();
+            }
+            answers << qMakePair(games, ttbs);
+        }
+
+        QMetaObject::invokeMethod(this, [this, answers, steamLinked, appIds]() mutable {
+            m_detailsPrefetching = false;
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            int stored = 0;
+            QSet<int> seenApps(appIds.begin(), appIds.end());
+
+            for (const auto &answer : answers) {
+                // Both are needed: a game cached without its time to beat
+                // would show less until the entry ages out, which is worse
+                // than leaving it to the page's own request.
+                if (answer.first.isEmpty() || answer.second.isEmpty())
+                    continue;
+                QHash<qlonglong, QJsonObject> ttbById;
+                for (const QJsonValue &value : QJsonDocument::fromJson(answer.second).array()) {
+                    const QJsonObject ttb = value.toObject();
+                    ttbById.insert(ttb.value("game_id").toVariant().toLongLong(), ttb);
+                }
+                for (const QJsonValue &value : QJsonDocument::fromJson(answer.first).array()) {
+                    const QJsonObject game = value.toObject();
+                    const qlonglong id = game.value("id").toVariant().toLongLong();
+                    if (id <= 0)
+                        continue;
+                    // Stored in the shape a single-game query answers in, so
+                    // queryBrowseDetails() and applyBrowseDetails() read it
+                    // exactly as they read their own.
+                    QJsonArray gameArray;
+                    gameArray.append(game);
+                    QJsonArray ttbArray;
+                    if (ttbById.contains(id))
+                        ttbArray.append(ttbById.value(id));
+                    m_browseDetailsCache.insert(id, {
+                        QJsonDocument(gameArray).toJson(QJsonDocument::Compact),
+                        QJsonDocument(ttbArray).toJson(QJsonDocument::Compact) });
+                    m_browseDetailsAt.insert(id, now);
+                    ++stored;
+
+                    if (steamLinked.contains(id)) {
+                        const int appId = igdbSteamAppId(game);
+                        if (appId > 0 && !seenApps.contains(appId)) {
+                            seenApps.insert(appId);
+                            appIds << appId;
+                        }
+                    }
+                }
+            }
+
+            vlog::line("Details", "Prefetched IGDB details for " + std::to_string(stored)
+                       + " games");
+            if (stored > 0)
+                scheduleDetailsCacheSave();
+            queueSteamPrefetch(appIds);
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+// Reviews and trailers each app is missing or has let go stale, one request
+// per tick. A page opening meanwhile never waits on this: it fetches its own.
+void VortexBridge::queueSteamPrefetch(const QList<int> &appIds) {
+    const auto queued = [this](bool trailers, int appId) {
+        for (const SteamPrefetchJob &job : m_steamPrefetchQueue)
+            if (job.trailers == trailers && job.appId == appId)
+                return true;
+        return false;
+    };
+    for (int appId : appIds) {
+        if (!(m_browseReviewsCache.contains(appId)
+              && detailsEntryFresh(m_browseReviewsAt.value(appId), kSteamReviewsFreshSeconds))
+            && !queued(false, appId))
+            m_steamPrefetchQueue.append({ false, appId });
+        if (!(m_browseTrailersCache.contains(appId)
+              && detailsEntryFresh(m_browseTrailersAt.value(appId), kSteamTrailersFreshSeconds))
+            && !queued(true, appId))
+            m_steamPrefetchQueue.append({ true, appId });
+    }
+    if (m_steamPrefetchQueue.isEmpty())
+        return;
+
+    vlog::line("Details", "Queued " + std::to_string(m_steamPrefetchQueue.size())
+               + " Steam review and trailer requests");
+    if (!m_steamPrefetchTimer) {
+        m_steamPrefetchTimer = new QTimer(this);
+        m_steamPrefetchTimer->setInterval(kSteamPrefetchIntervalMs);
+        connect(m_steamPrefetchTimer, &QTimer::timeout, this, [this]() { pumpSteamPrefetch(); });
+    }
+    if (!m_steamPrefetchTimer->isActive()) {
+        pumpSteamPrefetch();          // the first goes now, the rest on the tick
+        if (!m_steamPrefetchQueue.isEmpty())
+            m_steamPrefetchTimer->start();
+    }
+}
+
+// seq -1 never matches m_browseDetailsSeq, which is how both fetchers know a
+// request is the prefetch's and must leave the page alone.
+void VortexBridge::pumpSteamPrefetch() {
+    if (!m_steamPrefetchQueue.isEmpty()) {
+        const SteamPrefetchJob job = m_steamPrefetchQueue.takeFirst();
+        if (job.trailers)
+            fetchSteamTrailers(-1, job.appId);
+        else
+            fetchSteamReviews(-1, job.appId);
+    }
+    if (m_steamPrefetchQueue.isEmpty()) {
+        if (m_steamPrefetchTimer)
+            m_steamPrefetchTimer->stop();
+        vlog::line("Details", "Steam prefetch queue drained");
+    }
+}
+
 void VortexBridge::queryBrowseDetails(int seq, qlonglong igdbId) {
     // Asked already this session: the stored answer goes through the same
     // path a fresh one would, so ownership, art and the snapshot are worked
@@ -3384,16 +4637,7 @@ void VortexBridge::queryBrowseDetails(int seq, qlonglong igdbId) {
 
     const std::string id = std::to_string(igdbId);
     const std::string gameBody =
-        "fields id,name,summary,storyline,first_release_date,"
-        "total_rating,total_rating_count,aggregated_rating,aggregated_rating_count,"
-        "rating,rating_count,cover.image_id,screenshots.image_id,"
-        "videos.video_id,videos.name,"
-        "artworks.image_id,artworks.width,artworks.height,"
-        "genres.name,themes.name,game_modes.name,player_perspectives.name,"
-        "platforms.name,involved_companies.company.name,"
-        "involved_companies.developer,involved_companies.publisher,"
-        "external_games.uid,external_games.external_game_source; "
-        "where id = " + id + ";";
+        std::string("fields ") + kIgdbDetailsFields + "; where id = " + id + ";";
     const std::string ttbBody =
         "fields hastily,normally,completely; where game_id = " + id + ";";
 
@@ -3415,8 +4659,11 @@ void VortexBridge::queryBrowseDetails(int seq, qlonglong igdbId) {
             // reply, as against IGDB's "[]" for a game it has none for), so
             // the next open asks again rather than showing less all session.
             if (error.isEmpty() && !ttb.isEmpty()
-                && !QJsonDocument::fromJson(game).array().at(0).toObject().isEmpty())
+                && !QJsonDocument::fromJson(game).array().at(0).toObject().isEmpty()) {
                 m_browseDetailsCache.insert(igdbId, { game, ttb });
+                m_browseDetailsAt.insert(igdbId, QDateTime::currentSecsSinceEpoch());
+                scheduleDetailsCacheSave();
+            }
             applyBrowseDetails(seq, game, ttb, error);
         }, Qt::QueuedConnection);
     });
@@ -3533,15 +4780,12 @@ void VortexBridge::applyBrowseDetails(int seq, const QByteArray &gameJson,
 
     // Steam is external_game_source 1 -- the same mapping igdb_resolve_game()
     // uses for its appid lookup.
-    int steamAppId = 0;
-    for (const QJsonValue &entry : game.value("external_games").toArray()) {
-        const QJsonObject ext = entry.toObject();
-        if (ext.value("external_game_source").toInt() != 1)
-            continue;
-        steamAppId = ext.value("uid").toString().toInt();
-        if (steamAppId > 0)
-            break;
-    }
+    int steamAppId = igdbSteamAppId(game);
+    // The seed's app id came from Steam itself (the library or recommendation
+    // row), so it wins: IGDB may link another edition, or nothing at all.
+    const int seededAppId = m_browseDetails.value("steamAppId").toInt();
+    if (seededAppId > 0)
+        steamAppId = seededAppId;
     d["steamAppId"] = steamAppId;
 
     const QJsonObject ttb = QJsonDocument::fromJson(ttbJson).array().at(0).toObject();
@@ -3584,6 +4828,14 @@ void VortexBridge::applyBrowseDetails(int seq, const QByteArray &gameJson,
     d["artPending"] = artName.isEmpty() || !owned.isEmpty()
         ? lookUp && (m_liveArtPending.contains(key) || !m_liveArtAsked.contains(key))
         : m_liveArtPending.contains(liveArtKey(artName));
+    // d's coverUrl is IGDB's now: shown for an owned game as before, and for
+    // any other only once SteamGridDB has answered with no grid.
+    if (!owned.isEmpty() || name.isEmpty()) {
+        d["liveCoverUrl"] = QString();
+        d["coverSettled"] = true;
+    } else {
+        setBrowseCover(d, artName.isEmpty() ? name : artName);
+    }
 
     m_browseDetails = d;
     emit browseDetailsChanged();
@@ -3666,8 +4918,10 @@ void VortexBridge::loadBrowseTrailers(int seq) {
         return;
     const auto cached = m_steamSearchCache.constFind(key);
     if (cached != m_steamSearchCache.constEnd()) {
-        if (cached.value() > 0)
+        if (cached.value() > 0) {
+            adoptSearchedSteamAppId(seq, cached.value());
             fetchSteamTrailers(seq, cached.value());
+        }
         return;
     }
 
@@ -3705,23 +4959,60 @@ void VortexBridge::loadBrowseTrailers(int seq) {
             }
         }
         m_steamSearchCache.insert(key, found);
+        m_steamSearchAt.insert(key, QDateTime::currentSecsSinceEpoch());
+        scheduleDetailsCacheSave();
         if (seq != m_browseDetailsSeq)
             return;
-        if (found > 0)
+        if (found > 0) {
+            adoptSearchedSteamAppId(seq, found);
             fetchSteamTrailers(seq, found);
-        else
+        } else {
             setBrowseTrailers({});
+        }
     });
 }
 
+// A Steam game IGDB has no Steam link for, found by the store search above
+// on an exact canonical-name match. The page takes its app id as if IGDB had
+// given it -- Check on Steam (BrowseDetails.qml shows it only for a game with
+// an app id), Steam's reviews -- and so does the page's snapshot, which the
+// wishlist, favourite and played paths store.
+void VortexBridge::adoptSearchedSteamAppId(int seq, int appId) {
+    if (seq != m_browseDetailsSeq || appId <= 0
+        || m_browseDetails.value("steamAppId").toInt() > 0)
+        return;
+    m_browseDetails["steamAppId"] = appId;
+    emit browseDetailsChanged();
+
+    const qlonglong igdbId = m_browseDetails.value("igdbId").toLongLong();
+    for (QVariant &entry : m_browseSnapshots) {
+        QVariantMap snapshot = entry.toMap();
+        if (igdbId > 0 && snapshot.value("igdbId").toLongLong() == igdbId) {
+            snapshot["steamAppId"] = appId;
+            entry = snapshot;
+            break;
+        }
+    }
+
+    fetchSteamReviews(seq, appId);
+}
+
+// seq -1 is the library prefetch (pumpSteamPrefetch), which never touches the
+// page. A page takes a cached list of any age; the prefetch only a fresh one,
+// and fetches a stale one again.
 void VortexBridge::fetchSteamTrailers(int seq, int appId) {
+    const bool forPage = seq >= 0;
     const auto cached = m_browseTrailersCache.constFind(appId);
-    if (cached != m_browseTrailersCache.constEnd()) {
-        setBrowseTrailers(cached.value());
+    if (cached != m_browseTrailersCache.constEnd()
+        && (forPage || detailsEntryFresh(m_browseTrailersAt.value(appId),
+                                         kSteamTrailersFreshSeconds))) {
+        if (seq == m_browseDetailsSeq)
+            setBrowseTrailers(trailersForPage(cached.value()));
         return;
     }
 
-    setBrowseTrailers({}, true);
+    if (seq == m_browseDetailsSeq)
+        setBrowseTrailers({}, true);
     if (!m_network) m_network = new QNetworkAccessManager(this);
 
     QUrl url(QStringLiteral("https://store.steampowered.com/api/appdetails"));
@@ -3743,35 +5034,48 @@ void VortexBridge::fetchSteamTrailers(int seq, int appId) {
 
         // Steam moved its trailers to adaptive streams in 2025 and dropped
         // the mp4 links; older answers still carry them, and either plays.
-        QVariantList trailers;
+        // Kept as Steam gives them; trailersForPage() picks the stream.
+        QVariantList raw;
         for (const QJsonValue &value : app.value("data").toObject().value("movies").toArray()) {
             const QJsonObject movie = value.toObject();
             const QJsonObject mp4 = movie.value("mp4").toObject();
             QString stream = mp4.value("max").toString();
             if (stream.isEmpty())
                 stream = mp4.value("480").toString();
-            if (stream.isEmpty()) {
-                if (!m_trailerServer)
-                    m_trailerServer = new TrailerPlaylistServer(m_network, this);
-                stream = m_trailerServer->localUrlFor(movie.value("hls_h264").toString());
-            }
-            if (stream.isEmpty())
+            const QString hls = movie.value("hls_h264").toString();
+            if (stream.isEmpty() && hls.isEmpty())
                 continue;
             QVariantMap one;
             one["name"]  = movie.value("name").toString();
             one["thumb"] = movie.value("thumbnail").toString();
-            one["url"]   = stream;
-            trailers << one;
+            one["mp4"]   = stream;
+            one["hls"]   = hls;
+            raw << one;
         }
         // Kept even when the page has moved on, since it is still right.
-        m_browseTrailersCache.insert(appId, trailers);
+        m_browseTrailersCache.insert(appId, raw);
+        m_browseTrailersAt.insert(appId, QDateTime::currentSecsSinceEpoch());
+        scheduleDetailsCacheSave();
         if (seq == m_browseDetailsSeq)
-            setBrowseTrailers(trailers);
+            setBrowseTrailers(trailersForPage(raw));
     });
 }
 
 QVariantMap VortexBridge::trailerSeek(QString url, qint64 positionMs) const {
     return m_trailerServer ? m_trailerServer->seek(url, positionMs) : QVariantMap();
+}
+
+QVariantMap VortexBridge::trailerQualities(QString url) const {
+    return m_trailerServer ? m_trailerServer->qualities(url) : QVariantMap();
+}
+
+QString VortexBridge::youtubePageUrl() {
+    if (!m_network) m_network = new QNetworkAccessManager(this);
+    if (!m_trailerServer) {
+        m_trailerServer = new TrailerPlaylistServer(m_network, this);
+        m_trailerServer->setQuality(m_trailerQuality);
+    }
+    return m_trailerServer->youtubePageUrl();
 }
 
 void VortexBridge::setBrowseTrailers(const QVariantList &trailers, bool loading) {
@@ -3782,25 +5086,37 @@ void VortexBridge::setBrowseTrailers(const QVariantList &trailers, bool loading)
     emit browseTrailersChanged();
 }
 
+// seq -1 is the library prefetch, as for fetchSteamTrailers().
 void VortexBridge::fetchSteamReviews(int seq, int appId) {
-    // Fetched already this session: nothing in it depends on anything but
-    // the app, so it goes straight up.
+    // Cached: nothing in it depends on anything but the app, so it goes
+    // straight up -- at any age for a page, only fresh for the prefetch.
+    const bool forPage = seq >= 0;
     const auto cached = m_browseReviewsCache.constFind(appId);
-    if (cached != m_browseReviewsCache.constEnd()) {
-        m_browseReviewsLoading = false;
-        m_browseReviews = cached.value();
-        emit browseReviewsChanged();
+    if (cached != m_browseReviewsCache.constEnd()
+        && (forPage || detailsEntryFresh(m_browseReviewsAt.value(appId),
+                                         kSteamReviewsFreshSeconds))) {
+        if (seq == m_browseDetailsSeq) {
+            m_browseReviewsLoading = false;
+            m_browseReviews = cached.value();
+            emit browseReviewsChanged();
+        }
         return;
     }
 
-    m_browseReviewsLoading = true;
-    emit browseReviewsChanged();
+    if (seq == m_browseDetailsSeq) {
+        m_browseReviewsLoading = true;
+        emit browseReviewsChanged();
+    }
 
     if (!m_network) m_network = new QNetworkAccessManager(this);
 
-    QUrl url(QStringLiteral("https://store.steampowered.com/appreviews/%1").arg(appId));
-    url.setQuery(QStringLiteral("json=1&language=english&filter=all"
-                                "&purchase_type=all&num_per_page=10"));
+    // Steam retired /appreviews/<id>?json=1 in late 2026: it now 302s to
+    // the store front page for every app. The store's own review widget
+    // reads /ajaxappreviews/, which answers the same JSON with no cookies.
+    // filter=summary is the store's "most helpful" order.
+    QUrl url(QStringLiteral("https://store.steampowered.com/ajaxappreviews/%1").arg(appId));
+    url.setQuery(QStringLiteral("filter=summary&language=english&review_type=all"
+                                "&purchase_type=all&cursor=*&num_per_page=10"));
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, "VortexLauncher/1.0");
 
@@ -3850,6 +5166,8 @@ void VortexBridge::fetchSteamReviews(int seq, int appId) {
         result["reviews"] = reviews;
         // Kept even when the page has moved on, since it is still right.
         m_browseReviewsCache.insert(appId, result);
+        m_browseReviewsAt.insert(appId, QDateTime::currentSecsSinceEpoch());
+        scheduleDetailsCacheSave();
         if (seq != m_browseDetailsSeq)
             return;
         m_browseReviewsLoading = false;
@@ -4079,6 +5397,8 @@ void VortexBridge::loadGames() {
     }
     setLoading(true);
     setScanProgress(true, "Finding games", 0, 0);
+    // The scan's end queues the prefetch again from the final rows.
+    m_steamPrefetchQueue.clear();
 
     const fs::path baseDir    = m_baseDir;   // capture by value for lambda
     const fs::path imagesRoot = baseDir / "Images";
@@ -4147,6 +5467,11 @@ void VortexBridge::loadGames() {
         };
 
         std::vector<BridgeGame> internalGames;
+        // Whose licence an install uses is in its manifest; anyone but the
+        // signed-in account means a family member lent it. Unknown account
+        // (Steam never signed in here): no badges rather than wrong ones.
+        const unsigned long long me = steam_current_steamid();
+        int familyInstalls = 0;
         for (const SteamGame &g : steamGames) {
             BridgeGame bg;
             bg.name       = g.name;
@@ -4154,10 +5479,16 @@ void VortexBridge::loadGames() {
             bg.appid      = g.appid;
             bg.igdb_id    = g.igdb_id;
             bg.installDir = g.installDir;
+            if (me != 0 && g.lastOwner != 0 && g.lastOwner != me) {
+                bg.sharedBy = g.lastOwner;
+                ++familyInstalls;
+            }
             if (isRemovedIn(removedSnapshot, bg)) continue;
             applyOverride(bg);
             internalGames.push_back(std::move(bg));
         }
+        vlog::line("Library", "family shared installs: " + std::to_string(familyInstalls) +
+                                  (me == 0 ? " (signed-in Steam account unknown)" : ""));
         for (const temp_GameEntry &g : localEntries) {
             BridgeGame bg;
             bg.name       = g.name;
@@ -4419,10 +5750,12 @@ void VortexBridge::loadGames() {
         }
 
         // --- Pass 3: artwork ----------------------------------------------
-        std::vector<std::string> allNames;
+        // Steam games carry their appid, so SteamGridDB matches the game that
+        // is installed rather than whatever its title search ranks first.
+        std::vector<SgdbArtRequest> allNames;
         allNames.reserve(internalGames.size());
         for (const BridgeGame &bg : internalGames)
-            allNames.push_back(bg.name);
+            allNames.push_back({ bg.name, bg.source == "Steam" ? bg.appid : 0 });
 
         reportScanProgress("Downloading artwork", 0, total);
         if (!allNames.empty()) {
@@ -4472,6 +5805,9 @@ void VortexBridge::loadGames() {
         // writeInstalledGames() has to precede it -- sync_local_data.py reads
         // installed_games.txt to decide what is still installed.
         writeInstalledGames(baseDir, internalGames);
+        // Also current for a tray started at sign-in, before the launcher has
+        // been opened and closed again.
+        writeTrayWatchlist(baseDir, internalGames);
 
         {
             const std::optional<fs::path> syncScript =
@@ -4521,6 +5857,9 @@ void VortexBridge::loadGames() {
                 // on the scan thread above, so the recommender is reading
                 // current data by the time it starts.
                 loadRecommendations();
+                // IGDB ids are final now: fetch every installed game's details
+                // ahead of its page. Free when everything is cached and fresh.
+                prefetchLibraryDetails();
             }
         }, Qt::QueuedConnection);
     });
@@ -4858,6 +6197,9 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
     };
 
     QThread *thread = QThread::create([this, found, ptKey, name, markRunning]() {
+        // So VortexTray.exe can carry the session on if the launcher is
+        // closed while the game is still up (tray_sessions.txt).
+        set_session_handover_key(ptKey);
         bool        played       = false;
         bool        syncOk       = true;
         bool        material     = false;
@@ -5558,6 +6900,30 @@ void VortexBridge::loadOwnedSteamCache() {
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
     if (doc.isArray())
         m_ownedSteamAll = doc.array().toVariantList();
+
+    QFile family(pathToQString(familySteamCachePath()));
+    if (family.open(QIODevice::ReadOnly)) {
+        const QJsonObject cached = QJsonDocument::fromJson(family.readAll()).object();
+        m_familySteamAll = cached.value("apps").toArray().toVariantList();
+        m_familyMembers  = cached.value("members").toObject().toVariantMap();
+    }
+}
+
+fs::path VortexBridge::familySteamCachePath() const {
+    return m_baseDir / "steam_family_cache.json";
+}
+
+void VortexBridge::saveFamilySteamCache() const {
+    QFile file(pathToQString(familySteamCachePath()));
+    if (m_familySteamAll.isEmpty() && m_familyMembers.isEmpty()) {
+        file.remove();
+        return;
+    }
+    QJsonObject cached;
+    cached["apps"]    = QJsonArray::fromVariantList(m_familySteamAll);
+    cached["members"] = QJsonObject::fromVariantMap(m_familyMembers);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(cached).toJson(QJsonDocument::Compact));
 }
 
 void VortexBridge::saveOwnedSteamCache() const {
@@ -5592,9 +6958,24 @@ void VortexBridge::rebuildOwnedSteamGames() {
             installed.insert(bg.appid);
     }
 
+    // The account's own games, then what its Steam Family lends it. A game it
+    // owns as well comes from its own licence, so the family copy is dropped.
+    QVariantList candidates = m_ownedSteamAll;
+    QSet<int> ownAppids;
+    for (const QVariant &entry : m_ownedSteamAll)
+        ownAppids.insert(entry.toMap().value("appid").toInt());
+    for (const QVariant &entry : m_familySteamAll) {
+        QVariantMap shared = entry.toMap();
+        if (ownAppids.contains(shared.value("appid").toInt()))
+            continue;
+        const QVariantList owners = shared.value("ownerIds").toList();
+        shared["sharedById"] = owners.isEmpty() ? QString() : owners.first().toString();
+        candidates << shared;
+    }
+
     const fs::path imageRoot = m_baseDir / "Images";
     QVariantList rows;
-    for (const QVariant &entry : m_ownedSteamAll) {
+    for (const QVariant &entry : candidates) {
         const QVariantMap owned = entry.toMap();
         const int appid = owned.value("appid").toInt();
         const QString name = owned.value("name").toString();
@@ -5640,6 +7021,8 @@ void VortexBridge::rebuildOwnedSteamGames() {
         // only look in m_internalGames. The details page reads this.
         row["matched"]      = false;
         row["notInstalled"] = true;
+        row["familyShared"] = owned.contains("sharedById");
+        row["sharedById"]   = owned.value("sharedById").toString();
         row["coverPath"]    = cover;
         row["heroPath"]     = art("hero", "library_hero.jpg");
         row["logoPath"]     = art("logo", "logo.png");
@@ -5719,6 +7102,54 @@ void VortexBridge::ownedSteamCoverFailed(int appId, QString url) {
     const QString primary = steamArtUrl(appId, QStringLiteral("library_600x900.jpg"));
     if (url != primary) {
         setOwnedSteamCover(appId, header, false, false);
+
+        // The grid owned_steam_art.json keeps serving: if SteamGridDB's CDN
+        // says it is gone, ask SteamGridDB for another rather than showing a
+        // dead link every launch.
+        const QVariantMap cached = m_ownedArtCache.value(appId);
+        if (!cached.value("fromSgdb").toBool() || cached.value("cover").toString() != url
+            || m_ownedArtDeadChecked.contains(url))
+            return;
+        m_ownedArtDeadChecked.insert(url);
+
+        if (!m_network)
+            m_network = new QNetworkAccessManager(this);
+        QNetworkRequest request { QUrl(url) };
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::NoLessSafeRedirectPolicy);
+        QNetworkReply *reply = m_network->head(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, appId, url]() {
+            reply->deleteLater();
+            const QNetworkReply::NetworkError error = reply->error();
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (error == QNetworkReply::NoError && status == 200)
+                return;   // there: header.jpg for this session, the grid next
+            if (!isDefinitiveMiss(error)) {
+                m_ownedArtDeadChecked.remove(url);
+                return;
+            }
+            const auto it = m_ownedArtCache.find(appId);
+            if (it == m_ownedArtCache.end() || it.value().value("cover").toString() != url)
+                return;
+
+            // A stub, like liveArtFailed()'s: no cover and no age, so it is
+            // not fresh, and the dead grid is not taken back.
+            QStringList dead = it.value().value("deadUrls").toStringList();
+            if (!dead.contains(url))
+                dead << url;
+            QVariantMap stub;
+            stub["deadUrls"] = dead;
+            stub["fromSgdb"] = false;
+            stub["at"]       = 0;
+            it.value() = stub;
+            saveOwnedArtCache();
+
+            vlog::line("Artwork", "Steam app " + std::to_string(appId)
+                                  + ": cached SteamGridDB grid is gone, asking again");
+            m_ownedArtAsked.insert(appId);
+            m_ownedArtQueue.append(appId);
+            pumpOwnedArtLookups();
+        });
         return;
     }
 
@@ -5759,10 +7190,15 @@ void VortexBridge::pumpOwnedArtLookups() {
         // Blocking WinHTTP, so off the UI thread like pumpLiveArtwork().
         QThread *thread = QThread::create([this, appId]() {
             const SgdbArtUrls sgdb = steamgriddb_grid_url_for_steam_app(appId);
-            const QString grid = QString::fromStdString(sgdb.grid);
+            const QString answer = QString::fromStdString(sgdb.grid);
             const bool reachable = sgdb.reachable;
-            QMetaObject::invokeMethod(this, [this, appId, grid, reachable]() {
+            QMetaObject::invokeMethod(this, [this, appId, answer, reachable]() {
                 --m_ownedArtRunning;
+                // A grid found dead before counts as none: header.jpg, and a
+                // week before SteamGridDB is asked again.
+                const QStringList dead =
+                    m_ownedArtCache.value(appId).value("deadUrls").toStringList();
+                const QString grid = dead.contains(answer) ? QString() : answer;
                 if (!grid.isEmpty())
                     setOwnedSteamCover(appId, grid, true, true);
                 else
@@ -5789,6 +7225,9 @@ void VortexBridge::setOwnedSteamCover(int appId, const QString &url, bool defini
         entry["cover"]    = url;
         entry["fromSgdb"] = fromSgdb;
         entry["at"]       = QDateTime::currentSecsSinceEpoch();
+        const QVariant dead = m_ownedArtCache.value(appId).value("deadUrls");
+        if (dead.isValid())
+            entry["deadUrls"] = dead;
         m_ownedArtCache.insert(appId, entry);
         saveOwnedArtCache();
     }
@@ -5871,6 +7310,60 @@ void VortexBridge::setSteamWebToken(QString token) {
         }
         const QString errorText = QString::fromStdString(error);
 
+        // The family's shared library, with the same token, only once the
+        // owned list has shown the token is good.
+        QVariantList familyApps;
+        QVariantMap familyMembers;
+        QString familyError;
+        bool familyFetched = false;
+        unsigned long long familyGroup = 0;
+        if (!expired && error.empty()) {
+            std::string ferror;
+            bool fexpired = false;
+            const SteamFamilyLibrary family = fetch_steam_family_library(tokenUtf8, ferror, fexpired);
+            familyError = QString::fromStdString(ferror);
+            familyFetched = ferror.empty();
+            familyGroup = family.groupId;
+            for (const SteamFamilyApp &app : family.apps) {
+                QVariantList owners;
+                for (unsigned long long id : app.owners)
+                    owners << QString::number(id);
+                QVariantMap entry;
+                entry["appid"]           = app.appid;
+                entry["name"]            = QString::fromStdString(app.name);
+                entry["ownerIds"]        = owners;
+                entry["playtimeMinutes"] = static_cast<qlonglong>(app.playtimeMinutes);
+                entry["lastPlayed"]      = static_cast<qlonglong>(app.lastPlayed);
+                familyApps << entry;
+            }
+            for (const auto &member : family.members)
+                familyMembers.insert(QString::number(member.first),
+                                     QString::fromStdString(member.second));
+        }
+
+        QMetaObject::invokeMethod(this, [this, familyApps, familyMembers, familyError,
+                                         familyFetched, familyGroup]() {
+            if (familyFetched) {
+                m_familySteamAll = familyApps;
+                m_familyMembers  = familyMembers;
+                saveFamilySteamCache();
+                emit familyChanged();
+                if (familyGroup == 0) {
+                    vlog::line("Steam", "Family: not in a family group");
+                } else {
+                    int named = 0;
+                    for (const QVariant &name : familyMembers)
+                        named += name.toString().isEmpty() ? 0 : 1;
+                    vlog::line("Steam", "Family: group present, " + std::to_string(familyApps.size()) +
+                                            " shared apps from " + std::to_string(familyMembers.size()) +
+                                            " other members (" + std::to_string(named) + " named)");
+                }
+            } else if (!familyError.isEmpty()) {
+                // The cached family list stays; the owned list's status is unaffected.
+                vlog::line("Steam", "Family: " + familyError.toStdString() + " -- keeping the cached list");
+            }
+        }, Qt::QueuedConnection);
+
         QMetaObject::invokeMethod(this, [this, list, errorText, expired]() {
             m_ownedFetchInFlight = false;
             if (expired) {
@@ -5908,6 +7401,10 @@ void VortexBridge::signOutSteam(QObject *profile) {
     m_ownedFetchClock.invalidate();
     m_ownedSteamAll.clear();
     saveOwnedSteamCache();
+    m_familySteamAll.clear();
+    m_familyMembers.clear();
+    saveFamilySteamCache();
+    emit familyChanged();
     saveSettings();
     rebuildOwnedSteamGames();
     emit steamAccountChanged();
@@ -5919,6 +7416,64 @@ bool VortexBridge::openInstallFolder(QString path) {
     if (path.isEmpty() || !QFileInfo(path).isDir())
         return false;
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// requestInstallSize — the details page's "on disk" figure.
+//
+// A walk of a 100 GB install touches tens of thousands of files and can take
+// seconds on a cold HDD, so it runs on its own thread like every other blocking
+// call in here. Symlinks and junctions are not followed (the iterator's
+// default), so a folder linking back up the tree cannot loop, and nothing
+// outside the install is counted. Folders it may not read are skipped rather
+// than failing the whole walk.
+// ─────────────────────────────────────────────────────────────────────────────
+double VortexBridge::requestInstallSize(QString installDir) {
+    installDir = installDir.trimmed();
+    if (installDir.isEmpty())
+        return -1;
+
+    const QString key = installDir.toLower();
+    const double cached = m_installSizes.contains(key)
+                              ? static_cast<double>(m_installSizes.value(key)) : -1.0;
+    if (m_installSizesPending.contains(key))
+        return cached;
+    m_installSizesPending.insert(key);
+
+    QThread *thread = QThread::create([this, installDir, key]() {
+        const fs::path root(installDir.toStdWString());
+        std::error_code ec;
+        qint64 total = -1;
+        if (fs::is_directory(root, ec)) {
+            total = 0;
+            fs::recursive_directory_iterator it(
+                root, fs::directory_options::skip_permission_denied, ec);
+            const fs::recursive_directory_iterator end;
+            while (!ec && it != end) {
+                std::error_code fileEc;
+                if (it->is_regular_file(fileEc)) {
+                    const auto size = it->file_size(fileEc);
+                    if (!fileEc)
+                        total += static_cast<qint64>(size);
+                }
+                // skip_permission_denied already steps past locked folders; any
+                // other failure leaves the iterator unusable, so keep what was
+                // counted rather than report nothing.
+                it.increment(ec);
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, installDir, key, total]() {
+            m_installSizesPending.remove(key);
+            if (total >= 0)
+                m_installSizes.insert(key, total);
+            else
+                m_installSizes.remove(key);
+            emit installSizeReady(installDir, static_cast<double>(total));
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start(QThread::LowPriority);
+    return cached;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -6038,7 +7593,10 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
         BridgeGame resolved = snapshot;
         resolveIgdb(resolved);
 
-        ensure_steamgriddb_images({ resolved.name }, imagesRoot.string());
+        ensure_steamgriddb_images(
+            std::vector<SgdbArtRequest>{ { resolved.name,
+                                           resolved.source == "Steam" ? resolved.appid : 0 } },
+            imagesRoot.string());
         if (resolved.source == "Steam" && resolved.appid > 0)
             ensure_steam_hero_fallback({ { resolved.name, resolved.appid } },
                                        imagesRoot.string());
@@ -6142,29 +7700,7 @@ bool VortexBridge::setPlaytime(QString installDir, int hours, int minutes) {
 
     // installed_games.txt carries the baseline to the database; the sync turns
     // it into sessions, and only then can a re-rank see it.
-    const fs::path baseDir = m_baseDir;
-    const std::vector<BridgeGame> games = m_internalGames;
-    QThread *thread = QThread::create([this, baseDir, games]() {
-        writeInstalledGames(baseDir, games);
-        bool syncOk = false;
-        if (const std::optional<fs::path> syncScript =
-                existingPath(analyticsDir(baseDir) / "sync_local_data.py")) {
-            QString syncError, syncOutput;
-            syncOk = runPythonScript(*syncScript, &syncError, &syncOutput);
-            vlog::item("Playtime", "sync_local_data.py",
-                       syncOk ? vlog::Status::Ok : vlog::Status::Fail,
-                       syncOk ? syncOutput.trimmed().remove('\r').replace('\n', " | ").toStdString()
-                              : (syncError.isEmpty() ? "no output" : syncError.toStdString()));
-        }
-        QMetaObject::invokeMethod(this, [this, syncOk]() {
-            if (syncOk)
-                loadRecommendations();
-            else
-                setRecommendationStatus("Could not sync play data; recommendations may be stale");
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-    thread->start();
+    resyncPlayData();
     return true;
 }
 
@@ -6678,14 +8214,29 @@ void VortexBridge::refreshCatalog() {
     emit catalogRefreshingChanged();
 
     const fs::path script = *scriptPath;
+    // Every refresh -- first-run, the five-day one, the Settings button --
+    // comes through here and downloads the whole pool: every platform, plus
+    // the Steam step igdb_catalog.py always runs. Platforms are filtered
+    // locally by recommend.py, so with nothing ticked the console rows are
+    // dropped before ranking and PC picks are what a PC-only catalog gives;
+    // ticking a platform later then needs no download.
+    const QStringList scriptArgs{ "--refresh", "--all-platforms" };
 
-    QThread *thread = QThread::create([this, script]() {
+    // Set from the script's "Steam step: complete" line (igdb_catalog.main).
+    auto steamComplete = std::make_shared<std::atomic_bool>(false);
+
+    QThread *thread = QThread::create([this, script, scriptArgs, steamComplete]() {
         QString details;
 
         const bool ok = runPythonScriptStreaming(
-            script, QStringList{ "--refresh" },
-            [this](const QString &line) {
+            script, scriptArgs,
+            [this, steamComplete](const QString &line) {
                 vlog::line("Catalog", line.toStdString());
+
+                if (line.startsWith("Steam step: complete")) {
+                    steamComplete->store(true);
+                    return;
+                }
 
                 // igdb_catalog.py already prints "  fetched N games (last id …)"
                 // once per page, so the count comes free -- no extra output had
@@ -6700,21 +8251,47 @@ void VortexBridge::refreshCatalog() {
                                           match.captured(1).toInt());
                     return;
                 }
-                if (line.startsWith("Fetching time-to-beat"))
+                // The Steam step (igdb_catalog.add_steam_games): finding the
+                // games popular on Steam that IGDB has too few ratings for,
+                // then one batched Steam call per 100 games. The count goes in
+                // the phase text and the "N games downloaded" suffix is reset
+                // to 0 (hidden), since these are checks, not downloads.
+                static const QRegularExpression steamChecked(
+                    QStringLiteral("^Checking Steam reviews\\s+(\\d+)/(\\d+)"));
+                const auto steamMatch = steamChecked.match(line);
+                if (steamMatch.hasMatch()) {
+                    reportCatalogProgress(QStringLiteral("Checking Steam reviews (%1 of %2)")
+                                              .arg(steamMatch.captured(1), steamMatch.captured(2)),
+                                          0);
+                    return;
+                }
+                if (line.startsWith("Finding Steam-popular games"))
+                    reportCatalogProgress("Finding games popular on Steam", 0);
+                else if (line.startsWith("Fetching time-to-beat"))
                     reportCatalogProgress("Fetching play times", -1);
                 else if (line.startsWith("Normalised") || line.startsWith("Inserted"))
                     reportCatalogProgress("Saving catalog", -1);
             },
             &details, 45 * 60 * 1000);
 
-        QMetaObject::invokeMethod(this, [this, ok, details]() {
+        const bool fullPool = ok && steamComplete->load();
+        QMetaObject::invokeMethod(this, [this, ok, details, fullPool]() {
             m_catalogRefreshing = false;
             setCatalogProgress(QString(), 0);
             emit catalogRefreshingChanged();
             emit catalogRefreshFinished(ok, details);
 
+            if (fullPool && !m_fullCatalogFetched) {
+                m_fullCatalogFetched = true;
+                saveSettings();
+                emit catalogInfoChanged();
+            }
+
             if (ok) {
-                vlog::line("Catalog", "refresh complete");
+                vlog::line("Catalog", fullPool ? "refresh complete"
+                                               : "refresh complete, but the Steam step "
+                                                 "did not finish; Steam games will be "
+                                                 "retried");
                 // Discover reads the catalog, so the visible list is stale
                 // until the recommender runs again against the new rows.
                 loadRecommendations();
@@ -6739,6 +8316,10 @@ static constexpr double kCatalogRefreshDays = 5.0;
 // stop that, short enough that a launcher left open for days still refreshes.
 static constexpr qint64 kCatalogAutoFetchRetryMs = 6LL * 60 * 60 * 1000;
 
+// Automatic downloads allowed for an install whose catalog has never been the
+// full pool (see needsFullPool below). Counted across launches.
+static constexpr int kFullCatalogMaxAttempts = 3;
+
 // Start a catalog download in the background when Discover needs one: the
 // install has never had a catalog, or the one it has is kCatalogRefreshDays old.
 //
@@ -6758,7 +8339,19 @@ void VortexBridge::maybeAutoFetchCatalog() {
 
     const bool empty = m_discoverCandidateCount == 0 && m_catalogAgeDays < 0;
     const bool stale = m_catalogAgeDays >= kCatalogRefreshDays;
-    if (!empty && !stale) return;
+    // "Include all platforms" is on but the catalog holds PC games only: it was
+    // fetched before the setting was switched on. Needs a catalog to exist
+    // (age known) -- an empty one is the `empty` case, which already fetches
+    // with the right flag.
+    const bool needsPlatforms = includeAllPlatforms() && m_catalogNonPcRows == 0
+                                && m_catalogAgeDays >= 0;
+    // The catalog exists but has never been the full pool: it predates the
+    // always-all-platforms download and the Steam step, or its Steam step
+    // failed. Once per launch at most, and kFullCatalogMaxAttempts in all --
+    // after that the five-day refresh is the retry.
+    const bool needsFullPool = !m_fullCatalogFetched && m_catalogAgeDays >= 0
+                               && m_fullCatalogAttempts < kFullCatalogMaxAttempts;
+    if (!empty && !stale && !needsPlatforms && !needsFullPool) return;
 
     // Only a real attempt starts the retry window. Checked after the
     // empty/stale test, so a fresh catalog never pushes back the next
@@ -6778,6 +8371,18 @@ void VortexBridge::maybeAutoFetchCatalog() {
         vlog::line("Catalog",
                    "catalog is " + std::to_string(static_cast<int>(m_catalogAgeDays)) +
                    " days old; refreshing in the background");
+    } else if (needsPlatforms) {
+        vlog::line("Catalog",
+                   "all platforms enabled; downloading console games "
+                   "in the background");
+    } else if (needsFullPool) {
+        ++m_fullCatalogAttempts;
+        saveSettings();
+        vlog::line("Catalog",
+                   "catalog has never held the full pool (all platforms and "
+                   "Steam games); downloading it in the background, attempt " +
+                   std::to_string(m_fullCatalogAttempts) + " of " +
+                   std::to_string(kFullCatalogMaxAttempts));
     } else {
         vlog::line("Catalog",
                    "empty on this install; starting the one-time download "

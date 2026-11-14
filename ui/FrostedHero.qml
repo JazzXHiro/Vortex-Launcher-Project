@@ -15,6 +15,9 @@ Rectangle {
     property string heroSource: ""
     property string logoSource: ""
     property string coverSource: ""
+    // The name the art was looked up under, so a cached live URL that no
+    // longer loads is reported and asked again (VortexBridge::liveArtFailed()).
+    property string artName: ""
 
     default property alias bandData: band.data
 
@@ -27,6 +30,14 @@ Rectangle {
     // visibility, false whenever the Popup is.
     readonly property string shownHero: hero.visible ? hero.heroSource : ""
     readonly property string shownLogo: hero.visible ? hero.logoSource : ""
+
+    // The art the page's sticky title strip frosts (BannerGlass.qml): the
+    // backdrop's own, else the cover standing in for it. Empty while the page
+    // is closed, like the art above.
+    readonly property string glassSource:
+        !hero.visible ? ""
+        : hero.front.want !== "" ? hero.front.want
+        : hero.coverSource
 
     // The largest this banner can be drawn: as wide as the screen, and as tall
     // as the details pages ever make it (max(460, 60% of their height)).
@@ -251,6 +262,8 @@ Rectangle {
                 slot.shown = true
             else if (slot.status !== Image.Loading)
                 slot.shown = false
+            if (slot.status === Image.Error && hero.api && hero.artName !== "")
+                hero.api.liveArtFailed(hero.artName, slot.source.toString())
         }
     }
 

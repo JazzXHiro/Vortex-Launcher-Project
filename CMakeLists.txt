@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Vortex VERSION 1.4.0 LANGUAGES CXX)
+project(Vortex VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +25,7 @@ if(MSVC AND VORTEX_DEBUG_WITH_RELEASE_QT)
 endif()
 
 # 1. Find the Qt6 packages used by the C++ entry point and QML files.
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 QuickLayouts QuickDialogs2 QuickEffects QuickShapes Multimedia WebEngineQuick)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 QuickLayouts QuickDialogs2 QuickEffects QuickShapes Multimedia WebEngineQuick WebView WebViewQuick)
 
 # 2. Tell the compiler to look in the 'source' folder for your friend's headers (.h)
 include_directories(source)
@@ -66,6 +66,8 @@ qt_add_executable(VortexLauncher
     ui/main_ui.cpp
     ui/vortex_bridge.cpp
     ui/vortex_bridge.h
+    ui/cover_http_cache.cpp
+    ui/cover_http_cache.h
     # Gamepad navigation. Declares its QObject inline and includes its own .moc,
     # so AUTOMOC has to see this file — it is deliberately not part of
     # VORTEX_ENGINE_SOURCES, which the CLI builds with AUTOMOC off.
@@ -87,6 +89,26 @@ set_target_properties(VortexCLI PROPERTIES
     AUTOUIC OFF
     AUTORCC OFF
 )
+
+# 3c. The background tracker the launcher hands over to when it is closed with
+# "Keep tracking in the system tray" on. Plain Win32 and no Qt, so it runs in a
+# few MB; see source/tray_main.cpp. WIN32 makes it a GUI-subsystem exe with no
+# console window.
+add_executable(VortexTray WIN32
+    source/tray_main.cpp
+    source/tray.rc
+    ${VORTEX_ENGINE_SOURCES}
+    ${VORTEX_MANIFEST}
+)
+set_target_properties(VortexTray PROPERTIES
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
+# vortex.ico, for tray.rc.
+target_include_directories(VortexTray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets")
+# Building the launcher builds the tray it starts.
+add_dependencies(VortexLauncher VortexTray)
 
 # 4. Silence policy warnings and set the modern prefix behavior
 qt_policy(SET QTP0001 NEW)
@@ -111,6 +133,7 @@ qt_add_qml_module(VortexLauncher
         QtQuick.Layouts
         QtMultimedia
         QtWebEngine
+        QtWebView
     QML_FILES
         ui/Theme.qml
         ui/main.qml
@@ -121,21 +144,42 @@ qt_add_qml_module(VortexLauncher
         ui/VortexScrollBar.qml
         ui/SearchField.qml
         ui/BrowsePage.qml
+        ui/BrowseRail.qml
         ui/BrowseDetails.qml
         ui/FrostedHero.qml
+        ui/BannerGlass.qml
         ui/LoadingBar.qml
         ui/LoadingGamepad.qml
+        ui/Swirling.qml
         ui/HeartIcon.qml
+        ui/HeartBoxIcon.qml
+        ui/FolderIcon.qml
+        ui/ComicBurst.qml
         ui/CoverGlow.qml
         ui/WheelScroller.qml
         ui/RoundedCorners.qml
         ui/TrailerPlayer.qml
+        ui/Ripple.qml
         ui/YouTubePlayer.qml
         ui/SteamLogin.qml
         ui/ImpactStage.qml
         ui/LightSweep.qml
         ui/InstallSweep.qml
         ui/InstallPicker.qml
+        ui/DetailsFormat.js
+        ui/DetailsSectionTitle.qml
+        ui/DetailsMedia.qml
+        ui/GlossPanel.qml
+        ui/GlassChip.qml
+        ui/AboutSection.qml
+        ui/FactsSection.qml
+        ui/TrailerStrip.qml
+        ui/ScreenshotStrip.qml
+        ui/ReviewsSection.qml
+        ui/ScreenshotLightbox.qml
+        ui/TrailerLightbox.qml
+        ui/LaunchToast.qml
+        ui/SessionAssignPrompt.qml
     RESOURCES
         ui/assets/steam.png
         ui/assets/local.png
@@ -153,6 +197,9 @@ qt_add_qml_module(VortexLauncher
         ui/assets/quit.png
         ui/assets/quit_hover.png
         ui/assets/settings_roll.png
+        ui/assets/launch_cat.png
+        # The page YouTubePlayer.qml plays in, served by TrailerPlaylistServer.
+        ui/youtube_player.html
 )
 
 # 6. Link everything
@@ -171,8 +218,12 @@ target_link_libraries(VortexLauncher PRIVATE
     Qt6::QuickLayouts
     # Steam trailers on the details page (TrailerPlayer.qml).
     Qt6::Multimedia
-    # YouTube trailers for games Steam has none for (YouTubePlayer.qml).
+    # The Steam sign-in page (SteamLogin.qml).
     Qt6::WebEngineQuick
+    # YouTube trailers for games Steam has none for (YouTubePlayer.qml), on
+    # Edge's WebView2 -- see main_ui.cpp.
+    Qt6::WebView
+    Qt6::WebViewQuick
 )
 
 # The settings panel shows this as Qt.application.version (see main_ui.cpp).
@@ -187,6 +238,7 @@ if(MSVC)
     # and silences C4819 on the box-drawing characters in the comment banners.
     target_compile_options(VortexLauncher PRIVATE /EHsc /utf-8)
     target_compile_options(VortexCLI PRIVATE /EHsc /utf-8)
+    target_compile_options(VortexTray PRIVATE /EHsc /utf-8)
 
     # The release runtime to match release Qt (see VORTEX_DEBUG_WITH_RELEASE_QT).
     if(VORTEX_DEBUG_WITH_RELEASE_QT)
@@ -222,6 +274,12 @@ add_dependencies(VortexLauncher sync_analytics)
 if(WIN32)
     target_link_libraries(VortexLauncher PRIVATE winhttp)
     target_link_libraries(VortexCLI PRIVATE winhttp)
+    # The engine sources reach the network, the tray never does: delay-loaded,
+    # winhttp.dll is never mapped into it.
+    target_link_libraries(VortexTray PRIVATE winhttp delayimp)
+    if(MSVC)
+        target_link_options(VortexTray PRIVATE /DELAYLOAD:winhttp.dll)
+    endif()
 
     # Locate windeployqt next to the Qt installation we actually configured
     # against; QTDIR is only a fallback since it is rarely set.

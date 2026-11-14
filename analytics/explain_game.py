@@ -41,6 +41,7 @@ LABEL_FIELDS = [
     ("game_modes", "Game modes"),
     ("keywords", "Keywords"),
     ("tags", "Tags"),
+    ("steam_tags", "Steam tags"),
 ]
 
 

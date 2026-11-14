@@ -1,6 +1,7 @@
 #include "steamgriddb_manager.h"
 #include "json_text.h"
 #include "game_manager.h"
+#include "steam_manager.h"
 
 #include <algorithm>
 #include <cctype>
@@ -316,6 +317,118 @@ static string extract_json_value(const string &json, const string &key,
   return "";
 }
 
+// À-ÿ (UTF-8 C3 80-BF) as the ASCII a folder name spells them with: a game
+// installed as "Pokemon Reborn" is "Pokémon Reborn" on SteamGridDB. × and ÷
+// drop like any other punctuation.
+static const char *const kLatin1Fold[64] = {
+    "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+    "d", "n", "o", "o", "o", "o", "o",  "",  "o", "u", "u", "u", "u", "y", "th", "ss",
+    "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+    "d", "n", "o", "o", "o", "o", "o",  "",  "o", "u", "u", "u", "u", "y", "th", "y"};
+
+// A title reduced to what two spellings of it share: ASCII lowercased, accented
+// Latin letters folded to theirs, every space and punctuation mark dropped, "&"
+// read as "and". Other UTF-8 bytes are kept as they are, so a non-Latin title
+// still has to match itself.
+static string normalize_title(const string &title) {
+  string out;
+  for (size_t i = 0; i < title.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(title[i]);
+    if (c == '&') {
+      out += "and";
+    } else if (c < 0x80) {
+      if (std::isalnum(c))
+        out += static_cast<char>(std::tolower(c));
+    } else if (c == 0xC3 && i + 1 < title.size() &&
+               (static_cast<unsigned char>(title[i + 1]) & 0xC0) == 0x80) {
+      out += kLatin1Fold[static_cast<unsigned char>(title[i + 1]) - 0x80];
+      i += 1;
+    } else if (c == 0xE2 && i + 2 < title.size() &&
+               static_cast<unsigned char>(title[i + 1]) == 0x84 &&
+               static_cast<unsigned char>(title[i + 2]) == 0xA2) {
+      i += 2; // ™
+    } else if (c == 0xC2 && i + 1 < title.size() &&
+               (static_cast<unsigned char>(title[i + 1]) == 0xAE ||
+                static_cast<unsigned char>(title[i + 1]) == 0xA9)) {
+      i += 1; // ® ©
+    } else {
+      out += static_cast<char>(c);
+    }
+  }
+  return out;
+}
+
+// A title cut at each of its subtitle separators, normalized; empty when it
+// has none. "The Witcher 3: Wild Hunt - GOTY" -> "thewitcher3",
+// "thewitcher3wildhunt".
+static std::vector<string> title_heads(const string &title) {
+  std::vector<string> heads;
+  for (const char *sep : {":", " - ", " â ", " (", " |"}) {
+    for (size_t at = title.find(sep); at != string::npos; at = title.find(sep, at + 1)) {
+      const string h = normalize_title(title.substr(0, at));
+      if (!h.empty())
+        heads.push_back(h);
+    }
+  }
+  return heads;
+}
+
+// The id of the autocomplete result that is this game. The first result is
+// only the closest SteamGridDB has: for a game it does not know, that is a
+// shorter namesake -- "Silver Palace" came back as 1999's "Silver" and showed
+// its hero and logo. So a result counts only as the title itself, the title
+// with a subtitle or edition after it, or the title without its own subtitle
+// -- split at a separator, so "Hades II" is not "Hades". Exact first, across
+// every result.
+static string pick_search_result(const string &resp, const string &title) {
+  const string want = normalize_title(title);
+  if (want.empty())
+    return "";
+  const std::vector<string> want_heads = title_heads(title);
+
+  struct Result {
+    string id;
+    string name;
+    std::vector<string> heads;
+  };
+  std::vector<Result> results;
+  const string id_key = "\"id\":";
+  for (size_t pos = resp.find(id_key); pos != string::npos;
+       pos = resp.find(id_key, pos + 1)) {
+    size_t num = pos + id_key.size();
+    while (num < resp.size() && resp[num] == ' ')
+      ++num;
+    size_t end = num;
+    while (end < resp.size() && std::isdigit(static_cast<unsigned char>(resp[end])))
+      ++end;
+    if (end == num)
+      continue;
+    // Its name, if it comes before the next result's id.
+    const size_t next = resp.find(id_key, end);
+    size_t name_at = resp.find("\"name\":", end);
+    string name;
+    if (name_at != string::npos && (next == string::npos || name_at < next)) {
+      name_at += 7;
+      while (name_at < resp.size() && resp[name_at] == ' ')
+        ++name_at;
+      if (name_at < resp.size() && resp[name_at] == '"')
+        name = json_read_string(resp, name_at);
+    }
+    results.push_back({resp.substr(num, end - num), normalize_title(name), title_heads(name)});
+  }
+
+  for (const Result &r : results)
+    if (r.name == want)
+      return r.id;
+  for (const Result &r : results)
+    if (std::find(r.heads.begin(), r.heads.end(), want) != r.heads.end())
+      return r.id;
+  for (const Result &r : results)
+    if (std::find(want_heads.begin(), want_heads.end(), r.name) != want_heads.end())
+      return r.id;
+  return "";
+}
+
 static string url_encode(const string &value) {
   string escaped;
   for (char c : value) {
@@ -398,7 +511,20 @@ struct SgdbState {
   std::time_t logo = 0;
   std::time_t hero = 0;
   std::time_t steam_hero = 0; // last time Steam's CDN had no library_hero.jpg
+  std::time_t steam_logo = 0; // last time Steam's CDN had no logo.png
+  // The Steam appid this folder's art was matched against, 0 when it was
+  // matched by name. Not a timestamp, but it lives in the same file.
+  long long steam_appid = 0;
+  // Which title matching chose this folder's art (kTitleMatchVersion).
+  int match = 0;
 };
+
+// Before 1 a title search took SteamGridDB's first result whatever its name,
+// so a game it does not know got a namesake's art. A folder from then is
+// checked once against pick_search_result(). 1 took "Pokémon Reborn" for a
+// different game from "Pokemon Reborn", cleared its art and stamped it
+// unmatched; 2 folds accents, and searches again past a stamp from before it.
+static constexpr int kTitleMatchVersion = 2;
 
 // A stamp in the future (the clock moved backwards between runs) counts as
 // stale, so a bad clock cannot block a game's artwork indefinitely.
@@ -435,6 +561,12 @@ static SgdbState load_sgdb_state(const fs::path &game_img_dir) {
       state.hero = value;
     else if (key == "steam_hero")
       state.steam_hero = value;
+    else if (key == "steam_logo")
+      state.steam_logo = value;
+    else if (key == "steam_appid")
+      state.steam_appid = static_cast<long long>(value);
+    else if (key == "match")
+      state.match = static_cast<int>(value);
   }
   return state;
 }
@@ -453,7 +585,10 @@ static void save_sgdb_state(const fs::path &game_img_dir,
       << "grid=" << static_cast<long long>(state.grid) << "\n"
       << "logo=" << static_cast<long long>(state.logo) << "\n"
       << "hero=" << static_cast<long long>(state.hero) << "\n"
-      << "steam_hero=" << static_cast<long long>(state.steam_hero) << "\n";
+      << "steam_hero=" << static_cast<long long>(state.steam_hero) << "\n"
+      << "steam_logo=" << static_cast<long long>(state.steam_logo) << "\n"
+      << "steam_appid=" << state.steam_appid << "\n"
+      << "match=" << state.match << "\n";
 }
 
 // ---------- credential probe --------------------------------------------
@@ -505,10 +640,29 @@ CredentialCheck steamgriddb_probe_key(const std::string &api_key) {
   return result;
 }
 
+static void clear_dir_files(const fs::path &dir) {
+  std::error_code ec;
+  for (const auto &entry : fs::directory_iterator(dir, ec)) {
+    std::error_code rm_ec;
+    if (entry.is_regular_file(rm_ec))
+      fs::remove(entry.path(), rm_ec);
+  }
+}
+
 void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
                                const std::string &images_root,
                                const SgdbProgressFn &on_progress) {
-  const int total = static_cast<int>(game_names.size());
+  std::vector<SgdbArtRequest> games;
+  games.reserve(game_names.size());
+  for (const auto &name : game_names)
+    games.push_back({name, 0});
+  ensure_steamgriddb_images(games, images_root, on_progress);
+}
+
+void ensure_steamgriddb_images(const std::vector<SgdbArtRequest> &games,
+                               const std::string &images_root,
+                               const SgdbProgressFn &on_progress) {
+  const int total = static_cast<int>(games.size());
   const auto started = std::chrono::steady_clock::now();
   int n_ok = 0, n_cached = 0, n_skipped = 0, n_failed = 0;
 
@@ -537,8 +691,28 @@ void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
   wstring headers = L"Authorization: Bearer " + widen_ascii(api_key);
   std::time_t now = std::time(nullptr);
 
+  // A lookup that failed in transport, as opposed to SteamGridDB answering
+  // "none".
+  auto fail_lookup = [&](const std::string &name, const char *what_failed,
+                         const std::exception &e) {
+    ++n_failed;
+    // https_get throws "HTTP Error <status>" for anything that is not a 200,
+    // so e.what() says whether this is a bad API key (401), a rate limit
+    // (429) or a transport error. Discarding it left every cause looking the
+    // same, and a 401/403 has to be distinguishable from a game that simply
+    // is not on SteamGridDB.
+    const std::string what = e.what();
+    const int status = http_status_from_error(what);
+    if (status == 401 || status == 403)
+      s_last_auth_ok = false;
+    vlog::item("SteamGridDB", name, vlog::Status::Fail,
+               std::string(what_failed) + " failed: " + what);
+  };
+
   int index = 0;
-  for (const auto &name : game_names) {
+  for (const SgdbArtRequest &game : games) {
+    const std::string &name = game.name;
+    const int app_id = game.steam_app_id > 0 ? game.steam_app_id : 0;
     report(index, name);
     ++index;
 
@@ -557,45 +731,99 @@ void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
     bool need_logo = is_dir_empty(logo_dir) && !attempt_is_fresh(state.logo, now);
     bool need_hero = is_dir_empty(hero_dir) && !attempt_is_fresh(state.hero, now);
 
+    // Art cached before Steam games were matched by appid came from a title
+    // search, which can have landed on a namesake. Checked once per folder.
+    const bool has_art =
+        !is_dir_empty(grid_dir) || !is_dir_empty(logo_dir) || !is_dir_empty(hero_dir);
+    const bool unverified = app_id > 0 && state.steam_appid != app_id && has_art;
+    // Art a title search chose by taking the first result. Checked once too.
+    // Only match 0: from 1 on the art came from pick_search_result(), which the
+    // first result says nothing about, and folding accents only adds matches.
+    const bool recheck = unverified || (has_art && state.match < 1);
+
     // A logo cached before oversized ones were shrunk on download.
-    if (!need_logo)
+    if (!need_logo && !recheck)
       shrink_cached_logo(logo_dir, name);
 
-    if (!need_grid && !need_logo && !need_hero) {
+    if (!need_grid && !need_logo && !need_hero && !recheck) {
       ++n_cached;
       vlog::item("SteamGridDB", name, vlog::Status::Cached, "artwork already present");
       continue; // Every folder either has content or was recently found empty
     }
-    if (attempt_is_fresh(state.search, now)) {
+    // A no-match stamp an older title match wrote may be a match now.
+    if (!recheck && state.match >= kTitleMatchVersion && attempt_is_fresh(state.search, now)) {
       ++n_skipped;
       vlog::item("SteamGridDB", name, vlog::Status::Skipped,
                  "matched nothing recently, not re-searching");
       continue; // The game itself matched nothing recently; do not re-search
     }
 
-    string search_url_path = "/api/v2/search/autocomplete/" + url_encode(name);
-    string search_resp;
-    try {
-      search_resp = https_get(
-          L"www.steamgriddb.com",
-          widen_ascii(search_url_path), headers);
-    } catch (const std::exception &e) {
-      ++n_failed;
-      // https_get throws "HTTP Error <status>" for anything that is not a 200,
-      // so e.what() says whether this is a bad API key (401), a rate limit
-      // (429) or a transport error. Discarding it left every cause looking the
-      // same, and a 401/403 has to be distinguishable from a game that simply
-      // is not on SteamGridDB.
-      const std::string what = e.what();
-      const int status = http_status_from_error(what);
-      if (status == 401 || status == 403)
-        s_last_auth_ok = false;
-      vlog::item("SteamGridDB", name, vlog::Status::Fail,
-                 std::string("search failed: ") + what);
-      continue; // Transport failure, not an empty answer: retry next scan
+    // Steam games: the appid is exactly the game installed, where a title
+    // autocomplete can rank another game of the same name first. A 404 is
+    // SteamGridDB not knowing the appid, which leaves the title search.
+    string id_str;
+    bool by_appid = false;
+    if (app_id > 0) {
+      try {
+        const string resp = https_get(
+            L"www.steamgriddb.com",
+            widen_ascii("/api/v2/games/steam/" + std::to_string(app_id)), headers);
+        id_str = extract_json_value(resp, "id", true);
+        by_appid = !id_str.empty();
+      } catch (const std::exception &e) {
+        if (http_status_from_error(e.what()) != 404) {
+          fail_lookup(name, "appid lookup", e);
+          continue; // Transport failure, not an empty answer: retry next scan
+        }
+      }
     }
 
-    string id_str = extract_json_value(search_resp, "id", true);
+    // Also run for an unverified folder matched by appid: the first title
+    // result reproduces the id its cached art was fetched with.
+    string first_id;
+    if (id_str.empty() || unverified) {
+      try {
+        const string resp = https_get(
+            L"www.steamgriddb.com",
+            widen_ascii("/api/v2/search/autocomplete/" + url_encode(name)), headers);
+        first_id = extract_json_value(resp, "id", true);
+        if (id_str.empty())
+          id_str = pick_search_result(resp, name);
+      } catch (const std::exception &e) {
+        fail_lookup(name, "search", e);
+        continue; // Transport failure, not an empty answer: retry next scan
+      }
+    }
+
+    if (recheck) {
+      // A verified folder the appid still answers for was fetched by appid;
+      // any other was fetched with the first title result.
+      const bool art_by_appid = by_appid && !unverified;
+      if (!art_by_appid && first_id != id_str) {
+        // The cached art is another game's. Its empty-answer stamps describe
+        // that game too, and the Steam hero fallback refills the hero if
+        // SteamGridDB has none for the right one.
+        clear_dir_files(grid_dir);
+        clear_dir_files(logo_dir);
+        clear_dir_files(hero_dir);
+        state.grid = state.logo = state.hero = state.steam_hero = state.steam_logo = 0;
+        need_grid = need_logo = need_hero = true;
+        const string next =
+            by_appid         ? "refetching by Steam appid " + std::to_string(app_id)
+            : id_str.empty() ? string("SteamGridDB has no entry by this name")
+                             : string("refetching by name");
+        vlog::item("SteamGridDB", name, vlog::Status::Ok,
+                   "cached art was matched by title to a different game; " + next);
+      }
+      if (unverified)
+        state.steam_appid = app_id;
+      state_dirty = true;
+    }
+    if (state.match < kTitleMatchVersion) {
+      state.match = kTitleMatchVersion;
+      state_dirty = true;
+    }
+
     if (id_str.empty()) {
       ++n_skipped;
       vlog::item("SteamGridDB", name, vlog::Status::Skipped, "no match on SteamGridDB");
@@ -606,6 +834,20 @@ void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
     if (state.search != 0) {
       state.search = 0; // the game exists upstream after all
       state_dirty = true;
+    }
+    if (app_id > 0 && state.steam_appid != app_id) {
+      state.steam_appid = app_id;
+      state_dirty = true;
+    }
+
+    if (!need_grid && !need_logo && !need_hero) {
+      // A rechecked folder whose art turned out to be the right game's.
+      save_sgdb_state(game_img_dir, state);
+      shrink_cached_logo(logo_dir, name);
+      ++n_cached;
+      vlog::item("SteamGridDB", name, vlog::Status::Cached,
+                 "artwork already present (confirmed as this game's)");
+      continue;
     }
 
     fs::create_directories(grid_dir);
@@ -728,10 +970,123 @@ void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
   vlog::phase_done("Artwork (SteamGridDB)", elapsed, n_ok, n_cached, n_skipped, n_failed);
 }
 
+// Steam's own copy of one piece of a game's library art, from the client's
+// cache; empty when it has none. Older clients kept it flat as
+// "<appid>_library_600x900.jpg", newer ones under "<appid>/<content hash>/".
+// files is in order of preference; the newest copy of a name wins, since an
+// art update leaves the old hash folder behind.
+static fs::path steam_cached_art(const fs::path &cache, int app_id,
+                                 const std::vector<string> &files) {
+  const string id = std::to_string(app_id);
+  std::vector<fs::path> dirs{cache / id};
+  std::error_code ec;
+  for (fs::directory_iterator it(cache / id, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_directory(ec))
+      dirs.push_back(it->path());
+
+  for (const string &file : files) {
+    fs::path best;
+    fs::file_time_type best_time{};
+    const auto consider = [&](const fs::path &p) {
+      std::error_code e;
+      if (!fs::is_regular_file(p, e) || fs::file_size(p, e) == 0)
+        return;
+      const auto t = fs::last_write_time(p, e);
+      if (!e && (best.empty() || t > best_time)) {
+        best = p;
+        best_time = t;
+      }
+    };
+    consider(cache / (id + "_" + file));
+    for (const fs::path &d : dirs)
+      consider(d / file);
+    if (!best.empty())
+      return best;
+  }
+  return {};
+}
+
+// Fills a Steam game's still-empty grid, hero and logo from Steam's own art.
+// The client has already fetched it to draw its library, and for newer apps
+// it is the only portrait cover there is: their CDN files sit under a content
+// hash no public API gives out, so library_600x900.jpg at the plain appid path
+// 404s. SteamGridDB had nothing, or another game -- AION 2 got 2008's Aion.
+static void copy_steam_cached_art(const fs::path &cache, const SteamHeroRequest &game,
+                                  const fs::path &game_img_dir) {
+  struct Slot {
+    const char *name;
+    std::vector<string> files;
+  };
+  const Slot slots[] = {
+      {"grid", {"library_600x900.jpg", "library_capsule.jpg"}},
+      {"hero", {"library_hero.jpg"}},
+      {"logo", {"logo.png"}},
+  };
+
+  std::vector<string> copied;
+  for (const Slot &slot : slots) {
+    const fs::path dir = game_img_dir / slot.name;
+    if (!is_dir_empty(dir))
+      continue;
+    const fs::path src = steam_cached_art(cache, game.app_id, slot.files);
+    if (src.empty())
+      continue;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const fs::path dest = dir / (string(slot.name) + src.extension().string());
+
+    // The cached capsule is 300x450. The same hash folder on the store CDN
+    // has it at 600x900, which a card on a large screen needs.
+    bool got = false;
+    const string hash = src.parent_path().filename().string();
+    if (src.filename() == "library_capsule.jpg" && hash != std::to_string(game.app_id)) {
+      try {
+        const string data = https_get(
+            L"shared.steamstatic.com",
+            widen_ascii("/store_item_assets/steam/apps/" + std::to_string(game.app_id) +
+                        "/" + hash + "/library_capsule_2x.jpg"),
+            L"");
+        std::ofstream out(dest, std::ios::binary);
+        if (!data.empty() && out) {
+          out.write(data.data(), static_cast<std::streamsize>(data.size()));
+          got = static_cast<bool>(out);
+        }
+      } catch (const std::exception &) {
+        // Offline or no 2x: the cached capsule below is still the right game.
+      }
+    }
+    if (!got) {
+      fs::copy_file(src, dest, fs::copy_options::overwrite_existing, ec);
+      got = !ec;
+    }
+    if (got)
+      copied.push_back(slot.name);
+  }
+  if (copied.empty())
+    return;
+
+  // Steam's art is this appid's by construction. Recorded as verified, or the
+  // next SteamGridDB pass rechecks it as a title match and clears it.
+  SgdbState state = load_sgdb_state(game_img_dir);
+  state.steam_appid = game.app_id;
+  state.match = kTitleMatchVersion;
+  save_sgdb_state(game_img_dir, state);
+
+  string what;
+  for (size_t i = 0; i < copied.size(); ++i) {
+    if (i) what += " + ";
+    what += copied[i];
+  }
+  vlog::item("Steam", game.name, vlog::Status::Ok, "used Steam's library " + what);
+}
+
 void ensure_steam_hero_fallback(const std::vector<SteamHeroRequest> &games,
                                 const std::string &images_root) {
   const fs::path images_root_path(images_root);
   const std::time_t now = std::time(nullptr);
+  const fs::path steam_root = steam_install_path();
+  const fs::path steam_cache =
+      steam_root.empty() ? fs::path() : steam_root / "appcache" / "librarycache";
 
   for (const SteamHeroRequest &game : games) {
     if (game.app_id <= 0 || game.name.empty())
@@ -739,50 +1094,62 @@ void ensure_steam_hero_fallback(const std::vector<SteamHeroRequest> &games,
 
     const fs::path game_img_dir =
         images_root_path / steamgriddb_image_folder_name(game.name);
-    const fs::path hero_dir = game_img_dir / "hero";
-    if (!is_dir_empty(hero_dir))
-      continue; // SteamGridDB's hero, or an earlier Steam one, is already here
-
+    if (!steam_cache.empty())
+      copy_steam_cached_art(steam_cache, game, game_img_dir);
     SgdbState state = load_sgdb_state(game_img_dir);
-    if (attempt_is_fresh(state.steam_hero, now))
-      continue; // Steam had none recently either
 
-    // Same CDN path steamArtUrl() in the bridge uses for unowned picks. No key,
-    // no search: the appid is the whole address.
-    const string path =
-        "/steam/apps/" + std::to_string(game.app_id) + "/library_hero.jpg";
-    string data;
-    try {
-      data = https_get(L"cdn.cloudflare.steamstatic.com", widen_ascii(path), L"");
-    } catch (const std::exception &e) {
-      // Only a 404 is Steam saying the game has no hero. Anything else is an
-      // outage and must not write the game off for a week.
-      if (http_status_from_error(e.what()) == 404) {
-        state.steam_hero = now;
-        save_sgdb_state(game_img_dir, state);
-        vlog::item("Steam", game.name, vlog::Status::Skipped, "no library hero on Steam");
-      } else {
-        vlog::item("Steam", game.name, vlog::Status::Fail,
-                   std::string("hero download failed: ") + e.what());
+    // One slot from the CDN, on the same paths steamArtUrl() in the bridge
+    // uses for unowned picks. No key, no search: the appid is the whole
+    // address. Skipped when SteamGridDB's art or Steam's cached copy is
+    // already there, or when Steam had none for it recently.
+    const auto fetch = [&](const char *slot, const char *file, std::time_t &stamp) {
+      const fs::path dir = game_img_dir / slot;
+      if (!is_dir_empty(dir) || attempt_is_fresh(stamp, now))
+        return false;
+
+      const string path = "/steam/apps/" + std::to_string(game.app_id) + "/" + file;
+      string data;
+      try {
+        data = https_get(L"cdn.cloudflare.steamstatic.com", widen_ascii(path), L"");
+      } catch (const std::exception &e) {
+        // Only a 404 is Steam saying the game has none. Anything else is an
+        // outage and must not write the game off for a week.
+        if (http_status_from_error(e.what()) == 404) {
+          stamp = now;
+          save_sgdb_state(game_img_dir, state);
+          vlog::item("Steam", game.name, vlog::Status::Skipped,
+                     string("no library ") + slot + " on Steam");
+        } else {
+          vlog::item("Steam", game.name, vlog::Status::Fail,
+                     string(slot) + " download failed: " + e.what());
+        }
+        return false;
       }
-      continue;
-    }
-    if (data.empty())
-      continue;
+      if (data.empty())
+        return false;
 
-    std::error_code ec;
-    fs::create_directories(hero_dir, ec);
-    std::ofstream out(hero_dir / "hero.jpg", std::ios::binary);
-    if (!out)
-      continue;
-    out.write(data.data(), static_cast<std::streamsize>(data.size()));
-    out.close();
+      std::error_code ec;
+      fs::create_directories(dir, ec);
+      std::ofstream out(dir / (string(slot) + fs::path(file).extension().string()),
+                        std::ios::binary);
+      if (!out)
+        return false;
+      out.write(data.data(), static_cast<std::streamsize>(data.size()));
+      out.close();
 
-    if (state.steam_hero != 0) {
-      state.steam_hero = 0;
-      save_sgdb_state(game_img_dir, state);
-    }
-    vlog::item("Steam", game.name, vlog::Status::Ok, "downloaded hero from Steam");
+      if (stamp != 0) {
+        stamp = 0;
+        save_sgdb_state(game_img_dir, state);
+      }
+      vlog::item("Steam", game.name, vlog::Status::Ok,
+                 string("downloaded ") + slot + " from Steam");
+      return true;
+    };
+
+    fetch("hero", "library_hero.jpg", state.steam_hero);
+    // Steam's logo.png is full size; held to the same edge as SteamGridDB's.
+    if (fetch("logo", "logo.png", state.steam_logo))
+      shrink_cached_logo(game_img_dir / "logo", game.name);
   }
 }
 
@@ -817,13 +1184,13 @@ SgdbArtUrls steamgriddb_art_urls(const std::string &name) {
   string search;
   if (!get("/api/v2/search/autocomplete/" + url_encode(name), search))
     return urls;
-  const string id = extract_json_value(search, "id", true);
-  if (id.empty())
-    return urls;
   s_last_auth_ok = true;
+  const string id = pick_search_result(search, name);
+  if (id.empty())
+    return urls; // nothing upstream is this game, only its namesakes
 
-  // Same three endpoints, same first-result choice, as
-  // ensure_steamgriddb_images(): the URL is the whole answer here.
+  // Same three endpoints as ensure_steamgriddb_images(): the URL is the
+  // whole answer here.
   string body;
   if (get("/api/v2/grids/game/" + id + "?dimensions=600x900", body))
     urls.grid = extract_json_value(body, "url");

@@ -13,7 +13,52 @@
 #include <ctime>
 #include <cstdio>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
+
+namespace {
+
+// The launcher and VortexTray.exe can both be up for a moment -- the tray
+// finishing a session it saw start while the launcher opens -- and every write
+// below is a read of the whole stats file followed by a rewrite of it. Without
+// a lock across processes, the second writer would put back a file missing the
+// first one's session. A named mutex rather than a file lock, because it is
+// released by the OS if a holder dies.
+class StatsFileLock {
+public:
+    StatsFileLock() {
+#ifdef _WIN32
+        m_mutex = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.StatsFile");
+        if (m_mutex) {
+            // Abandoned counts as acquired: the dead holder's write either
+            // landed or did not, and waiting longer changes neither.
+            const DWORD rc = WaitForSingleObject(m_mutex, 10000);
+            m_held = rc == WAIT_OBJECT_0 || rc == WAIT_ABANDONED;
+        }
+#endif
+    }
+    ~StatsFileLock() {
+#ifdef _WIN32
+        if (m_held) ReleaseMutex(m_mutex);
+        if (m_mutex) CloseHandle(m_mutex);
+#endif
+    }
+    StatsFileLock(const StatsFileLock&) = delete;
+    StatsFileLock& operator=(const StatsFileLock&) = delete;
+
+private:
+#ifdef _WIN32
+    HANDLE m_mutex = nullptr;
+    bool   m_held  = false;
+#endif
+};
+
+}  // namespace
 
 struct StatEntry {
     long long time = 0;
@@ -177,6 +222,7 @@ void record_play_session(const std::string& game_key, const std::string& game_na
     // idle from ever claiming more than the session it belongs to.
     idle_seconds = std::max(0LL, std::min(idle_seconds, duration_seconds));
 
+    StatsFileLock lock;
     auto stats = load_stats();
     stats[game_key].time += duration_seconds;
     stats[game_key].idle += idle_seconds;
@@ -261,6 +307,7 @@ bool import_steam_baseline(const std::string& game_key, const std::string& game_
                            long long steam_seconds) {
     if (game_key.empty() || steam_seconds <= 0) return false;
 
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(game_key);
 
@@ -442,6 +489,7 @@ long long set_manual_playtime(const std::string& game_key, const std::string& ga
     if (game_key.empty()) return 0;
     target_active_seconds = std::max(0LL, target_active_seconds);
 
+    StatsFileLock lock;
     auto stats = load_stats();
     // Zero on a game with no row is already true; a row of zeros would only
     // make it look played.
@@ -498,6 +546,7 @@ bool rekey_play_stats(const std::string& old_key, const std::string& new_key,
                       const std::string& new_name) {
     if (old_key.empty() || new_key.empty()) return false;
 
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(old_key);
 
@@ -554,22 +603,131 @@ bool rekey_play_stats(const std::string& old_key, const std::string& new_key,
 // Anything unreadable, absent or malformed means the default, matching how
 // VortexBridge::loadSettings treats the same file -- a settings file should
 // never be able to change what a total means by being broken.
-bool use_steam_playtime() {
+bool read_settings_flag(const std::string& name, bool fallback) {
     const fs::path path = g_base_dir.empty() ? fs::path("settings.json")
                                              : (g_base_dir / "settings.json");
     std::ifstream file(path);
-    if (!file.is_open()) return false;
+    if (!file.is_open()) return fallback;
 
     const std::string text((std::istreambuf_iterator<char>(file)),
                             std::istreambuf_iterator<char>());
 
-    const std::string key = "\"useSteamPlaytime\"";
+    const std::string key = "\"" + name + "\"";
     const std::size_t at = text.find(key);
-    if (at == std::string::npos) return false;
+    if (at == std::string::npos) return fallback;
 
     const std::size_t colon = text.find(':', at + key.size());
-    if (colon == std::string::npos) return false;
+    if (colon == std::string::npos) return fallback;
 
     const std::size_t value = text.find_first_not_of(" \t\r\n", colon + 1);
-    return value != std::string::npos && text.compare(value, 4, "true") == 0;
+    if (value == std::string::npos) return fallback;
+    if (text.compare(value, 4, "true") == 0) return true;
+    if (text.compare(value, 5, "false") == 0) return false;
+    return fallback;
+}
+
+bool use_steam_playtime() {
+    return read_settings_flag("useSteamPlaytime", false);
+}
+
+static fs::path get_unassigned_path() {
+    return g_base_dir.empty() ? fs::path("unassigned_sessions.txt")
+                              : (g_base_dir / "unassigned_sessions.txt");
+}
+
+// EXE \t START \t END \t IDLE \t KEY1 \t NAME1 \t KEY2 \t NAME2 ...
+static std::string tsv_safe(std::string s) {
+    std::replace(s.begin(), s.end(), '\t', ' ');
+    std::replace(s.begin(), s.end(), '\n', ' ');
+    std::replace(s.begin(), s.end(), '\r', ' ');
+    return s;
+}
+
+void append_unassigned_session(const UnassignedSession& session) {
+    if (session.end <= session.start) return;
+    StatsFileLock lock;
+    const fs::path path = get_unassigned_path();
+    const bool fresh = !fs::exists(path);
+    std::ofstream out(path, std::ios::app);
+    if (!out.is_open()) return;
+    if (fresh)
+        out << "# Vortex unassigned sessions -- EXE\tSTART\tEND\tIDLE\t(KEY\tNAME)...\n";
+    out << tsv_safe(session.exe) << '\t' << static_cast<long long>(session.start)
+        << '\t' << static_cast<long long>(session.end) << '\t' << session.idle_seconds;
+    for (const auto& [key, name] : session.candidates)
+        out << '\t' << tsv_safe(key) << '\t' << tsv_safe(name);
+    out << '\n';
+}
+
+static bool parse_unassigned(const std::string& line, UnassignedSession& out) {
+    std::vector<std::string> fields;
+    for (size_t start = 0;;) {
+        const size_t tab = line.find('\t', start);
+        fields.push_back(line.substr(start, tab == std::string::npos ? std::string::npos
+                                                                     : tab - start));
+        if (tab == std::string::npos) break;
+        start = tab + 1;
+    }
+    if (fields.size() < 4) return false;
+    try {
+        out.exe          = fields[0];
+        out.start        = static_cast<std::time_t>(std::stoll(fields[1]));
+        out.end          = static_cast<std::time_t>(std::stoll(fields[2]));
+        out.idle_seconds = std::stoll(fields[3]);
+    } catch (...) {
+        return false;
+    }
+    out.candidates.clear();
+    for (size_t i = 4; i + 1 < fields.size(); i += 2)
+        out.candidates.emplace_back(fields[i], fields[i + 1]);
+    return out.end > out.start;
+}
+
+std::vector<UnassignedSession> read_unassigned_sessions() {
+    std::vector<UnassignedSession> sessions;
+    std::ifstream file(get_unassigned_path());
+    std::string line;
+    while (std::getline(file, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        UnassignedSession s;
+        if (parse_unassigned(line, s)) sessions.push_back(std::move(s));
+    }
+    return sessions;
+}
+
+bool remove_unassigned_session(const std::string& exe, std::time_t start,
+                               std::time_t end) {
+    StatsFileLock lock;
+    const fs::path path = get_unassigned_path();
+    std::ifstream in(path);
+    if (!in.is_open()) return false;
+    std::vector<std::string> kept;
+    bool removed = false;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        UnassignedSession s;
+        if (!removed && !line.empty() && line[0] != '#' && parse_unassigned(line, s) &&
+            s.exe == exe && s.start == start && s.end == end) {
+            removed = true;
+            continue;
+        }
+        kept.push_back(line);
+    }
+    in.close();
+    if (!removed) return false;
+
+    bool anyEntry = false;
+    for (const std::string& k : kept)
+        if (!k.empty() && k[0] != '#') anyEntry = true;
+    std::error_code ec;
+    if (!anyEntry) {
+        fs::remove(path, ec);
+        return true;
+    }
+    std::ofstream out(path, std::ios::trunc);
+    for (const std::string& k : kept)
+        out << k << '\n';
+    return true;
 }

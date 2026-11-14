@@ -78,6 +78,19 @@ if (-not (Test-Path $LauncherExe)) {
     throw "VortexLauncher.exe not found in $BuildDir -- the build did not complete."
 }
 
+# The background tracker the launcher starts on close when tray tracking is on.
+# Without it the setting silently does nothing on the recipient's machine.
+$TrayExe = Join-Path $BuildDir 'VortexTray.exe'
+if (-not (Test-Path $TrayExe)) {
+    throw "VortexTray.exe not found in $BuildDir -- build the VortexTray target (building VortexLauncher builds it)."
+}
+$trayText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($TrayExe))
+if ($trayText -match 'ucrtbased\.dll' -and -not $AllowDebugBuild) {
+    throw "$TrayExe is a DEBUG build (imports ucrtbased.dll). Build Release instead."
+}
+Remove-Variable trayText
+Write-Note 'Found VortexTray.exe'
+
 # A Debug build imports ucrtbased.dll, which ships only with the Windows SDK
 # and is not redistributable. Catching it here beats the recipient seeing
 # "ucrtbased.dll was not found" and concluding the app is broken.
@@ -99,13 +112,18 @@ if ($qtCore.Count -eq 0) {
 }
 Write-Note "Found $($qtCore[0].Name)"
 
-# The trailer players. Without these the launcher still starts and the details
-# page still loads, so nothing fails until a recipient clicks a trailer:
-# Chromium's helper process and data files for YouTubePlayer.qml, and the
-# FFmpeg backend for TrailerPlayer.qml's Steam streams. windeployqt supplies
-# them all; a build that predates the trailers, or a deploy that skipped
-# WebEngine, does not.
+# The trailer players and the Steam sign-in page. Without these the launcher
+# still starts and the details page still loads, so nothing fails until a
+# recipient clicks a trailer: Qt WebView's WebView2 backend for
+# YouTubePlayer.qml (the Edge runtime itself ships with Windows), the FFmpeg
+# backend for TrailerPlayer.qml's Steam streams, and Chromium's helper process
+# and data files for SteamLogin.qml. windeployqt supplies them all; a build
+# that predates the trailers, or a deploy that skipped WebEngine or WebView,
+# does not.
 $TrailerRuntime = @(
+    'Qt6WebView.dll',
+    'Qt6WebViewQuick.dll',
+    'webview\qtwebview_webview2.dll',
     'QtWebEngineProcess.exe',
     'Qt6WebEngineCore.dll',
     'resources\qtwebengine_resources.pak',
@@ -117,9 +135,9 @@ $TrailerRuntime = @(
 )
 $missing = @($TrailerRuntime | Where-Object { -not (Test-Path (Join-Path $BuildDir $_)) })
 if ($missing.Count -gt 0) {
-    throw "The trailer runtime is incomplete in $BuildDir -- missing:`n    $($missing -join "`n    ")`nRebuild Release so windeployqt deploys Qt WebEngine and Qt Multimedia."
+    throw "The trailer runtime is incomplete in $BuildDir -- missing:`n    $($missing -join "`n    ")`nRebuild Release so windeployqt deploys Qt WebView, Qt WebEngine and Qt Multimedia."
 }
-Write-Note 'Found the WebEngine and FFmpeg runtime for trailers'
+Write-Note 'Found the WebView, WebEngine and FFmpeg runtime for trailers'
 
 # The installer's version is project() in CMakeLists.txt, read from this build's
 # cache rather than the source: the cache holds the number the launcher was
@@ -175,7 +193,8 @@ $ArtifactFiles = @(
 # launcher beside the exe. Shipping them hands over a snapshot of the
 # developer's library and playtime, and gives the recipient a first launch
 # pre-populated with games they do not own.
-$PersonalDirs  = @('Images', 'CandidateImages')
+# cover_http_cache holds the cover art the details and Browse pages fetched.
+$PersonalDirs  = @('Images', 'CandidateImages', 'cover_http_cache')
 $PersonalFiles = @(
     'installed_games.txt', 'wishlist.json', 'favorite_snapshots.json',
     # The played-games ledger: every game the developer has ever launched,
@@ -191,6 +210,16 @@ $PersonalFiles = @(
     # history has been imported -- the latter would stop the recipient's own
     # Minecraft history from ever being imported.
     'launcher_exes.txt', 'launcher_imports.txt',
+    # VortexTray.exe's state: the library it watches, the sessions open right
+    # now, the exes launchers were seen running outside their folders, and
+    # sessions it is waiting to ask about.
+    'tray_watchlist.txt', 'tray_sessions.txt', 'outside_games.txt',
+    'unassigned_sessions.txt',
+    # The developer's Steam account: games they own, games shared to them by
+    # family, and the artwork looked up for both.
+    'steam_owned_cache.json', 'owned_steam_art.json', 'steam_family_cache.json',
+    # Store pages fetched for the details page, for games in this library.
+    'details_cache.json',
     'playtime_sessions.log', 'playtime_stats.txt',
     'preferences.json', 'settings.json',
     'igdb_cache.txt', 'exe_cache.txt', 'game_metadata.txt',

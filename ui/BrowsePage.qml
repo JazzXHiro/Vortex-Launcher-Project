@@ -4,7 +4,8 @@ import QtQuick.Controls
 import Vortex
 
 // The Browse tab: a search box over the whole IGDB catalog and a grid of what
-// it finds -- or, before anything is typed, a rail of what just came out. Everything
+// it finds -- or, before anything is typed, rails of what just came out and
+// what is still to come. Everything
 // past the cover -- description, screenshots, reviews -- is BrowseDetails'
 // job, fetched only when a result is opened.
 Item {
@@ -17,11 +18,60 @@ Item {
     property bool padInControl: false
     // main.qml's glowStage, which the cards' hover glows are drawn on.
     property Item glowStage: null
+    // The results grid's card size, from main.qml's size slider. The rails
+    // size themselves to the room they have instead.
+    property int cardCoverWidth: 204
+    property int cardCoverHeight: 306
+    property int cardMinCellWidth: 238
     readonly property bool mouseInControl: !page.padInControl
 
     // main.qml steers whichever view is showing with the pad like any other
-    // tab's grid: the new-releases rail, or the search results grid.
-    readonly property Item grid: page.showingNew ? newRail : browseGrid
+    // tab's grid: the search results grid, or the rail the pad is on --
+    // whichever has cards, if the other is empty.
+    property string railFocus: "new"
+    readonly property Item grid: !page.showingNew ? browseGrid
+        : (page.railFocus === "upcoming" && upcomingRail.list.count > 0)
+          || newRail.list.count === 0 ? upcomingRail.list : newRail.list
+
+    // Pad up or down on a rail: over to the other one, onto the card nearest
+    // the one left behind on screen.
+    function stepRail(direction) {
+        const from = page.grid
+        const to = from === newRail.list && direction === "down" ? upcomingRail.list
+                 : from === upcomingRail.list && direction === "up" ? newRail.list
+                 : null
+        if (!to || to.count === 0)
+            return
+        const screenX = from.currentIndex >= 0
+                      ? from.currentIndex * page.railPitch - from.contentX
+                      : -from.contentX
+        const target = Math.max(0, Math.min(to.count - 1,
+                                            Math.round((screenX + to.contentX) / page.railPitch)))
+        from.currentIndex = -1
+        page.railFocus = to === upcomingRail.list ? "upcoming" : "new"
+        to.currentIndex = target
+        to.positionViewAtIndex(target, ListView.Contain)
+    }
+
+    // Rail card size. Both rails share it, and it shrinks from three quarters
+    // of a grid card toward 150 px covers so two rails fit under the search
+    // box without a page scroll, which would fight the rails' own wheel.
+    readonly property int railPopRoom: 12
+    readonly property int railTitleHeight: 14
+    readonly property int railTextHeight: 50
+    readonly property int railsShown:
+        (newRail.list.count > 0 ? 1 : 0) + (upcomingRail.list.count > 0 ? 1 : 0)
+    readonly property int railCoverHeight: {
+        const shown = Math.max(1, page.railsShown)
+        // The launcher page's bottom margin, as the grid keeps it.
+        const room = page.height - railColumn.y - 40 - (shown - 1) * railColumn.spacing
+        const perRail = room / shown - page.railTitleHeight - 8 - page.railPopRoom
+                        - page.railTextHeight
+        return Math.max(150, Math.min(270, Math.floor(perRail)))
+    }
+    readonly property int railCardWidth: Math.round(page.railCoverHeight * 2 / 3)
+    readonly property int railCardHeight: page.railCoverHeight + page.railTextHeight
+    readonly property int railPitch: page.railCardWidth + newRail.list.spacing
 
     // card is the delegate clicked, so the details page can open from it.
     signal openRequested(var item, Item card)
@@ -34,32 +84,52 @@ Item {
     readonly property string query: searchBox.text.trim()
     readonly property var results: page.api && page.api.browseResults ? page.api.browseResults : []
     readonly property bool searching: !!page.api && page.api.browseSearching
-    // With the box empty the rail of new releases replaces the grid.
+    // With the box empty the rails of new and upcoming releases replace the grid.
     readonly property bool showingNew: page.query.length === 0
     readonly property var newReleases:
         page.api && page.api.browseNewReleases ? page.api.browseNewReleases : []
     readonly property bool newLoading: !!page.api && page.api.browseNewReleasesLoading
+    readonly property var upcoming:
+        page.api && page.api.browseUpcoming ? page.api.browseUpcoming : []
+    readonly property bool upcomingLoading: !!page.api && page.api.browseUpcomingLoading
 
     // The views' models, handed over here rather than bound, so answerStamp
     // is always set before the cards for an answer are made. Cards made just
     // after it rise and fade in one after another; cards made later, by
-    // scrolling, simply appear.
+    // scrolling, simply appear. Each view is handed only its own answer, so
+    // one rail arriving does not restart the other.
     property var gridModel: []
     property var railModel: []
+    property var upcomingModel: []
     property double answerStamp: 0
-    function showAnswer() {
+    function showResults() {
         page.answerStamp = Date.now()
         page.gridModel = page.showingNew ? [] : page.results
+    }
+    function showNew() {
+        page.answerStamp = Date.now()
         page.railModel = page.showingNew ? page.newReleases : []
     }
-    onResultsChanged: page.showAnswer()
-    onNewReleasesChanged: page.showAnswer()
+    function showUpcoming() {
+        page.answerStamp = Date.now()
+        page.upcomingModel = page.showingNew ? page.upcoming : []
+    }
+    function showAnswer() {
+        page.showResults()
+        page.showNew()
+        page.showUpcoming()
+    }
+    onResultsChanged: page.showResults()
+    onNewReleasesChanged: page.showNew()
+    onUpcomingChanged: page.showUpcoming()
     onShowingNewChanged: page.showAnswer()
 
     // The bridge ignores repeat calls, so every way onto the tab can ask.
     function refreshNew() {
-        if (page.api && page.visible && page.igdbConfigured)
+        if (page.api && page.visible && page.igdbConfigured) {
             page.api.loadNewReleases()
+            page.api.loadUpcoming()
+        }
     }
     Component.onCompleted: {
         page.showAnswer()
@@ -113,13 +183,12 @@ Item {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             // Faded rather than hidden, so it keeps its room and the grid
-            // under it does not jump down as an answer arrives.
-            opacity: (page.showingNew ? page.newReleases.length > 0
-                                      : page.results.length > 0 && !page.searching) ? 1.0 : 0.0
+            // under it does not jump down as an answer arrives. The rails
+            // carry their own titles, so they take its room instead.
+            visible: !page.showingNew
+            opacity: page.results.length > 0 && !page.searching ? 1.0 : 0.0
             Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
-            text: page.showingNew
-                  ? "NEW RELEASES"
-                  : page.results.length + (page.results.length === 1 ? " RESULT" : " RESULTS")
+            text: page.results.length + (page.results.length === 1 ? " RESULT" : " RESULTS")
             color: Theme.textFaint
             font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
         }
@@ -129,7 +198,7 @@ Item {
     Column {
         anchors.centerIn: parent
         spacing: 18
-        opacity: page.grid.count === 0 ? 1.0 : 0.0
+        opacity: (page.showingNew ? page.railsShown === 0 : browseGrid.count === 0) ? 1.0 : 0.0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
@@ -142,10 +211,12 @@ Item {
                 if (!page.igdbConfigured)
                     return "BROWSE NEEDS IGDB KEYS\nAdd them in Settings to search the catalog"
                 if (page.showingNew) {
-                    if (page.newLoading)
-                        return "LOADING NEW RELEASES…"
-                    if (page.api && page.api.browseNewReleasesStatus !== "")
-                        return page.api.browseNewReleasesStatus.toUpperCase()
+                    if (page.newLoading || page.upcomingLoading)
+                        return "LOADING RELEASES…"
+                    const status = page.api ? page.api.browseNewReleasesStatus
+                                              || page.api.browseUpcomingStatus : ""
+                    if (status !== "")
+                        return status.toUpperCase()
                 } else if (page.searching) {
                     return "SEARCHING…"
                 } else if (page.api && page.api.browseStatus !== "") {
@@ -187,14 +258,17 @@ Item {
         anchors { top: header.bottom; topMargin: 24; left: parent.left; right: parent.right; bottom: parent.bottom }
         clip: true
         // Elastic gutters, as on the library grid.
-        readonly property int minCellWidth: 280
+        readonly property int minCellWidth: page.cardMinCellWidth
         readonly property int columns:
             Math.max(1, Math.floor(browseGrid.width / browseGrid.minCellWidth))
 
         cellWidth: browseGrid.width > 0
                    ? Math.floor(browseGrid.width / browseGrid.columns)
                    : browseGrid.minCellWidth
-        cellHeight: 440
+        cellHeight: page.cardCoverHeight + 80
+        // The launcher page's bottom margin, moved inside the scroll range as
+        // on the library grid.
+        bottomMargin: 40
         visible: !page.showingNew
         // Empty while the rail is up, so each card belongs to one view only.
         model: page.gridModel
@@ -211,138 +285,48 @@ Item {
         }
     }
 
-    // ── New releases ────────────────────────────────────────────────────────
-    ListView {
-        id: newRail
-        // Padded out past the cards on every side so a highlighted cover can
-        // grow without being clipped, as BrowseDetails' screenshot strip does.
-        readonly property int popRoom: 12
-        // Rail cards are three quarters of a grid card, so more of the list shows.
-        readonly property int cardWidth: 180
-        readonly property int coverHeight: 270
-        readonly property int cardHeight: 320
-        readonly property int pitch: newRail.cardWidth + newRail.spacing
-
-        // The scroll range, margins included.
-        readonly property real startX: newRail.originX - newRail.leftMargin
-        readonly property real endX:
-            Math.max(newRail.startX, newRail.originX + newRail.contentWidth
-                                     + newRail.rightMargin - newRail.width)
-        readonly property bool canBack: newRail.contentX > newRail.startX + 1
-        readonly property bool canForward: newRail.contentX < newRail.endX - 1
-
-        anchors {
-            top: header.bottom; topMargin: 24 - newRail.popRoom
-            left: parent.left; right: parent.right
-        }
-        height: newRail.cardHeight + 2 * newRail.popRoom
+    // ── New releases and upcoming ───────────────────────────────────────────
+    Column {
+        id: railColumn
+        anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right }
+        spacing: 8
         visible: page.showingNew
-        orientation: ListView.Horizontal
-        spacing: 20
-        leftMargin: newRail.popRoom + 16
-        rightMargin: newRail.popRoom + 16
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        model: page.railModel
-        currentIndex: -1
-        delegate: resultCard
 
-        // VortexScrollBar is vertical-only.
-        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-
-        // The edge arrows: a page of cards at a time, keeping the last card
-        // of the old page in view so the jump is easy to follow.
-        function scrollPage(step) {
-            const shown = newRail.width - newRail.leftMargin - newRail.rightMargin
-            const cards = Math.max(1, Math.floor(shown / newRail.pitch) - 1)
-            const target = newRail.contentX + step * cards * newRail.pitch
-            railScroll.stop()
-            railScroll.to = Math.max(newRail.startX, Math.min(newRail.endX, target))
-            railScroll.start()
+        BrowseRail {
+            id: newRail
+            width: railColumn.width
+            title: "NEW RELEASES"
+            cards: page.railModel
+            card: resultCard
+            mouseInControl: page.mouseInControl
+            padActive: page.padActive
+            popRoom: page.railPopRoom
+            titleHeight: page.railTitleHeight
+            cardWidth: page.railCardWidth
+            coverHeight: page.railCoverHeight
+            cardHeight: page.railCardHeight
+            pitch: page.railPitch
         }
 
-        NumberAnimation {
-            id: railScroll
-            target: newRail
-            property: "contentX"
-            duration: 350
-            easing.type: Easing.OutCubic
-        }
-
-        // A horizontal ListView ignores the vertical wheel entirely, and that
-        // is the only wheel most mice have. Turn it into sideways scrolling;
-        // a touchpad's sideways swipe still reaches the list on its own.
-        WheelHandler {
-            orientation: Qt.Vertical
-            onWheel: (event) => {
-                // A touchpad reports pixels; a mouse notch (120) moves about a card.
-                const delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y
-                                                       : event.angleDelta.y * 1.5
-                if (delta === 0)
-                    return
-                railScroll.stop()
-                newRail.contentX = Math.max(newRail.startX,
-                                            Math.min(newRail.endX, newRail.contentX - delta))
-            }
-        }
-
-        // A refreshed list is a new array; start from the front of it.
-        onModelChanged: {
-            railScroll.stop()
-            newRail.contentX = newRail.startX
-            newRail.currentIndex = page.padActive && newRail.count > 0 ? 0 : -1
+        BrowseRail {
+            id: upcomingRail
+            width: railColumn.width
+            title: "UPCOMING"
+            cards: page.upcomingModel
+            card: resultCard
+            mouseInControl: page.mouseInControl
+            padActive: page.padActive
+            popRoom: page.railPopRoom
+            titleHeight: page.railTitleHeight
+            cardWidth: page.railCardWidth
+            coverHeight: page.railCoverHeight
+            cardHeight: page.railCardHeight
+            pitch: page.railPitch
         }
     }
 
-    // Over the rail's ends, centred on the covers. Each shows only while there
-    // is more of the rail its way, and only for the mouse -- the pad already
-    // walks the rail card by card.
-    Repeater {
-        model: [-1, 1]
-        delegate: Rectangle {
-            id: railArrow
-            required property int modelData
-            readonly property bool active: page.showingNew && page.mouseInControl
-                && (railArrow.modelData < 0 ? newRail.canBack : newRail.canForward)
-            readonly property bool hovered: railArrowArea.containsMouse
-
-            x: railArrow.modelData < 0 ? newRail.x + 8
-                                       : newRail.x + newRail.width - width - 8
-            y: newRail.y + newRail.popRoom + newRail.coverHeight / 2 - height / 2
-            // A slim tab rather than a round button, so it hides less of the
-            // cover it sits over.
-            width: 30; height: 84; radius: 8
-            color: railArrow.hovered ? Theme.bgEmphasis : Theme.overlayButton
-            border.color: railArrow.hovered ? Theme.focusRing : Theme.borderControl
-            opacity: railArrow.active ? 1 : 0
-            enabled: railArrow.active
-            Behavior on opacity { NumberAnimation { duration: 150 } }
-
-            // Double chevrons, white on transparent so they read against the
-            // dark tab. The assets are 512x512; decoded at twice the drawn
-            // size, as the review thumbs are.
-            Image {
-                anchors.centerIn: parent
-                width: 18; height: 18
-                source: railArrow.modelData < 0 ? "assets/arrow_left.png"
-                                                : "assets/arrow_right.png"
-                sourceSize.width: 36
-                sourceSize.height: 36
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
-            MouseArea {
-                id: railArrowArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: newRail.scrollPage(railArrow.modelData)
-            }
-        }
-    }
-
-    // One card for both views. Only the showing view has a model, so
-    // page.showingNew says which one a card is in.
+    // One card for every view. Only the grid or the rails have models at
+    // once, so page.showingNew says which kind a card is in.
     Component {
         id: resultCard
 
@@ -351,18 +335,22 @@ Item {
             required property var modelData
             required property int index
 
-            readonly property Item view: page.showingNew ? newRail : browseGrid
-            // The rail's cards are the smaller size.
+            readonly property Item view: page.showingNew ? resultDelegate.ListView.view
+                                                         : browseGrid
+            // The rails' cards are the smaller size.
             readonly property bool compact: page.showingNew
+            // Each rail keeps a current card; only the one the pad is on lights.
             readonly property bool highlighted:
                 (resultArea.containsMouse && page.mouseInControl)
-                || (resultDelegate.view.currentIndex === resultDelegate.index
+                || (resultDelegate.view === page.grid
+                    && resultDelegate.view.currentIndex === resultDelegate.index
                     && page.padInControl)
 
-            width: resultDelegate.compact ? newRail.cardWidth : 240
-            // On the rail the card spans its height, leaving the pop room
+            width: resultDelegate.compact ? page.railCardWidth : page.cardCoverWidth
+            // On a rail the card spans its height, leaving the pop room
             // above and below the centred cover.
-            height: resultDelegate.compact ? newRail.height : 415
+            height: resultDelegate.compact ? page.railCardHeight + 2 * page.railPopRoom
+                                           : page.cardCoverHeight + 55
 
             // Part of a fresh answer: rise and fade in, a beat after the card
             // before it, as BrowseDetails' sections do.
@@ -384,8 +372,9 @@ Item {
                 target: page
                 function onShown() {
                     if (page.showingNew)
-                        resultDelegate.popIn(Math.floor((resultDelegate.x - newRail.contentX)
-                                                        / newRail.pitch))
+                        resultDelegate.popIn(Math.floor((resultDelegate.x
+                                                         - resultDelegate.view.contentX)
+                                                        / page.railPitch))
                     else
                         resultDelegate.popIn(resultDelegate.index
                             - Math.floor(browseGrid.contentY / browseGrid.cellHeight)
@@ -421,7 +410,7 @@ Item {
                 Rectangle {
                     id: resultCard
                     width: resultDelegate.width
-                    height: resultDelegate.compact ? newRail.coverHeight : 360
+                    height: resultDelegate.compact ? page.railCoverHeight : page.cardCoverHeight
                     radius: 8
                     color: Theme.bgSurface
                     border.width: 2
@@ -486,7 +475,7 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: resultDelegate.width - 20
-                        // New releases are about when, so they get the full date.
+                        // The rails are about when, so they get the full date.
                         text: [page.showingNew ? resultDelegate.modelData.releaseDate
                                                : resultDelegate.modelData.year,
                                resultDelegate.modelData.developer]

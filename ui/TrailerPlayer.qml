@@ -24,6 +24,11 @@ Item {
     // player's own, which is right for a plain mp4.
     property var api: null
 
+    // Whether the trailer is full screen, set by TrailerLightbox; the button
+    // and a double-click ask it to change through fullscreenRequested.
+    property bool fullscreen: false
+    signal fullscreenRequested(bool on)
+
     readonly property bool playing: mediaPlayer.playbackState === MediaPlayer.PlayingState
     property string errorText: ""
 
@@ -47,10 +52,26 @@ Item {
         else mediaPlayer.play()
     }
 
+    // Whether to show the loading ripple. Not taken from mediaStatus: the FFmpeg
+    // backend reports BufferingMedia on these streams for seconds after the
+    // picture is already moving. Instead: from a load until its first frame
+    // reaches the screen, and after that only while playback stops advancing.
+    property bool awaitingFrame: true
+    property bool stalled: false
+    property real lastPosition: -1
+    readonly property bool loading: player.errorText === ""
+                                    && mediaPlayer.mediaStatus !== MediaPlayer.EndOfMedia
+                                    && (player.awaitingFrame || player.stalled)
+
     function load(url, play) {
         player.errorText = ""
         mediaPlayer.source = ""
         mediaPlayer.source = url
+        // After the source swap, so the blank frame clearing the old source
+        // does not count as the new one's first.
+        player.awaitingFrame = true
+        player.stalled = false
+        player.lastPosition = -1
         if (play) mediaPlayer.play()
         else mediaPlayer.pause()
     }
@@ -67,6 +88,46 @@ Item {
         player.load(jump.url, resume)
     }
 
+    // Quality. The heights this trailer comes in and the one now playing, as
+    // the server last said (api.trailerQualities); empty for a plain mp4,
+    // which has no menu. The chosen quality (0 for Auto) lives in the bridge,
+    // so it carries over to the next trailer and the next run.
+    property var qualityInfo: ({ heights: [], playing: 0 })
+    property bool qualityMenuOpen: false
+    readonly property int chosenQuality: player.api ? player.api.trailerQuality : 0
+
+    function refreshQualities() {
+        const info = player.api ? player.api.trailerQualities(player.source.toString()) : null
+        player.qualityInfo = info && info.heights ? info : { heights: [], playing: 0 }
+    }
+
+    function qualityLabel(height) {
+        return height > 0 ? height + "p" : "Auto"
+    }
+
+    // Whether `height` (0 for Auto) is the menu's ticked row. A fixed quality
+    // this trailer does not have plays the nearest below it, so that one.
+    function qualityTicked(height) {
+        if (player.chosenQuality === 0)
+            return height === 0
+        if (player.qualityInfo.heights.indexOf(player.chosenQuality) >= 0)
+            return height === player.chosenQuality
+        return height === player.qualityInfo.playing
+    }
+
+    // Takes effect on the stream's next open, so reload in place: from the
+    // chunk holding the current moment, as a seek does.
+    function chooseQuality(height) {
+        player.qualityMenuOpen = false
+        if (!player.api || height === player.chosenQuality)
+            return
+        player.api.setTrailerQuality(height)
+        player.seekTo(player.positionMs)
+    }
+
+    // The server knows which variant it served once the stream is moving.
+    onAwaitingFrameChanged: if (!player.awaitingFrame) player.refreshQualities()
+
     function timeLabel(ms) {
         const total = Math.max(0, Math.floor(ms / 1000))
         const seconds = total % 60
@@ -77,6 +138,8 @@ Item {
     onSourceChanged: {
         player.offsetMs = 0
         player.totalMs = 0
+        player.qualityMenuOpen = false
+        player.qualityInfo = { heights: [], playing: 0 }
         player.load(player.source, true)
     }
     // The initial source may or may not have come through onSourceChanged.
@@ -91,6 +154,17 @@ Item {
             volume: 0.8
         }
         onErrorOccurred: (error, errorString) => player.errorText = errorString
+        onPositionChanged: {
+            player.stalled = false
+            player.stallTicks = 0
+        }
+        // Paused on a load (a seek while paused): no frame may come until
+        // play, but the stream is ready, so there is nothing to wait for.
+        onMediaStatusChanged: {
+            if (!player.playing && (mediaStatus === MediaPlayer.LoadedMedia
+                                    || mediaStatus === MediaPlayer.BufferedMedia))
+                player.awaitingFrame = false
+        }
     }
 
     VideoOutput {
@@ -99,12 +173,70 @@ Item {
         fillMode: VideoOutput.PreserveAspectFit
     }
 
-    // Click toggles playback. Also what keeps a click on the video from
-    // reaching the lightbox's backdrop, which would close it.
+    Connections {
+        target: video.videoSink
+        function onVideoFrameChanged() { player.awaitingFrame = false }
+    }
+
+    // Stuck long enough to be worth a reload: if the connection measured
+    // since this stream started cannot carry its quality any more, carry on
+    // from the same chunk in one it can (the server picks it). A reload costs
+    // a moment, so not when the quality would stay the same.
+    function stepDown() {
+        if (!player.api)
+            return
+        const jump = player.api.trailerSeek(player.source.toString(), player.positionMs)
+        if (!jump || !jump.url || !jump.downgrade)
+            return
+        player.offsetMs = jump.offsetMs
+        player.totalMs = jump.durationMs
+        player.load(jump.url, true)
+    }
+
+    // Playing but the position has not moved for a while: the stream ran dry.
+    property int stallTicks: 0
+    Timer {
+        interval: 700
+        repeat: true
+        running: player.playing && !player.awaitingFrame
+        onRunningChanged: {
+            player.lastPosition = -1
+            player.stallTicks = 0
+        }
+        onTriggered: {
+            player.stalled = mediaPlayer.position === player.lastPosition
+            player.stallTicks = player.stalled ? player.stallTicks + 1 : 0
+            player.lastPosition = mediaPlayer.position
+            if (player.stallTicks >= 3) {
+                player.stallTicks = 0
+                player.stepDown()
+            }
+        }
+    }
+
+    // Where the picture is drawn inside the player, letterboxed to its aspect.
+    // The whole player until the first frame says how big the video is.
+    readonly property rect picture: video.contentRect.width > 0 && video.contentRect.height > 0
+                                    ? video.contentRect : Qt.rect(0, 0, player.width, player.height)
+
+    // Click toggles playback, double-click full screen. Also what keeps a
+    // click on the video from reaching the lightbox's backdrop, which would
+    // close it. Full screen, the pointer hides along with the controls.
     MouseArea {
         anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: player.togglePlay()
+        cursorShape: player.fullscreen && !player.controlsShown && player.playing
+                     && !player.qualityMenuOpen
+                     ? Qt.BlankCursor : Qt.PointingHandCursor
+        // With the quality menu open, a click on the picture only closes it.
+        onClicked: {
+            if (player.qualityMenuOpen) player.qualityMenuOpen = false
+            else player.togglePlay()
+        }
+        // The first click of the pair already toggled playback; undo it.
+        onDoubleClicked: {
+            player.togglePlay()
+            player.fullscreenRequested(!player.fullscreen)
+        }
     }
 
     // Controls show while the pointer moves over the player or it is paused,
@@ -124,15 +256,11 @@ Item {
         onTriggered: player.controlsShown = false
     }
 
-    Text {
+    Ripple {
         anchors.centerIn: parent
-        visible: player.errorText === ""
-                 && (mediaPlayer.mediaStatus === MediaPlayer.LoadingMedia
-                     || mediaPlayer.mediaStatus === MediaPlayer.BufferingMedia
-                     || mediaPlayer.mediaStatus === MediaPlayer.StalledMedia)
-        text: "LOADING…"
-        color: Theme.textGhost
-        font.pixelSize: 14; font.bold: true; font.letterSpacing: 2
+        width: 56; height: 56
+        visible: player.loading
+        color: Theme.textMuted
     }
 
     Text {
@@ -149,9 +277,11 @@ Item {
     component IconButton: Rectangle {
         id: iconButton
         property string glyph
+        // Highlighted as if hovered, while what it opens is showing.
+        property bool active: false
         signal clicked()
         width: 36; height: 36; radius: 8
-        color: iconArea.containsMouse ? Theme.bgEmphasis : "transparent"
+        color: iconButton.active || iconArea.containsMouse ? Theme.bgEmphasis : "transparent"
         Behavior on color { ColorAnimation { duration: 120 } }
         Text {
             anchors.centerIn: parent
@@ -196,13 +326,17 @@ Item {
     }
 
     // ── Control bar ─────────────────────────────────────────────────────────
+    // As wide as the picture and along its bottom edge, not the player's.
     Rectangle {
         id: bar
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        x: player.picture.x
+        y: player.picture.y + player.picture.height - bar.height
+        width: player.picture.width
         height: 52
         radius: 10
         color: Theme.overlayStrong
-        opacity: player.controlsShown || !player.playing || barHover.hovered ? 1.0 : 0.0
+        opacity: player.controlsShown || !player.playing || barHover.hovered
+                 || player.qualityMenuOpen ? 1.0 : 0.0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
@@ -268,6 +402,98 @@ Item {
                 onMoved: {
                     audio.volume = value
                     audio.muted = value === 0
+                }
+            }
+
+            // Quality settings. Only for a stream that comes in several.
+            IconButton {
+                id: qualityButton
+                glyph: ""   // Setting
+                visible: player.qualityInfo.heights.length > 0
+                active: player.qualityMenuOpen
+                onClicked: {
+                    if (!player.qualityMenuOpen)
+                        player.refreshQualities()
+                    player.qualityMenuOpen = !player.qualityMenuOpen
+                }
+            }
+
+            // Full screen / Back to window
+            IconButton {
+                glyph: player.fullscreen ? "" : ""
+                onClicked: player.fullscreenRequested(!player.fullscreen)
+            }
+        }
+    }
+
+    // ── Quality menu ────────────────────────────────────────────────────────
+    // Opens above the bar's gear: Auto, then every height the trailer comes in.
+    Rectangle {
+        id: qualityMenu
+        visible: player.qualityMenuOpen && qualityButton.visible
+        anchors { right: bar.right; bottom: bar.top; rightMargin: 12; bottomMargin: 8 }
+        width: 180
+        height: menuColumn.implicitHeight + 12
+        radius: 10
+        color: Theme.overlayMenu
+        border.color: Theme.borderControl
+        border.width: 1
+
+        // Keeps clicks between the rows from reaching the video underneath.
+        MouseArea { anchors.fill: parent }
+
+        Column {
+            id: menuColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
+            spacing: 2
+
+            Repeater {
+                model: [0].concat(player.qualityInfo.heights)
+                delegate: Rectangle {
+                    id: qualityRow
+                    required property int modelData
+                    readonly property bool ticked: player.qualityTicked(qualityRow.modelData)
+
+                    width: menuColumn.width
+                    height: 32
+                    radius: 6
+                    color: rowArea.containsMouse ? Theme.bgEmphasis : "transparent"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    Text {
+                        id: tick
+                        anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                        width: 16
+                        text: ""   // CheckMark
+                        visible: qualityRow.ticked
+                        font.family: player.iconFont
+                        font.pixelSize: 12
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        anchors { left: tick.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                        text: player.qualityLabel(qualityRow.modelData)
+                        color: qualityRow.ticked ? Theme.textPrimary : Theme.textBody
+                        font.pixelSize: 13
+                        font.weight: qualityRow.ticked ? Font.DemiBold : Font.Normal
+                    }
+                    // Auto says what it is playing right now.
+                    Text {
+                        anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                        visible: qualityRow.modelData === 0 && player.chosenQuality === 0
+                                 && player.qualityInfo.playing > 0
+                        text: player.qualityInfo.playing + "p"
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                        font.features: { "tnum": 1 }
+                    }
+                    MouseArea {
+                        id: rowArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: player.chooseQuality(qualityRow.modelData)
+                    }
                 }
             }
         }

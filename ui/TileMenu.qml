@@ -607,13 +607,16 @@ Popup {
                                 || (itemArea.containsMouse && menuRoot.mouseInControl)
                             readonly property bool isLike: itemSlot.modelData === "like"
                             // Remove and Uninstall both take something away, so
-                            // both light red; Like lights the same whitish grey
-                            // as the ⋮ cell, which the pink heart reads against.
+                            // both light red -- Uninstall the dark red of the
+                            // details page's button, which its coral bin reads
+                            // against; Like lights the same whitish grey as the
+                            // ⋮ cell, which the pink heart reads against.
                             readonly property color hotColor:
-                                Qt.alpha(itemButton.isLike ? Theme.bgPressed : Theme.dangerRest, menuRoot.fillAlpha)
+                                Qt.alpha(itemButton.isLike ? Theme.bgPressed
+                                         : itemSlot.modelData === "uninstall" ? Theme.dangerBg
+                                         : Theme.dangerRest, menuRoot.fillAlpha)
                             readonly property color glyphColor:
-                                (itemButton.isLike && menuRoot.liked) ? Theme.favorite
-                                : (itemButton.emphasized && itemButton.isLike) ? Theme.textInverse
+                                (itemButton.emphasized && itemButton.isLike) ? Theme.textInverse
                                 : itemButton.emphasized ? Theme.textPrimary
                                 : Theme.textSecondary
 
@@ -657,26 +660,19 @@ Popup {
                                 }
                             }
 
-                            // A bin, drawn rather than typed for the same reason
-                            // the ⋮ is: no glyph for it renders alike everywhere.
-                            Item {
+                            // The details page's Uninstall bin, lid lifting on
+                            // hover or pad focus the same way. Its coral is
+                            // baked into the PNGs, so it ignores glyphColor.
+                            Image {
                                 visible: itemSlot.modelData === "uninstall"
                                 anchors.centerIn: parent
-                                width: 12; height: 14
-                                Rectangle {        // handle
-                                    x: 4; y: 0; width: 4; height: 2; radius: 1
-                                    color: itemButton.glyphColor
-                                }
-                                Rectangle {        // lid
-                                    x: 0; y: 2; width: 12; height: 2; radius: 1
-                                    color: itemButton.glyphColor
-                                }
-                                Rectangle {        // body
-                                    x: 1.5; y: 5; width: 9; height: 9; radius: 2
-                                    color: "transparent"
-                                    border.width: 1.5
-                                    border.color: itemButton.glyphColor
-                                }
+                                source: itemButton.emphasized ? "assets/trash_open.png"
+                                                              : "assets/trash.png"
+                                // Decoded at twice the drawn size so it stays
+                                // sharp on a scaled display.
+                                sourceSize.width: 36; sourceSize.height: 36
+                                width: 18; height: 18
+                                fillMode: Image.PreserveAspectFit
                             }
 
                             // The same heart the details page favourites with --
@@ -685,11 +681,9 @@ Popup {
                                 visible: itemButton.isLike
                                 anchors.centerIn: parent
                                 color: itemButton.glyphColor
+                                activeColor: Theme.favorite
+                                active: menuRoot.liked
                                 size: 14
-                                scale: menuRoot.liked ? 1.0 : 0.9
-                                Behavior on scale {
-                                    NumberAnimation { duration: 220; easing.type: Easing.OutBack }
-                                }
                             }
 
                             MouseArea {

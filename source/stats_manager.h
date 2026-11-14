@@ -112,6 +112,28 @@ bool rekey_play_stats(const std::string& old_key, const std::string& new_key,
 // which number they are showing.
 bool use_steam_playtime();
 
+// One boolean from settings.json, `fallback` when the file or key is missing
+// or unreadable. For the processes that do not link Qt (VortexTray.exe, the
+// CLI); the launcher owns writing the file.
+bool read_settings_flag(const std::string& key, bool fallback);
+
+// unassigned_sessions.txt -- games VortexTray.exe saw running after their
+// launcher had closed that it could not tie to exactly one library game. Kept
+// whole rather than guessed at; the launcher asks which game each one was and
+// records it then.
+struct UnassignedSession {
+    std::string exe;
+    std::time_t start = 0;
+    std::time_t end = 0;
+    long long   idle_seconds = 0;
+    std::vector<std::pair<std::string, std::string>> candidates;  // (key, name)
+};
+void append_unassigned_session(const UnassignedSession& session);
+std::vector<UnassignedSession> read_unassigned_sessions();
+// Drops the entry with this exe, start and end. Returns true when one went.
+bool remove_unassigned_session(const std::string& exe, std::time_t start,
+                               std::time_t end);
+
 // One row of the stats file.
 struct PlayStat {
     std::string key;

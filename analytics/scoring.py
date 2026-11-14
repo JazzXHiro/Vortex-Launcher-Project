@@ -318,8 +318,17 @@ MOOD_KEYWORDS = {
         # Stands in for the requested `--horror`, which is not an IGDB keyword --
         # horror exists only as a theme, and Relaxed already carries it at -3.
         "psychological horror": -2,
+        # Steam's "Atmospheric" tag (+2 above) sits on most horror games, and
+        # pulled Cronos: The New Dawn into Relaxed once Steam tags joined the
+        # documents. This cancels it for the games that say what they are.
+        "survival horror": -3,
         "objective-based team gameplay": -3, "special forces": -3,
         "camouflage": -3, "team deathmatch": -3, "guerilla warfare": -3,
+        # Steam user tags with no IGDB keyword of the same name. Tags that do
+        # share a spelling ("Relaxing", "Cute", "Atmospheric") already lowercase
+        # onto the entries above and need nothing here.
+        "cozy": 3, "wholesome": 3, "farming sim": 2, "life sim": 2,
+        "pvp": -2, "competitive": -2,
     },
     1: {  # Competitive
         "squad tactics": 3, "squad based shooter": 3, "guerilla warfare": 3,
@@ -332,6 +341,9 @@ MOOD_KEYWORDS = {
         "arena shooter": 3,
         "graphic adventure": -3, "relaxing": -3, "walking simulator": -3,
         "hand-drawn": -2, "casual": -2, "family friendly": -2,
+        # Steam user tags (see the Relaxed note).
+        "pvp": 3, "competitive": 3, "esports": 3, "team-based": 2,
+        "cozy": -3, "wholesome": -2,
     },
     2: {  # Immersive
         "hallucination": 3, "radiation": 3, "apocalypse": 3, "amnesia": 3,
@@ -345,6 +357,9 @@ MOOD_KEYWORDS = {
         "dungeon crawler": -3,
         "kid friendly": -3, "funny": -3, "cartoony": -3,
         "motorsports": -2, "drifting": -2,
+        # Steam user tags (see the Relaxed note).
+        "immersive sim": 3, "choices matter": 2, "lore-rich": 2, "open world": 2,
+        "party game": -2,
     },
     # Neutral takes none, like every other label class.
 }
@@ -554,8 +569,14 @@ def _l2(vector):
     return vector / norm if norm > 0 else vector
 
 
-def quality_scores(ratings, rating_counts=None):
+def quality_scores(ratings, rating_counts=None, prior_rows=None):
     """Bayesian shrinkage toward the catalog mean.
+
+    prior_rows=n takes the mean from the first n rows only. recommend.py puts
+    the IGDB-rated PC rows first and passes their count, so the platform
+    picker's console rows and the Steam-admitted games are scored against the
+    PC prior instead of shifting it. None (the default) is the whole list, as
+    before.
 
     An unrated game gets exactly the catalog mean -- the correct uninformative
     prior -- rather than an arbitrary constant. Where a rating exists but its
@@ -573,7 +594,10 @@ def quality_scores(ratings, rating_counts=None):
         return np.full(len(ratings), 0.5)
 
     scaled = np.where(known, ratings / 100.0, np.nan)
-    prior = float(np.nanmean(scaled))
+    basis = scaled
+    if prior_rows is not None and known[:prior_rows].any():
+        basis = scaled[:prior_rows]
+    prior = float(np.nanmean(basis))
 
     if rating_counts is None:
         counts = np.where(known, SHRINKAGE_M, 0.0)
@@ -589,6 +613,59 @@ def quality_scores(ratings, rating_counts=None):
 
     observed = np.where(known, scaled, 0.0)
     return (counts * observed + SHRINKAGE_M * prior) / (counts + SHRINKAGE_M)
+
+
+# --- Steam-admitted games ---------------------------------------------------
+# Games igdb_catalog.py let in on Steam reviews alone have no usable IGDB
+# rating, so their quality term is built from Steam's numbers -- calibrated
+# onto IGDB's scale first. Taken raw, "94% positive from 950 reviews" read as a
+# 94/100 game with 950 votes of confidence and outscored every game in the
+# catalog: Steam's percentages run far higher than IGDB's 0-100 scores (most
+# decent games are 80-95%), and its review counts run 10-100x IGDB's.
+#
+# Calibration is measured, not assumed, on the PC games that have BOTH: at
+# least 10 IGDB ratings and at least 50 Steam reviews.
+STEAM_CALIBRATION_MIN_ROWS = 200
+STEAM_CALIBRATION_MIN_REVIEWS = 50
+
+
+def steam_calibration(ratings, counts, steam_reviews, steam_positive):
+    """The Steam -> IGDB mapping, or None when too few games have both.
+
+    score: a quantile map. A game at the 70th percentile of Steam % positive
+    gets the 70th-percentile IGDB rating, so the two scales line up by rank
+    rather than by face value.
+    confidence: Steam reviews times the median IGDB-count / Steam-count ratio,
+    capped at the IGDB 90th-percentile count, so a viral game's review pile
+    cannot buy more certainty than the best-attested IGDB games have.
+    """
+    r = np.asarray([as_float(x) for x in ratings], dtype=float)
+    c = np.asarray([as_float(x) for x in counts], dtype=float)
+    n = np.asarray([as_float(x) for x in steam_reviews], dtype=float)
+    p = np.asarray([as_float(x) for x in steam_positive], dtype=float)
+    both = (~np.isnan(r) & (r > 0) & (c >= 10)
+            & (n >= STEAM_CALIBRATION_MIN_REVIEWS) & ~np.isnan(p))
+    if int(both.sum()) < STEAM_CALIBRATION_MIN_ROWS:
+        return None
+    return {
+        "steam_sorted": np.sort(p[both]),
+        "igdb_sorted": np.sort(r[both]),
+        "count_ratio": float(np.median(c[both] / n[both])),
+        "count_cap": float(np.percentile(c[both], 90)),
+        "rows": int(both.sum()),
+    }
+
+
+def steam_rating(calibration, percent_positive, reviews):
+    """(IGDB-scale rating, IGDB-scale count) for one Steam-only game."""
+    steam = calibration["steam_sorted"]
+    # Mid-rank percentile: Steam % is an integer and ties are everywhere.
+    below = np.searchsorted(steam, percent_positive, side="left")
+    upto = np.searchsorted(steam, percent_positive, side="right")
+    quantile = (below + upto) / 2.0 / len(steam)
+    rating = float(np.quantile(calibration["igdb_sorted"], min(max(quantile, 0.0), 1.0)))
+    count = min(float(reviews) * calibration["count_ratio"], calibration["count_cap"])
+    return rating, count
 
 
 def mood_vector(vectorizer, mood):

@@ -738,9 +738,9 @@ int main() {
   cout << "Checking for new games to download artwork...\n";
   auto localGamesInit = get_local_games();
   auto steamGamesInit = get_steam_games();
-  std::vector<std::string> allGameNames;
-  for (const auto& g : localGamesInit) allGameNames.push_back(g.name);
-  for (const auto& g : steamGamesInit) allGameNames.push_back(g.name);
+  std::vector<SgdbArtRequest> allGameNames;
+  for (const auto& g : localGamesInit) allGameNames.push_back({g.name, 0});
+  for (const auto& g : steamGamesInit) allGameNames.push_back({g.name, g.appid});
   fs::path imagesRoot = app_data_path("Images");
   ensure_steamgriddb_images(allGameNames, imagesRoot.string());
   cout << "Artwork check complete.\n";

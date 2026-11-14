@@ -28,6 +28,10 @@ struct BridgeGame {
     std::string customName;  // the user's own title, "" when not renamed
     bool        isEa     = false; // a Local game the EA app launches (read_ea_install)
     bool        isRiot   = false; // a Local game the Riot Client launches (read_riot_install)
+    // Steam Family: the SteamID64 lending this install's licence (the
+    // manifest's LastOwner, when it is not the signed-in account); 0 when the
+    // game is the account's own.
+    unsigned long long sharedBy = 0;
 };
 
 class VortexBridge : public QObject {
@@ -72,6 +76,23 @@ class VortexBridge : public QObject {
     // played and survives this one; both settings together leave the mood
     // alone to rank with.
     Q_PROPERTY(bool         ignoreLikedGames READ ignoreLikedGames NOTIFY ignoreLikedGamesChanged)
+    // The Settings platform picker: ids from analytics/platforms.json of the
+    // non-PC platforms the user plays on, plus "__other__". Empty (the
+    // default) is PC only, exactly as recommendations always were. Anything
+    // ticked fills the "ON YOUR PLATFORMS" row, and the catalog download then
+    // fetches every platform -- once, the first time, straight away.
+    Q_PROPERTY(QStringList  enabledPlatforms READ enabledPlatforms NOTIFY enabledPlatformsChanged)
+    // platforms.json as QML draws it: [{title, entries: [{id, label, short}]}],
+    // with "Other platforms" as the last group's last entry.
+    Q_PROPERTY(QVariantList platformGroups READ platformGroups NOTIFY platformGroupsChanged)
+    // Checkbox id -> games on it in the catalog, from the last run's sidecar.
+    // Empty until the catalog has been fetched with all platforms.
+    Q_PROPERTY(QVariantMap  platformCounts READ platformCounts NOTIFY platformCountsChanged)
+    // "Reserve Discover slots" in Settings: hold reservedDiscoverSlotCount of
+    // Discover's twelve places for the ticked platforms. No effect while none
+    // is ticked.
+    Q_PROPERTY(bool         reserveDiscoverSlots READ reserveDiscoverSlots NOTIFY reserveDiscoverSlotsChanged)
+    Q_PROPERTY(int          reservedDiscoverSlotCount READ reservedDiscoverSlotCount NOTIFY reservedDiscoverSlotCountChanged)
     // "Use Steam's own playtime" in Settings. Off, Vortex shows the total it
     // keeps itself: Steam's lifetime figure imported once when a game is first
     // seen, plus every session since, with idle time deducted. On, Steam games
@@ -84,10 +105,40 @@ class VortexBridge : public QObject {
     // happened while it was on.
     Q_PROPERTY(bool         useSteamPlaytime READ useSteamPlaytime NOTIFY useSteamPlaytimeChanged)
 
+    // "Keep tracking in the system tray" in Settings > General. On, closing the
+    // launcher exits it and starts VortexTray.exe, which watches the library in
+    // the background and records sessions the same way the launcher does.
+    Q_PROPERTY(bool         runInTray READ runInTray NOTIFY runInTrayChanged)
+    // "Start with Windows", under it: the tray is started at sign-in through
+    // the per-user Run key, so games played after a reboot are tracked without
+    // the launcher being opened first. Only meaningful while runInTray is on.
+    Q_PROPERTY(bool         startWithWindows READ startWithWindows NOTIFY startWithWindowsChanged)
+    // Games the tray saw running after their launcher closed and could not
+    // tie to one library game: [{exe, start, end, idle, duration, when,
+    // candidates: [{key, name}]}]. The launcher asks about each one in turn.
+    Q_PROPERTY(QVariantList unassignedSessions READ unassignedSessions NOTIFY unassignedSessionsChanged)
+
     // Whether a trailer on the details page starts with its sound off. The
     // player's own mute button still works either way; this is only where it
     // starts.
     Q_PROPERTY(bool         trailersStartMuted READ trailersStartMuted NOTIFY trailersStartMutedChanged)
+
+    // The picture height Steam trailers play at, chosen in the player's
+    // quality menu: 1080, 720, ... or 0 for Auto, which follows the measured
+    // connection (see TrailerPlaylistServer). Persists across runs.
+    Q_PROPERTY(int          trailerQuality READ trailerQuality NOTIFY trailerQualityChanged)
+
+    // Size of the game cards on Library, Discover, Wishlist and Browse, as a
+    // fraction of the original 240x360 cover. Clamped to [0.7, 1.2]: below
+    // 0.7 the card's PLAY strip no longer fits across the cover.
+    Q_PROPERTY(double       cardScale READ cardScale NOTIFY cardScaleChanged)
+
+    // Whether the name and store mark under each Library, Favorites and Played
+    // card are dropped, leaving the cover alone. On unless turned off.
+    Q_PROPERTY(bool         hideCardTitles READ hideCardTitles NOTIFY hideCardTitlesChanged)
+    // Whether Browse's Upcoming rail keeps only games enough people follow on
+    // IGDB. On unless turned off; off lets the placeholder listings through.
+    Q_PROPERTY(bool         upcomingHypedOnly READ upcomingHypedOnly NOTIFY upcomingHypedOnlyChanged)
 
     // ---- Owned Steam games that are not installed ------------------------
     // The Library's NOT INSTALLED toggle. Steam keeps no complete list of what
@@ -133,6 +184,10 @@ class VortexBridge : public QObject {
     Q_PROPERTY(QString catalogPhase   READ catalogPhase   NOTIFY catalogProgressChanged)
     Q_PROPERTY(int     catalogFetched READ catalogFetched NOTIFY catalogProgressChanged)
     Q_PROPERTY(bool    catalogRefreshing READ isCatalogRefreshing NOTIFY catalogRefreshingChanged)
+    // For the Settings "Refresh catalog" row: days since the last download
+    // (-1 = unknown or none), and whether one has ever held the full pool.
+    Q_PROPERTY(double  catalogAgeDays     READ catalogAgeDays     NOTIFY catalogInfoChanged)
+    Q_PROPERTY(bool    fullCatalogFetched READ fullCatalogFetched NOTIFY catalogInfoChanged)
 
     // One sentence naming what is actually broken, or empty when nothing is.
     // Rendered on the Recommendations header because that line is always
@@ -165,6 +220,10 @@ class VortexBridge : public QObject {
     Q_PROPERTY(QVariantList browseNewReleases        READ browseNewReleases        NOTIFY browseNewReleasesChanged)
     Q_PROPERTY(bool         browseNewReleasesLoading READ browseNewReleasesLoading NOTIFY browseNewReleasesChanged)
     Q_PROPERTY(QString      browseNewReleasesStatus  READ browseNewReleasesStatus  NOTIFY browseNewReleasesChanged)
+    // Below them: games still to come out, soonest first, in the same shape.
+    Q_PROPERTY(QVariantList browseUpcoming        READ browseUpcoming        NOTIFY browseUpcomingChanged)
+    Q_PROPERTY(bool         browseUpcomingLoading READ browseUpcomingLoading NOTIFY browseUpcomingChanged)
+    Q_PROPERTY(QString      browseUpcomingStatus  READ browseUpcomingStatus  NOTIFY browseUpcomingChanged)
 
     // Where each launch is, by game name, for the Play button: launching from
     // the press until the game is up, running until it exits. A name is in at
@@ -178,6 +237,12 @@ class VortexBridge : public QObject {
     // over a card; an appid that is not in here is not installing.
     Q_PROPERTY(QVariantMap steamInstalls READ steamInstalls NOTIFY steamInstallsChanged)
 
+    // Steam Family members as SteamID64 (string) -> persona name, "" when the
+    // name lookup failed. Rows that are family shared carry familyShared and
+    // sharedById; the card's FAMILY pill and the "Shared by" line read the
+    // name from here, so it fills in once the family fetch lands.
+    Q_PROPERTY(QVariantMap familyMembers READ familyMembers NOTIFY familyChanged)
+
     // Windows' "Animation effects" (Settings > Accessibility > Visual effects)
     // is off. Read once at startup; decorative motion, such as the install
     // sweep, stays still while it is set.
@@ -188,6 +253,7 @@ public:
 
     QVariantList gameList()    const { return m_gameList;    }
     QVariantMap  steamInstalls() const { return m_steamInstalls; }
+    QVariantMap  familyMembers() const { return m_familyMembers; }
     QStringList  launchingGames() const { return m_launchingGames; }
     QStringList  runningGames()   const { return m_runningGames;   }
     QVariantList recommendationList() const { return m_recommendationList; }
@@ -203,8 +269,22 @@ public:
     bool         curatedOnly() const { return m_curatedOnly; }
     bool         ignorePlayedGames() const { return m_ignorePlayedGames; }
     bool         ignoreLikedGames() const { return m_ignoreLikedGames; }
+    QStringList  enabledPlatforms() const { return m_enabledPlatforms; }
+    QVariantList platformGroups() const { return m_platformGroups; }
+    QVariantMap  platformCounts() const { return m_platformCounts; }
+    bool         reserveDiscoverSlots() const { return m_reserveDiscoverSlots; }
+    int          reservedDiscoverSlotCount() const { return m_reservedDiscoverSlotCount; }
+    // Any platform ticked: the catalog has to carry every platform.
+    bool         includeAllPlatforms() const { return !m_enabledPlatforms.isEmpty(); }
     bool         useSteamPlaytime() const { return m_useSteamPlaytime; }
+    bool         runInTray() const { return m_runInTray; }
+    bool         startWithWindows() const { return m_startWithWindows; }
+    QVariantList unassignedSessions() const { return m_unassignedSessions; }
     bool         trailersStartMuted() const { return m_trailersStartMuted; }
+    int          trailerQuality()     const { return m_trailerQuality; }
+    double       cardScale() const { return m_cardScale; }
+    bool         hideCardTitles() const { return m_hideCardTitles; }
+    bool         upcomingHypedOnly() const { return m_upcomingHypedOnly; }
     bool         showUninstalled() const { return m_showUninstalled; }
     QVariantList ownedSteamGames() const { return m_ownedSteamGames; }
     bool         reduceMotion() const;
@@ -219,6 +299,8 @@ public:
     int          artRevision() const { return m_artRevision; }
     QString      catalogPhase()   const { return m_catalogPhase; }
     int          catalogFetched() const { return m_catalogFetched; }
+    double       catalogAgeDays() const { return m_catalogAgeDays; }
+    bool         fullCatalogFetched() const { return m_fullCatalogFetched; }
     QString      authBlocker() const;
     QVariantList browseResults()   const { return m_browseResults; }
     bool         browseSearching() const { return m_browseSearching; }
@@ -232,6 +314,9 @@ public:
     QVariantList browseNewReleases()        const { return m_browseNewReleases; }
     bool         browseNewReleasesLoading() const { return m_browseNewReleasesLoading; }
     QString      browseNewReleasesStatus()  const { return m_browseNewReleasesStatus; }
+    QVariantList browseUpcoming()        const { return m_browseUpcoming; }
+    bool         browseUpcomingLoading() const { return m_browseUpcomingLoading; }
+    QString      browseUpcomingStatus()  const { return m_browseUpcomingStatus; }
 
     // The current map for one game by name, including artwork and metadata
     // that landed after the list was published. Reference artRevision in the
@@ -256,6 +341,12 @@ public:
     // library_600x900.jpg, SteamGridDB's grid for the appid, Steam's
     // header.jpg -- one link per call.
     Q_INVOKABLE void ownedSteamCoverFailed(int appId, QString url);
+
+    // An unowned game's cached live art URL would not load. Checked with a
+    // HEAD; only a definitive miss (the CDN says it is gone) evicts it from
+    // live_artwork.json and asks SteamGridDB again. Everything else -- a URL
+    // that is not ours, offline, a decode hiccup -- leaves the cache alone.
+    Q_INVOKABLE void liveArtFailed(QString name, QString url);
 
     // The Image.sourceSize that decodes `source` no larger than a width x height
     // box (logical pixels, at dpr) needs: covering the box when `crop`, fitting
@@ -295,13 +386,46 @@ public:
     // Toggles "ignore games you've liked". Same contract again.
     Q_INVOKABLE void   setIgnoreLikedGames(bool enabled);
 
+    // The platform picker. Same contract as setCuratedOnly(), plus ticking the
+    // first platform clears the auto-fetch retry window so a PC-only catalog is
+    // replaced straight away rather than up to six hours later. Unknown ids are
+    // dropped, so a stale QML list cannot persist nonsense.
+    Q_INVOKABLE void   setPlatformEnabled(const QString &id, bool enabled);
+    Q_INVOKABLE void   setEnabledPlatforms(const QStringList &ids);
+    Q_INVOKABLE void   setReserveDiscoverSlots(bool enabled);
+    Q_INVOKABLE void   setReservedDiscoverSlotCount(int count);
+
     // Switches where Steam games' playtime is read from. Persists and rebuilds
     // the list; unlike the three above it does not re-rank, because it changes
     // which number is displayed, not what the recommender was given.
     Q_INVOKABLE void   setUseSteamPlaytime(bool enabled);
 
+    // Persists the tray toggle and writes the watch list the tray reads.
+    // Turning it off also takes the tray out of the Run key.
+    Q_INVOKABLE void   setRunInTray(bool enabled);
+    // Adds or removes VortexTray.exe in HKCU\...\CurrentVersion\Run.
+    Q_INVOKABLE void   setStartWithWindows(bool enabled);
+    // Settles unassignedSessions[index]: records it under the candidate with
+    // this key, or with an empty key drops it as none of them.
+    Q_INVOKABLE void   assignSession(int index, QString key);
+
     // Persists the "start trailers muted" toggle. Display only.
     Q_INVOKABLE void   setTrailersStartMuted(bool enabled);
+
+    // Persists the trailer quality (0 for Auto) and hands it to the trailer
+    // server. The playing trailer keeps its quality until it next reloads,
+    // so the player reloads it in place (trailerSeek) after calling this.
+    Q_INVOKABLE void   setTrailerQuality(int height);
+
+    // Persists the game card size. Display only. The settings slider previews
+    // in QML while it is held and calls this once, on release.
+    Q_INVOKABLE void   setCardScale(double scale);
+
+    // Persists the "hide game names" toggle. Display only.
+    Q_INVOKABLE void   setHideCardTitles(bool enabled);
+
+    // Persists the Upcoming rail's hype filter and refetches the rail.
+    Q_INVOKABLE void   setUpcomingHypedOnly(bool enabled);
 
     // Persists the Library's NOT INSTALLED toggle. Turning it on asks for a
     // fresh owned-games list when signed in to Steam.
@@ -348,6 +472,16 @@ public:
     // seeks as usual.
     Q_INVOKABLE QVariantMap trailerSeek(QString url, qint64 positionMs) const;
 
+    // The qualities a Steam trailer comes in, for the player's menu:
+    // {heights, playing}, heights tallest first and empty for any other URL
+    // or before the stream has been read; playing is the height now served.
+    Q_INVOKABLE QVariantMap trailerQualities(QString url) const;
+
+    // The page YouTubePlayer.qml plays a YouTube trailer in, served from
+    // loopback by the trailer server (see TrailerPlaylistServer::
+    // youtubePageUrl). Empty when the server cannot listen.
+    Q_INVOKABLE QString youtubePageUrl();
+
     // Full scan: Steam + local dirs + SteamGridDB artwork. Runs on a background thread.
     Q_INVOKABLE void   loadGames();
 
@@ -383,6 +517,13 @@ public:
 
     // Opens a game's install folder in Explorer. False if the folder is gone.
     Q_INVOKABLE bool   openInstallFolder(QString path);
+
+    // How much an install folder holds, in bytes: the sum of its files' sizes,
+    // as Explorer's "Size" reports it. Returns this session's last answer for
+    // the folder at once (-1 when there is none) and starts a fresh walk off
+    // the UI thread, which answers through installSizeReady() -- a game that
+    // updated since the last look gets its new figure without a restart.
+    Q_INVOKABLE double requestInstallSize(QString installDir);
 
     // Points a local game at a different .exe and records it in exe_cache.txt
     // so the choice survives rescans. Returns the new path, "" if refused.
@@ -443,6 +584,8 @@ public:
     // Fetches recent releases for the empty search box. Cheap to call often:
     // it does nothing while a fetch is running or within an hour of a good one.
     Q_INVOKABLE void   loadNewReleases();
+    // The same for the games still to come out, on the same terms.
+    Q_INVOKABLE void   loadUpcoming();
 
     // Everything the Browse details page shows for one IGDB id, then Steam's
     // reviews for it when IGDB knows its Steam app. Also keeps a snapshot of
@@ -515,8 +658,20 @@ signals:
     void curatedOnlyChanged();
     void ignorePlayedGamesChanged();
     void ignoreLikedGamesChanged();
+    void enabledPlatformsChanged();
+    void platformGroupsChanged();
+    void platformCountsChanged();
+    void reserveDiscoverSlotsChanged();
+    void reservedDiscoverSlotCountChanged();
     void useSteamPlaytimeChanged();
+    void runInTrayChanged();
+    void startWithWindowsChanged();
+    void unassignedSessionsChanged();
     void trailersStartMutedChanged();
+    void trailerQualityChanged();
+    void cardScaleChanged();
+    void hideCardTitlesChanged();
+    void upcomingHypedOnlyChanged();
     void showUninstalledChanged();
     void ownedSteamGamesChanged();
     void steamAccountChanged();
@@ -537,6 +692,7 @@ signals:
     // for a details page, which holds a copy of the row.
     void gameRowChanged(QString installDir);
     void catalogRefreshingChanged();
+    void catalogInfoChanged();
     void catalogProgressChanged();
     // ok=false carries the script's stderr in `details`; the wizard shows it
     // rather than a generic failure, because the usual cause is a mistyped
@@ -547,11 +703,16 @@ signals:
     void browseReviewsChanged();
     void browseTrailersChanged();
     void browseNewReleasesChanged();
+    void browseUpcomingChanged();
     void steamInstallsChanged();
+    void familyChanged();
     // rows: { folderIndex, path, drive, label, freeBytes, totalBytes, isDefault }
     void steamLibrariesReady(QVariantList libraries, bool clientRoute);
     // An install could not be started at all; `message` is for the player.
     void steamInstallFailed(int appid, QString message);
+    // A walk requestInstallSize() started has finished. bytes is -1 when the
+    // folder could not be read at all.
+    void installSizeReady(QString installDir, double bytes);
 
 private:
     QVariantList            m_gameList;
@@ -596,6 +757,17 @@ private:
     // Days since the catalog was fetched, from the last run's sidecar; -1 when
     // unknown. maybeAutoFetchCatalog() refreshes once this reaches 5.
     double                  m_catalogAgeDays = -1.0;
+    // Catalog rows that are not on PC, from the last run's sidecar; -1 when
+    // unknown. 0 with a platform ticked means the catalog was fetched
+    // PC-only, and maybeAutoFetchCatalog() downloads the rest.
+    int                     m_catalogNonPcRows = -1;
+    // Whether this install has ever stored the full pool: every platform plus
+    // a complete Steam step. Saved in settings. Until it has,
+    // maybeAutoFetchCatalog() downloads once more, up to
+    // kFullCatalogMaxAttempts launches, so a Steam outage cannot turn into a
+    // download on every start.
+    bool                    m_fullCatalogFetched = false;
+    int                     m_fullCatalogAttempts = 0;
     // Optimistic until a real call says otherwise, so a launcher that has not
     // contacted IGDB yet does not accuse the user of having bad keys.
     bool                    m_igdbAuthOk = true;
@@ -660,6 +832,9 @@ private:
     QStringList             m_runningGames;
     void setLaunchState(const QString &name, bool launching, bool running);
     bool                    m_recommendationQueued = false;  // coalesced by the debounce timer
+    // "Loading recommendations..." is shown for the first run after boot only;
+    // later refreshes keep whatever the header already says.
+    bool                    m_initialLoadStatusShown = false;
     // Neutral (see MOOD_LABELS in analytics/scoring.py). With no mood chosen
     // yet, apply none rather than silently using Chill's weights.
     int                     m_currentMood = 3;
@@ -668,8 +843,34 @@ private:
     bool                    m_curatedOnly = false;
     bool                    m_ignorePlayedGames = false;
     bool                    m_ignoreLikedGames = false;
+    QStringList             m_enabledPlatforms;
+    QVariantList            m_platformGroups;
+    // Every id platformGroups offers, "__other__" included; setters validate
+    // against it.
+    QSet<QString>           m_platformIds;
+    QVariantMap             m_platformCounts;
+    bool                    m_reserveDiscoverSlots = true;
+    int                     m_reservedDiscoverSlotCount = 3;
     bool                    m_useSteamPlaytime = false;
+    bool                    m_runInTray = false;
+    bool                    m_startWithWindows = false;
+    QVariantList            m_unassignedSessions;
+    // Polls for VortexTray.exe to finish a session it was still recording when
+    // the launcher opened, then picks that session up. See watchForTrayExit().
+    class QTimer           *m_trayWaitTimer = nullptr;
+    void        watchForTrayExit();
+    void        loadUnassignedSessions();
+    // Writes the Run value (or removes it) to match m_runInTray && m_startWithWindows.
+    void        applyStartWithWindows() const;
+    // installed_games.txt, the analytics sync, then a re-rank, off the UI
+    // thread: what a session recorded outside launchGameFrom() needs before the
+    // recommender can see it.
+    void        resyncPlayData();
     bool                    m_trailersStartMuted = false;
+    int                     m_trailerQuality = 0;      // 0 = Auto
+    double                  m_cardScale = 0.85;
+    bool                    m_hideCardTitles = true;
+    bool                    m_upcomingHypedOnly = true;
 
     // ---- Owned Steam games ------------------------------------------------
     bool                    m_showUninstalled = false;
@@ -680,6 +881,13 @@ private:
     // installed.
     QVariantList            m_ownedSteamAll;
     QVariantList            m_ownedSteamGames;
+    // What the account's Steam Family shares with it: appid, name, ownerIds
+    // (SteamID64 strings), playtimeMinutes, lastPlayed. Same lifetime as
+    // m_ownedSteamAll, cached beside it as steam_family_cache.json.
+    QVariantList            m_familySteamAll;
+    QVariantMap             m_familyMembers;
+    fs::path    familySteamCachePath() const;
+    void        saveFamilySteamCache() const;
     bool                    m_ownedFetchInFlight = false;
     QString                 m_ownedFetchError;    // last fetch's failure, "" when fine
     QElapsedTimer           m_ownedFetchClock;    // since the last successful fetch
@@ -696,6 +904,7 @@ private:
     QHash<int, QVariantMap> m_ownedArtCache;
     QHash<int, QString>     m_ownedCoverOverride;   // this session's answers
     QSet<int>               m_ownedArtAsked;        // queued, in flight or answered
+    QSet<QString>           m_ownedArtDeadChecked;  // cached grids HEAD-checked this session
     QList<int>              m_ownedArtQueue;
     int                     m_ownedArtRunning = 0;
     fs::path    ownedArtCachePath() const;
@@ -724,6 +933,12 @@ private:
     // Starts the one-time catalog download when this install has never had
     // one and IGDB credentials are available.
     void        maybeAutoFetchCatalog();
+    // Reads analytics/platforms.json into m_platformGroups / m_platformIds.
+    // Before loadSettings(), which validates the saved selection against it.
+    void        loadPlatformGroups();
+    // Persist, notify, re-rank -- and fetch at once when the first platform
+    // was just ticked. Shared by both platform setters.
+    void        applyEnabledPlatforms(QStringList ids);
 
     // Fire-and-forget diagnostics for a clicked recommendation.
     void        explainGameToLog(const QString &name,
@@ -826,6 +1041,28 @@ private:
     bool        liveArtCacheIsFresh(const QString &name) const;
     QHash<QString, QVariantMap> m_liveArtCache;
 
+    // What SteamGridDB has said about a game's grid. `known` is false until it
+    // has answered, and IGDB's cover is shown only when it is known and `url`
+    // is empty -- never as a stand-in that SteamGridDB's grid then replaces.
+    // Known from a definitive live_artwork.json entry, or from this session's
+    // m_liveCoverAnswers: an answer that reached SteamGridDB but was not
+    // cached (Steam's CDN went unasked or offline) still settles the grid.
+    struct LiveCoverAnswer {
+        bool    known = false;
+        QString url;
+    };
+    LiveCoverAnswer liveCoverAnswer(const QString &name) const;
+    void        noteLiveCoverAnswer(const QString &name, QString grid);
+    // Whether the open Discover page is on `name`, under IGDB's title or the
+    // Steam name its lookup went out under.
+    bool        browseDetailsAreFor(const QString &name) const;
+    // Copies liveCoverAnswer() onto a Discover page's details, for
+    // BrowseDetails.qml's cover and its last-resort banner.
+    void        setBrowseCover(QVariantMap &details, const QString &name) const;
+    // Lower-cased name -> SteamGridDB's grid URL, empty for none, for every
+    // answer this session that reached SteamGridDB.
+    QHash<QString, QString> m_liveCoverAnswers;
+
     // Names (lower-cased) asked about this session, the ones still waiting,
     // and how many lookups are running. Capped: a played history can hold
     // dozens of unowned rows, and each lookup is four SteamGridDB requests.
@@ -836,6 +1073,12 @@ private:
     // lookups that ended without a definitive answer. A Discover page holds
     // IGDB's banner back only while its game is in here.
     QSet<QString>           m_liveArtPending;
+    // Live art URLs liveArtFailed() has checked this session, so one image
+    // erroring on every card that shows it costs a single HEAD.
+    QSet<QString>           m_liveArtDeadChecked;
+    // Strips one dead URL from every list's rows of `name`, refilling the
+    // slots from the fallbacks, and saves and emits what changed.
+    void        dropDeadLiveArt(const QString &name, const QString &url);
 
     // The metadata counterpart of applyLiveArtwork(): writes one resolved IGDB
     // id's fields into every list holding that name, and emits for each.
@@ -848,6 +1091,12 @@ private:
     // igdb_resolve_game() persists what it learns, so a restart costs at most
     // one more request per unresolvable title.
     QSet<QString>           m_metadataAsked;
+
+    // requestInstallSize(): last answer per lower-cased install folder, and
+    // the folders whose walk is still running, so reopening the page while a
+    // big install is being counted does not start a second walk.
+    QHash<QString, qint64>  m_installSizes;
+    QSet<QString>           m_installSizesPending;
 
     class QNetworkAccessManager *m_network = nullptr;
     // Coalesces bursts of refresh requests. A member, not a function-local
@@ -870,6 +1119,12 @@ private:
     QString                 m_browseNewReleasesStatus;
     // Started on each successful fetch; invalid until the first one.
     QElapsedTimer           m_browseNewReleasesClock;
+    QVariantList            m_browseUpcoming;
+    bool                    m_browseUpcomingLoading = false;
+    QString                 m_browseUpcomingStatus;
+    QElapsedTimer           m_browseUpcomingClock;
+    // Bumped per fetch, so a reply from before the hype filter flipped is dropped.
+    int                     m_browseUpcomingSeq = 0;
     // Bumped per request; a reply carrying an older number is stale.
     int                     m_browseSearchSeq  = 0;
     int                     m_browseDetailsSeq = 0;
@@ -886,19 +1141,49 @@ private:
     // them; only successful answers, for this session.
     QHash<int, QVariantMap> m_browseReviewsCache;
     // Steam's trailers by app id, and the app id Steam's store search found
-    // for a canonical name (0 for none), both for this session.
+    // for a canonical name (0 for none). Trailers are kept as Steam gives
+    // them -- {name, thumb, mp4, hls} -- since the loopback URL an HLS stream
+    // plays through is only good for this run; see trailersForPage().
     QHash<int, QVariantList> m_browseTrailersCache;
     // Serves Steam's HLS trailers as one-variant playlists; see
     // trailer_playlist_server.h for why. Created with the first trailer list.
     class TrailerPlaylistServer *m_trailerServer = nullptr;
     QHash<QString, int>     m_steamSearchCache;
 
+    // ── Details cache on disk ──────────────────────────────────────────────
+    // The four caches above are saved to details_cache.json, so a details
+    // page opens on what it showed last time instead of waiting. These hold
+    // when each entry was fetched (seconds since the epoch); a page uses an
+    // entry of any age, and prefetchLibraryDetails() refreshes the stale ones.
+    QHash<qlonglong, qint64> m_browseDetailsAt;
+    QHash<int, qint64>       m_browseReviewsAt;
+    QHash<int, qint64>       m_browseTrailersAt;
+    QHash<QString, qint64>   m_steamSearchAt;
+    class QTimer            *m_detailsSaveTimer = nullptr;
+    // The library prefetch: one batched IGDB query in flight at a time, then
+    // Steam's reviews and trailers paced out one request per tick.
+    bool                     m_detailsPrefetching = false;
+    struct SteamPrefetchJob { bool trailers; int appId; };
+    QList<SteamPrefetchJob>  m_steamPrefetchQueue;
+    class QTimer            *m_steamPrefetchTimer = nullptr;
+
+    fs::path     detailsCachePath() const;
+    void         loadDetailsCache();
+    void         saveDetailsCache() const;
+    void         scheduleDetailsCacheSave();
+    void         prefetchLibraryDetails();
+    void         queueSteamPrefetch(const QList<int> &appIds);
+    void         pumpSteamPrefetch();
+    QVariantList trailersForPage(const QVariantList &raw);
+
     void        applyBrowseResults(int seq, const QByteArray &json, const QString &error);
     void        applyNewReleases(const QByteArray &json, const QString &error);
+    void        applyUpcoming(int seq, const QByteArray &json, const QString &error);
     void        applyBrowseDetails(int seq, const QByteArray &game, const QByteArray &ttb,
                                    const QString &error);
     void        fetchSteamReviews(int seq, int appId);
     void        loadBrowseTrailers(int seq);
+    void        adoptSearchedSteamAppId(int seq, int appId);
     void        fetchSteamTrailers(int seq, int appId);
     void        setBrowseTrailers(const QVariantList &trailers, bool loading = false);
     void        queryBrowseDetails(int seq, qlonglong igdbId);

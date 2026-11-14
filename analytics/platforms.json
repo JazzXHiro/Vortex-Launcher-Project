@@ -1,0 +1,88 @@
+{
+    "_comment": "Platforms the Settings picker offers. Read by recommend.py (platforms.py) and by the launcher (vortex_bridge.cpp), so both agree on what each checkbox means. `names` are exact IGDB platform names; an entry ticks every name it lists. Any IGDB name not listed here belongs to the 'Other platforms' checkbox (id __other__). Built from the distinct platforms of a full all-platforms catalog fetch; names with no games in the catalog were left out.",
+    "other": { "id": "__other__", "label": "Other platforms", "short": "Other" },
+    "groups": [
+        {
+            "title": "PlayStation",
+            "entries": [
+                { "id": "ps5",  "label": "PlayStation 5",        "short": "PS5",  "names": ["PlayStation 5"] },
+                { "id": "ps4",  "label": "PlayStation 4",        "short": "PS4",  "names": ["PlayStation 4"] },
+                { "id": "psvr", "label": "PlayStation VR / VR2", "short": "PS VR", "names": ["PlayStation VR", "PlayStation VR2"] },
+                { "id": "ps3",  "label": "PlayStation 3",        "short": "PS3",  "names": ["PlayStation 3"] },
+                { "id": "ps2",  "label": "PlayStation 2",        "short": "PS2",  "names": ["PlayStation 2"] },
+                { "id": "ps1",  "label": "PlayStation",          "short": "PS1",  "names": ["PlayStation"] },
+                { "id": "vita", "label": "PlayStation Vita",     "short": "Vita", "names": ["PlayStation Vita"] },
+                { "id": "psp",  "label": "PlayStation Portable", "short": "PSP",  "names": ["PlayStation Portable"] }
+            ]
+        },
+        {
+            "title": "Xbox",
+            "entries": [
+                { "id": "xsx",  "label": "Xbox Series X|S", "short": "Xbox Series", "names": ["Xbox Series X|S"] },
+                { "id": "xone", "label": "Xbox One",        "short": "Xbox One",    "names": ["Xbox One"] },
+                { "id": "x360", "label": "Xbox 360",        "short": "Xbox 360",    "names": ["Xbox 360"] },
+                { "id": "xbox", "label": "Xbox (original)", "short": "Xbox",        "names": ["Xbox"] }
+            ]
+        },
+        {
+            "title": "Nintendo",
+            "entries": [
+                { "id": "switch2",  "label": "Nintendo Switch 2",       "short": "Switch 2", "names": ["Nintendo Switch 2"] },
+                { "id": "switch",   "label": "Nintendo Switch",         "short": "Switch",   "names": ["Nintendo Switch"] },
+                { "id": "wiiu",     "label": "Wii U",                   "short": "Wii U",    "names": ["Wii U"] },
+                { "id": "wii",      "label": "Wii",                     "short": "Wii",      "names": ["Wii"] },
+                { "id": "gamecube", "label": "GameCube",                "short": "GameCube", "names": ["Nintendo GameCube"] },
+                { "id": "n64",      "label": "Nintendo 64",             "short": "N64",      "names": ["Nintendo 64", "64DD"] },
+                { "id": "snes",     "label": "SNES / Super Famicom",    "short": "SNES",     "names": ["Super Nintendo Entertainment System", "Super Famicom", "Satellaview", "Super NES CD-ROM System"] },
+                { "id": "nes",      "label": "NES / Famicom",           "short": "NES",      "names": ["Nintendo Entertainment System", "Family Computer", "Family Computer Disk System"] },
+                { "id": "3ds",      "label": "Nintendo 3DS",            "short": "3DS",      "names": ["Nintendo 3DS", "New Nintendo 3DS"] },
+                { "id": "ds",       "label": "Nintendo DS",             "short": "DS",       "names": ["Nintendo DS", "Nintendo DSi"] },
+                { "id": "gba",      "label": "Game Boy Advance",        "short": "GBA",      "names": ["Game Boy Advance"] },
+                { "id": "gb",       "label": "Game Boy / Color",        "short": "Game Boy", "names": ["Game Boy", "Game Boy Color"] }
+            ]
+        },
+        {
+            "title": "Sega",
+            "entries": [
+                { "id": "dreamcast", "label": "Dreamcast",               "short": "Dreamcast",   "names": ["Dreamcast"] },
+                { "id": "saturn",    "label": "Sega Saturn",             "short": "Saturn",      "names": ["Sega Saturn"] },
+                { "id": "genesis",   "label": "Mega Drive / Genesis",    "short": "Genesis",     "names": ["Sega Mega Drive/Genesis", "Sega CD", "Sega 32X"] },
+                { "id": "sms",       "label": "Master System",           "short": "Master System", "names": ["Sega Master System/Mark III", "SG-1000"] },
+                { "id": "gamegear",  "label": "Game Gear",               "short": "Game Gear",   "names": ["Sega Game Gear"] }
+            ]
+        },
+        {
+            "title": "Computers",
+            "entries": [
+                { "id": "dos",     "label": "Classic PC (DOS)",      "short": "DOS",       "names": ["DOS"] },
+                { "id": "mac",     "label": "Mac",                   "short": "Mac",       "names": ["Mac"] },
+                { "id": "amiga",   "label": "Amiga",                 "short": "Amiga",     "names": ["Amiga", "Amiga CD32", "Commodore CDTV"] },
+                { "id": "c64",     "label": "Commodore 64 family",   "short": "C64",       "names": ["Commodore C64/128/MAX", "Commodore VIC-20", "Commodore 16", "Commodore Plus/4"] },
+                { "id": "atarist", "label": "Atari ST",              "short": "Atari ST",  "names": ["Atari ST/STE"] },
+                { "id": "zx",      "label": "ZX Spectrum",           "short": "ZX Spectrum", "names": ["ZX Spectrum"] },
+                { "id": "cpc",     "label": "Amstrad CPC",           "short": "Amstrad",   "names": ["Amstrad CPC", "Amstrad PCW"] },
+                { "id": "msx",     "label": "MSX",                   "short": "MSX",       "names": ["MSX", "MSX2"] },
+                { "id": "appleii", "label": "Apple II",              "short": "Apple II",  "names": ["Apple II", "Apple IIGS"] },
+                { "id": "pc98",    "label": "NEC PC-98 / PC-88",     "short": "PC-98",     "names": ["PC-9800 Series", "PC-8800 Series"] }
+            ]
+        },
+        {
+            "title": "Mobile & VR",
+            "entries": [
+                { "id": "ios",     "label": "iOS",                    "short": "iOS",     "names": ["iOS"] },
+                { "id": "android", "label": "Android",                "short": "Android", "names": ["Android"] },
+                { "id": "quest",   "label": "Meta Quest",             "short": "Quest",   "names": ["Meta Quest 2", "Meta Quest 3", "Oculus Quest"] },
+                { "id": "pcvr",    "label": "PC VR (SteamVR, Rift)",  "short": "PC VR",   "names": ["SteamVR", "Oculus Rift", "Oculus VR", "Windows Mixed Reality"] }
+            ]
+        },
+        {
+            "title": "Arcade & more",
+            "entries": [
+                { "id": "arcade",    "label": "Arcade / Neo Geo",        "short": "Arcade",     "names": ["Arcade", "Neo Geo AES", "Neo Geo MVS", "Neo Geo CD"] },
+                { "id": "atari",     "label": "Atari consoles",          "short": "Atari",      "names": ["Atari 2600", "Atari 5200", "Atari 7800", "Atari 8-bit", "Atari Jaguar", "Atari Jaguar CD", "Atari Lynx"] },
+                { "id": "pcengine",  "label": "TurboGrafx-16 / PC Engine", "short": "PC Engine", "names": ["TurboGrafx-16/PC Engine", "Turbografx-16/PC Engine CD", "PC Engine SuperGrafx"] },
+                { "id": "web",       "label": "Web browser",             "short": "Browser",    "names": ["Web browser"] }
+            ]
+        }
+    ]
+}

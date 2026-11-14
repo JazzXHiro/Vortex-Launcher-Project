@@ -29,7 +29,8 @@ MODEL_DIR = os.path.join(BASE_DIR, "model")
 VECTORIZER_PATH = os.path.join(MODEL_DIR, "vectorizer.pkl")
 MANIFEST_PATH = os.path.join(MODEL_DIR, "model_manifest.json")
 
-MODEL_VERSION = "2.0"
+# 2.1: Steam user tags join the feature document (build_document()).
+MODEL_VERSION = "2.1"
 
 # The label separator. Chosen because it does not occur in IGDB genre or theme
 # names, unlike "," and "/" which both appear inside real labels.
@@ -78,7 +79,64 @@ def _labels(value):
     return out
 
 
-def build_document(genres, tags, themes=None, modes=None, keywords=None):
+# --- Steam user tags ----------------------------------------------------------
+# Players' own words for a game ("Cozy", "Souls-like", "Story Rich"), from
+# steam_store.py, strongest first. They describe how a game FEELS far better
+# than IGDB's fields, which is what the moods are about.
+#
+# Only the strongest few: past ~15 a game's tags are generic ("Singleplayer",
+# "Great Soundtrack") and would only add shared noise between unrelated games.
+STEAM_TAGS_USED = 15
+
+# Storefront and production facts, not anything about play -- the same class
+# igdb_catalog.KEYWORD_BLOCKLIST removes from IGDB keywords.
+STEAM_TAG_BLOCKLIST = frozenset({
+    "singleplayer", "multiplayer", "early access", "free to play", "great soundtrack",
+    "controller", "steam machine", "moddable", "remake", "remaster", "sequel",
+    "classic", "cult classic", "masterpiece", "addictive", "indie", "software",
+    "utilities", "game development", "design & illustration", "steam achievements",
+    "vr", "dlc", "demo available", "kickstarter", "crowdfunded", "mature",
+    "nudity", "sexual content", "gore", "violent",
+})
+
+# Steam spellings of labels IGDB already carries under another name, so the
+# same idea is not counted twice for one game. Same-spelling duplicates are
+# caught by the lowercase comparison in _steam_labels() without an entry here.
+STEAM_TAG_ALIASES = {
+    "rpg": "role-playing (rpg)", "simulation": "simulator", "sports": "sport",
+    "platformer": "platform", "puzzle": "puzzle", "visual novel": "visual novel",
+    "turn-based strategy": "turn-based strategy (tbs)", "rts": "real time strategy (rts)",
+    "point & click": "point-and-click", "hack and slash": "hack and slash/beat 'em up",
+    "beat 'em up": "hack and slash/beat 'em up", "co-op": "co-operative",
+    "online co-op": "co-operative", "local co-op": "co-operative",
+    "split screen": "split screen", "mmorpg": "massively multiplayer online (mmo)",
+    "massively multiplayer": "massively multiplayer online (mmo)",
+    "souls-like": "soulslike", "battle royale": "battle royale",
+}
+
+
+def _steam_labels(steam_tags, existing):
+    """The Steam tags that add something: strongest STEAM_TAGS_USED, minus
+    storefront noise and minus anything the game's IGDB labels already say."""
+    # A missing value reaches here as None or, through pandas, as NaN; only a
+    # real list (or the comma-joined form) carries tags.
+    if not isinstance(steam_tags, (list, tuple, str)):
+        return []
+    taken = {label.lower() for label in existing}
+    out = []
+    for tag in _labels(steam_tags)[:STEAM_TAGS_USED]:
+        key = tag.lower()
+        if key in STEAM_TAG_BLOCKLIST:
+            continue
+        if key in taken or STEAM_TAG_ALIASES.get(key) in taken:
+            continue
+        taken.add(key)
+        out.append(tag)
+    return out
+
+
+def build_document(genres, tags, themes=None, modes=None, keywords=None,
+                   steam_tags=None):
     """Build one game's feature document.
 
     Main genres are emitted twice so they carry roughly double the term
@@ -97,6 +155,10 @@ def build_document(genres, tags, themes=None, modes=None, keywords=None):
     parts = (_labels(keywords) + _labels(tags)
              + genre_labels + genre_labels
              + _labels(themes) + _labels(modes))
+    # Steam tags once each, like a keyword, and only where they add to what
+    # IGDB already said. Appended, so a game without them gets exactly the
+    # document it always had.
+    parts += _steam_labels(steam_tags, parts)
     return SEP.join(parts)
 
 
@@ -105,6 +167,7 @@ def build_documents(games):
     themes = games["themes"] if "themes" in games.columns else None
     modes = games["game_modes"] if "game_modes" in games.columns else None
     keywords = games["keywords"] if "keywords" in games.columns else None
+    steam_tags = games["steam_tags"] if "steam_tags" in games.columns else None
     return [
         build_document(
             games["genres"].iloc[i],
@@ -112,6 +175,7 @@ def build_documents(games):
             None if themes is None else themes.iloc[i],
             None if modes is None else modes.iloc[i],
             None if keywords is None else keywords.iloc[i],
+            None if steam_tags is None else steam_tags.iloc[i],
         )
         for i in range(len(games))
     ]

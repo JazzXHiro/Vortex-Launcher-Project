@@ -1,91 +1,128 @@
 import QtQuick
-import QtWebEngine
+import QtWebView
 import Vortex
 
 // One IGDB trailer, played through YouTube's own embedded player -- the
 // fallback for a game Steam has no trailers for.
 //
-// Chromium is heavy (a renderer and a GPU process, ~150-300 MB while a video
-// plays), so this exists only while the page's trailer lightbox shows a
-// YouTube video: BrowseDetails' Loader creates it on that click and destroys
-// it on close, and the renderer process exits with it. Nothing autoplays it.
+// Played in Qt WebView, which on Windows is Edge's WebView2 (main_ui.cpp
+// picks the backend), not in Qt WebEngine. Qt's prebuilt WebEngine has no
+// H.264 or AAC, and YouTube offers a browser without them nothing above 360p:
+// the server itself withholds the HD streams, so no amount of claiming support
+// from the page gets them back. WebView2 is the system's Edge, which has both,
+// and gets the full ladder up to 1080p.
+//
+// The player page is youtube_player.html, served from loopback by the trailer
+// server (see TrailerPlaylistServer::youtubePageUrl for why it cannot simply
+// be loadHtml'd).
+//
+// WebView2 draws in a native window of its own, above the whole QML scene in
+// its rectangle: nothing in QML can paint over the video. The error screen
+// below therefore hides the view rather than covering it.
+//
+// The Edge processes exist only while the page's trailer lightbox shows a
+// YouTube video: TrailerLightbox's Loader creates this on that click and
+// destroys it on close. Nothing autoplays it.
 Item {
     id: youtube
 
+    property var api: vortexApi
     property string videoId
     property bool startMuted: false
 
+    // Whether the trailer is full screen, set by TrailerLightbox. Nothing in
+    // QML can draw over the video, so the way in from the mouse is YouTube's
+    // own full-screen button: the page going full screen is noticed by the
+    // poll below and asked for through fullscreenRequested, and the page
+    // leaving it (its button, or Esc) asks to come back. Leaving from this
+    // side (F, the pad's Back) takes the page out of it too.
+    property bool fullscreen: false
+    signal fullscreenRequested(bool on)
+    // The page's own full-screen state, as last polled.
+    property bool pageFullscreen: false
+
+    onFullscreenChanged: {
+        if (!youtube.fullscreen && youtube.pageFullscreen)
+            view.runJavaScript("window.vortexExitFullscreen && window.vortexExitFullscreen()")
+    }
+
     // YouTube's error code (2, 5, 100, 101, 150, 153 -- 101 and 150 are "the
-    // owner does not allow embedding"), or -1 for a dead renderer. 0 is fine.
+    // owner does not allow embedding"), or -1 for a page that would not load.
+    // 0 is fine.
     property int errorCode: 0
 
     readonly property string watchUrl: "https://www.youtube.com/watch?v=" + youtube.videoId
+
+    // Where the page is served, fetched once: the server's port is fixed for
+    // the run.
+    readonly property string pageUrl: youtube.api ? youtube.api.youtubePageUrl() : ""
 
     function togglePlay() {
         view.runJavaScript("window.vortexToggle && window.vortexToggle()")
     }
 
-    // An https origin to load the page under, so the embed is sent with a
-    // Referer: YouTube refuses a player that has none (error 153). Nothing is
-    // ever fetched from it.
-    readonly property url pageOrigin: "https://vortex.localhost/"
-
-    // YouTube's IFrame API rather than a bare iframe, for its error and state
-    // events, which come back through the document title.
-    function pageFor(id) {
-        return "<!doctype html><html><head><meta charset='utf-8'>"
-            + "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}"
-            + "#player{width:100%;height:100%}</style></head><body><div id='player'></div><script>"
-            + "var p;"
-            + "window.vortexToggle=function(){if(!p||!p.getPlayerState)return;"
-            + "p.getPlayerState()===1?p.pauseVideo():p.playVideo()};"
-            + "function onYouTubeIframeAPIReady(){p=new YT.Player('player',{"
-            + "host:'https://www.youtube-nocookie.com',videoId:" + JSON.stringify(id) + ","
-            + "playerVars:{autoplay:1,rel:0,fs:0,playsinline:1,iv_load_policy:3,origin:location.origin},"
-            + "events:{onReady:function(e){" + (youtube.startMuted ? "e.target.mute();" : "")
-            + "e.target.playVideo()},"
-            + "onError:function(e){document.title='error:'+e.data}}})}"
-            + "var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';"
-            + "document.head.appendChild(s);"
-            + "</script></body></html>"
-    }
-
     function load() {
         youtube.errorCode = 0
-        if (youtube.videoId !== "")
-            view.loadHtml(youtube.pageFor(youtube.videoId), youtube.pageOrigin)
+        // A new page starts out of full screen; the app's own stays as it is.
+        youtube.pageFullscreen = false
+        if (youtube.videoId === "")
+            return
+        if (youtube.pageUrl === "") {
+            youtube.errorCode = -1
+            return
+        }
+        view.url = youtube.pageUrl + "?v=" + encodeURIComponent(youtube.videoId)
+                   + (youtube.startMuted ? "&m=1" : "")
     }
 
     onVideoIdChanged: youtube.load()
     Component.onCompleted: youtube.load()
 
-    WebEngineView {
+    WebView {
         id: view
         anchors.fill: parent
-        backgroundColor: "black"
+        // A native window ignores the QML stacking order, so it is hidden
+        // outright while the error screen shows.
+        visible: youtube.errorCode === 0
 
-        // The default profile, which in Qt 6 is off the record: no cookies,
-        // history or cache written to disk.
-        settings.playbackRequiresUserGesture: false
-        settings.showScrollBars: false
-
-        onTitleChanged: {
-            const match = /^error:(\d+)$/.exec(view.title)
-            if (match) youtube.errorCode = parseInt(match[1])
-        }
-
-        // The YouTube logo, the title and "watch on YouTube" all try to leave
-        // the player; they go to the browser instead.
-        onNewWindowRequested: (request) => Qt.openUrlExternally(request.requestedUrl)
-        onNavigationRequested: (request) => {
-            if (request.isMainFrame
-                    && request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation) {
-                request.reject()
+        onLoadingChanged: (request) => {
+            const url = request.url.toString()
+            const ours = url === "" || url === "about:blank" || url.startsWith(youtube.pageUrl)
+            // Anything else reaching the top frame is the player trying to
+            // leave -- the YouTube logo, the title, "watch on YouTube" -- and
+            // goes to the browser instead, with the trailer put back.
+            if (!ours && request.status === WebView.LoadStartedStatus) {
+                view.stop()
                 Qt.openUrlExternally(request.url)
+                youtube.load()
+                return
             }
+            if (ours && request.status === WebView.LoadFailedStatus)
+                youtube.errorCode = -1
         }
+    }
 
-        onRenderProcessTerminated: youtube.errorCode = -1
+    // The page has no way to call out (Qt's WebView2 backend reports no title
+    // changes), so its error and full-screen state are asked for. Cheap: two
+    // tiny scripts a quarter second, and only while the trailer plays; often
+    // enough that YouTube's full-screen button feels immediate.
+    Timer {
+        interval: 250
+        repeat: true
+        running: youtube.errorCode === 0 && youtube.videoId !== ""
+        onTriggered: {
+            view.runJavaScript("window.vortexError || 0", (code) => {
+                if (Number(code)) youtube.errorCode = Number(code)
+            })
+            view.runJavaScript("document.fullscreenElement ? 1 : 0", (result) => {
+                const on = Number(result) === 1
+                if (on === youtube.pageFullscreen)
+                    return
+                youtube.pageFullscreen = on
+                if (on !== youtube.fullscreen)
+                    youtube.fullscreenRequested(on)
+            })
+        }
     }
 
     // YouTube's own error screen is easy to miss and offers nothing to do;

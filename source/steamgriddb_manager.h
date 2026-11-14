@@ -20,15 +20,30 @@ using SgdbProgressFn = std::function<void(int done, int total, const std::string
 //
 // on_progress is optional; omitting it keeps the original blocking behaviour,
 // which is what VortexCLI wants.
+//
+// A request with a Steam appid is matched on SteamGridDB by that appid, not by
+// a title search -- an autocomplete on "Deadlock" lands on a namesake, not
+// Valve's game. Art cached by an earlier name-only match is checked once
+// against the appid and replaced if it belongs to a different game.
+struct SgdbArtRequest {
+  std::string name;
+  int steam_app_id = 0; // 0: not a Steam game, matched by name
+};
+void ensure_steamgriddb_images(const std::vector<SgdbArtRequest>& games,
+                               const std::string& images_root,
+                               const SgdbProgressFn& on_progress = nullptr);
 void ensure_steamgriddb_images(const std::vector<std::string>& game_names,
                                const std::string& images_root,
                                const SgdbProgressFn& on_progress = nullptr);
 
-// Steam's own library_hero.jpg for Steam games whose hero folder is still
-// empty after ensure_steamgriddb_images() -- SteamGridDB has no hero for some
-// games Steam itself does. Needs no API key. Run it after the SteamGridDB pass
-// so a SteamGridDB hero, when there is one, keeps priority. A 404 is stamped
-// in the same state file and not retried for a week. Blocking.
+// Steam's own art for Steam games whose grid, hero or logo folder is still
+// empty after ensure_steamgriddb_images() -- SteamGridDB has none for some
+// games Steam itself does. First from the Steam client's library cache (an
+// installed game's art is already there), then library_hero.jpg and logo.png
+// from the CDN.
+// Needs no API key. Run it after the SteamGridDB pass so SteamGridDB art, when
+// there is some, keeps priority. A CDN 404 is stamped in the same state file
+// and not retried for a week. Blocking.
 struct SteamHeroRequest {
   std::string name;
   int app_id = 0;

@@ -72,6 +72,28 @@ CREATE TABLE games (
     total_rating_count INTEGER,
     released_at TEXT,
     cover_url TEXT,
+    -- Catalog rows only. 1 when IGDB lists the game on PC, 0 when it does
+    -- not -- which only an all-platforms fetch (the "Include all platforms"
+    -- setting) can produce. NULL is a row fetched before this column existed,
+    -- when the catalog was PC-only, so recommend.py treats NULL as PC.
+    on_pc INTEGER,
+    -- IGDB platform names, a JSON array like the columns above. Shown on
+    -- non-PC Discover picks so it is clear where they can be played.
+    platforms TEXT,
+    -- Steam's own numbers, from IStoreBrowseService/GetItems (steam_store.py),
+    -- for any row with a steam_appid. Review count and % positive are Steam's
+    -- displayed ("filtered") figures; the label is its wording ("Very
+    -- Positive"). steam_tags is a JSON array of user-tag names, strongest
+    -- first. NULL = never asked, not "no reviews".
+    steam_reviews INTEGER,
+    steam_positive INTEGER,
+    steam_label TEXT,
+    steam_tags TEXT,
+    steam_checked_at TEXT,
+    -- Catalog rows: which rule let the game in. 'igdb' = enough IGDB ratings;
+    -- 'steam' = too few IGDB ratings but well reviewed on Steam. NULL is a row
+    -- from before this column, which was always the IGDB rule.
+    admitted_by TEXT,
     fetched_at TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );

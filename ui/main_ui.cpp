@@ -1,3 +1,4 @@
+#include "cover_http_cache.h"
 #include "steam_client_internal.h"
 #include "vortex_bridge.h"
 #include "vortex_log.h"
@@ -6,8 +7,16 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QProcess>
 #include <QQuickStyle>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <QtWebView/qtwebviewfunctions.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -16,10 +25,31 @@ using namespace Qt::StringLiterals;
 void installControllerSupport(QQmlApplicationEngine &engine);
 
 int main(int argc, char *argv[]) {
-  // Has to come before the application object (YouTubePlayer.qml). Cheap:
+  // Has to come before the application object (SteamLogin.qml). Cheap:
   // Chromium itself starts only when the first WebEngineView is created.
   QtWebEngineQuick::initialize();
+
+  // YouTube trailers play in Qt WebView on Edge's WebView2, which has the
+  // H.264/AAC that Qt WebEngine lacks and so gets HD (YouTubePlayer.qml). Qt
+  // WebView would otherwise pick its WebEngine backend. WebView2 also holds
+  // back unmuted autoplay until the user clicks into the page, where the
+  // trailer is meant to start on the click that opened it. Both are left alone
+  // when already set, so either can be overridden from outside.
+  if (!qEnvironmentVariableIsSet("QT_WEBVIEW_PLUGIN"))
+    qputenv("QT_WEBVIEW_PLUGIN", "webview2");
+  if (!qEnvironmentVariableIsSet("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))
+    qputenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required");
+  QtWebView::initialize();
+
   QGuiApplication app(argc, argv);
+
+#ifdef _WIN32
+  // Tells VortexTray.exe the launcher is up: it stops starting sessions of its
+  // own, and exits once the ones it has open are over. Held for the life of
+  // the process, so a crash releases it too.
+  HANDLE launcherMutex = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.Launcher");
+#endif
+
   // VORTEX_VERSION comes from project() in CMakeLists.txt. QML reads it back as
   // Qt.application.version (SettingsWindow.qml).
   QCoreApplication::setApplicationVersion(QStringLiteral(VORTEX_VERSION));
@@ -54,10 +84,19 @@ int main(int argc, char *argv[]) {
   // GameDetails.qml work without warnings.
   QQuickStyle::setStyle("Basic");
 
-  QQmlApplicationEngine engine;
-
+  // Declared before the engine so it is destroyed after it. The other way
+  // round, vortexApi turns null while the QML tree is still alive and every
+  // binding on it throws during shutdown.
   VortexBridge bridge;
+  // Also before the engine: it hands the factory to its loader threads and
+  // must not find it gone while it shuts them down.
+  CoverHttpCacheFactory coverCache;
+
+  QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty("vortexApi", &bridge);
+  // Remote covers off disk rather than the CDN once fetched. See
+  // cover_http_cache.h. Before load(), so the first image already uses it.
+  engine.setNetworkAccessManagerFactory(&coverCache);
 
   // Must happen before load() so main.qml can bind to "controller" while it is
   // being created.
@@ -77,6 +116,27 @@ int main(int argc, char *argv[]) {
   engine.load(url);
 
   const int code = app.exec();
+
+#ifdef _WIN32
+  // "Keep tracking in the system tray": hand over to VortexTray.exe, which
+  // carries on any game still running and watches for the next. The mutex
+  // goes first, or the tray would see the launcher still up and leave.
+  if (launcherMutex)
+    CloseHandle(launcherMutex);
+  if (code == 0 && bridge.runInTray()) {
+    const QString tray = QCoreApplication::applicationDirPath() + "/VortexTray.exe";
+    if (QFile::exists(tray)) {
+      const bool started = QProcess::startDetached(
+          tray, {}, QCoreApplication::applicationDirPath());
+      vlog::line("Tray", started ? "handing over to VortexTray.exe"
+                                 : "could not start VortexTray.exe");
+    } else {
+      vlog::line("Tray", "VortexTray.exe is missing beside the launcher -- "
+                         "nothing will track playtime until it is reopened");
+    }
+  }
+#endif
+
   // Hands the Steam client its pipe back while everything it needs is still
   // loaded, rather than from a static destructor during process teardown.
   steam_internal_shutdown();

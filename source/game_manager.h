@@ -3,7 +3,9 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 
@@ -90,3 +92,75 @@ bool is_game_running_in_dir(const fs::path &installDir);
 // games, where a kill is refused by Vanguard and penalised mid-match.
 int quit_games_in_dir(const fs::path &installDir, int graceSeconds = 5,
                       bool allowForce = true);
+
+// ── Session hand-over ────────────────────────────────────────────────────────
+// tray_sessions.txt holds every session open right now, in whichever process
+// is tracking it: the launcher's play threads or VortexTray.exe. When one
+// process goes away mid-game the other reads it and carries the session on
+// from its real start -- which is the only way to keep a game a launcher ran
+// from outside its own folder (Minecraft through Prism) once that launcher has
+// closed itself.
+//
+// The key is the playtime key of the game this thread is playing. The launch
+// thread sets it before run_local_session(); a thread with none set writes
+// nothing.
+void set_session_handover_key(const std::string &key);
+
+// ── Background tracking (VortexTray.exe) ─────────────────────────────────────
+// One library game to watch for, as tray_watchlist.txt lists it.
+struct WatchTarget {
+  std::string key;     // playtime key, as record_play_session() takes it
+  std::string name;
+  std::string source;  // "Steam", "Local", "EA" or "Riot"
+  int appid = 0;
+  fs::path installDir;
+  fs::path gamePath;   // the exe Play starts, local games only
+};
+
+struct WatchedSession {
+  std::string key;     // empty: a game that could not be tied to one target
+  std::string name;
+  std::string exe;
+  std::time_t start = 0;
+  std::time_t end = 0;
+  long long idleSeconds = 0;
+  // For an unassigned session: the games it may have been, as (key, name).
+  std::vector<std::pair<std::string, std::string>> candidates;
+};
+
+// Watches the whole library for games started any way at all -- the Steam
+// client, a shortcut, another launcher -- and reports each run once it ends.
+// Same rules as the launcher's own sessions: only the game's own processes are
+// play, a launcher left open is not, and every game has its own session, so
+// several can be open at once.
+//
+// Built to cost next to nothing while nothing runs: a sweep opens only the
+// processes that appeared since the last one, and the per-folder work runs only
+// for games that have something running.
+class GameWatcher {
+public:
+  explicit GameWatcher(std::vector<WatchTarget> targets);
+  ~GameWatcher();
+  GameWatcher(const GameWatcher &) = delete;
+  GameWatcher &operator=(const GameWatcher &) = delete;
+
+  // One sweep. steamChanged says Steam's per-app registry flags may have
+  // moved; they are re-read only then (and while a Steam game is up).
+  // allowNew=false carries open sessions on but starts none -- the launcher is
+  // up and tracks whatever is started from it. Returns the sessions that ended.
+  //
+  // The first call also adopts what is already running: sessions the
+  // launcher handed over, and games whose launcher has gone.
+  std::vector<WatchedSession> poll(bool steamChanged, bool allowNew);
+
+  // Ends every open session now, for Exit and shutdown.
+  std::vector<WatchedSession> close_all();
+
+  bool any_active() const;
+  // Names of the games being played, for the tray tooltip.
+  std::string active_names() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> d;
+};

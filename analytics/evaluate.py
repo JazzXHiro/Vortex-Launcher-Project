@@ -178,6 +178,12 @@ class Corpus:
             for column in ("genres", "themes", "game_modes", "keywords"):
                 if column in self.games.columns:
                     collected += list(self.games[column].iloc[i] or [])
+            # The Steam tags that actually reach the feature document -- the
+            # same selection model.build_document() makes -- so a mood label
+            # carried only by a Steam tag ("immersive sim") is not reported dead
+            # while it is in fact steering the mood.
+            if "steam_tags" in self.games.columns:
+                collected += model._steam_labels(self.games["steam_tags"].iloc[i], collected)
             self.labels.append({str(x).lower() for x in collected})
 
     def rank_new_model(self, records, favorites, mood, exclude=()):
