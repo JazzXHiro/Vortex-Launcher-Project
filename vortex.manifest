@@ -11,11 +11,19 @@
 
   With activeCodePage set, every narrow<->wide conversion in the CRT, the Win32
   API and std::filesystem agrees with the UTF-8 the engine already uses.
+
+  heapType SegmentHeap (Windows 10 2004+) swaps the process heap, which the
+  CRT's malloc and new allocate from, for the segment heap. A scan creates
+  and frees a great many small objects, and the old heap kept the pages they
+  left behind: measured, about a fifth of the launcher's heap was empty slots.
+  The segment heap hands such pages back to the system.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings xmlns:ws2019="http://schemas.microsoft.com/SMI/2019/WindowsSettings">
+    <windowsSettings xmlns:ws2019="http://schemas.microsoft.com/SMI/2019/WindowsSettings"
+                     xmlns:ws2020="http://schemas.microsoft.com/SMI/2020/WindowsSettings">
       <ws2019:activeCodePage>UTF-8</ws2019:activeCodePage>
+      <ws2020:heapType>SegmentHeap</ws2020:heapType>
     </windowsSettings>
   </application>
 </assembly>

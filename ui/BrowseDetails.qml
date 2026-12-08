@@ -73,17 +73,34 @@ Popup {
     // INSTALL asks main.qml for the drive picker, which lives there because
     // the library cards open it too.
     signal installRequested(int appid, string name, string cover)
+    // The same for an Epic game, keyed by Epic's app name.
+    signal epicInstallRequested(string appName, string name, string cover, string thirdParty)
 
-    // The download, once one is under way: see VortexBridge::steamInstalls.
+    // An Epic row (owned, not installed): installs go through Legendary and are
+    // keyed by app name rather than a Steam appid.
+    readonly property bool isEpic:
+        browseRoot.fromRecommendation && !!browseRoot.gameRow && browseRoot.gameRow.source === "Epic"
+    readonly property string epicAppName:
+        browseRoot.isEpic ? (browseRoot.gameRow.epicAppName || "") : ""
+
+    // The download, once one is under way: see VortexBridge::steamInstalls
+    // and epicInstalls.
     readonly property var installStatus:
-        browseRoot.api && browseRoot.steamAppId > 0
+        !browseRoot.api ? null
+        : browseRoot.isEpic
+            ? (browseRoot.epicAppName !== "" ? (browseRoot.api.epicInstalls[browseRoot.epicAppName] || null) : null)
+        : browseRoot.steamAppId > 0
             ? (browseRoot.api.steamInstalls[String(browseRoot.steamAppId)] || null) : null
     // Still downloading, so the close button beside INSTALLING can stop it.
     readonly property bool canCancel:
         !!browseRoot.installStatus && browseRoot.installStatus.state !== "done"
 
     function cancelInstall() {
-        if (browseRoot.canCancel)
+        if (!browseRoot.canCancel)
+            return
+        if (browseRoot.isEpic)
+            browseRoot.api.cancelEpicInstall(browseRoot.epicAppName)
+        else
             browseRoot.api.cancelSteamInstall(browseRoot.steamAppId)
     }
 
@@ -93,7 +110,12 @@ Popup {
     function togglePause() {
         if (!browseRoot.canCancel)
             return
-        if (browseRoot.isPaused)
+        if (browseRoot.isEpic) {
+            if (browseRoot.isPaused)
+                browseRoot.api.resumeEpicInstall(browseRoot.epicAppName)
+            else
+                browseRoot.api.pauseEpicInstall(browseRoot.epicAppName)
+        } else if (browseRoot.isPaused)
             browseRoot.api.resumeSteamInstall(browseRoot.steamAppId)
         else
             browseRoot.api.pauseSteamInstall(browseRoot.steamAppId)
@@ -138,6 +160,7 @@ Popup {
         function onGameListChanged()    { browseRoot.refreshGameRow() }
         function onRecommendationListChanged() { browseRoot.refreshGameRow() }
         function onOwnedSteamGamesChanged() { browseRoot.refreshGameRow() }
+        function onOwnedEpicGamesChanged() { browseRoot.refreshGameRow() }
     }
 
     function findIn(list) {
@@ -159,6 +182,7 @@ Popup {
         // unowned pick and offered CHECK ON STEAM instead of INSTALL.
         return browseRoot.findIn(browseRoot.api.gameList)
             || browseRoot.findIn(browseRoot.api.ownedSteamGames)
+            || browseRoot.findIn(browseRoot.api.ownedEpicGames)
             || browseRoot.findIn(browseRoot.api.recommendationList)
             || browseRoot.findIn(browseRoot.api.wishlistGames)
             || browseRoot.findIn(browseRoot.api.favoriteGames)
@@ -218,6 +242,37 @@ Popup {
         active: browseRoot.visible
     }
 
+    // The pad's walk down the page: the action row, then each section below
+    // it. See DetailsPadFocus.qml.
+    DetailsPadFocus {
+        id: pageFocus
+        view: body
+        wheel: bodyWheel
+        media: pageMedia
+        about: aboutSection
+        facts: factsSection
+        trailers: trailerStrip
+        screenshots: screenshotStrip
+        reviews: reviewsSection
+    }
+    // The action row only shows its selection while the pad is on it.
+    readonly property bool actionsFocused: pageFocus.zone === "actions"
+
+    // What main.qml's controller hint bar reads to say what A does here.
+    readonly property string padZone: pageFocus.zone
+    readonly property bool trailerOpen: pageMedia.trailerIndex >= 0
+    readonly property bool lightboxOpen: pageMedia.lightboxIndex >= 0
+    readonly property bool trailerFullscreen: pageMedia.trailerFullscreen
+    readonly property bool hasStoryline: !!browseRoot.details && !!browseRoot.details.storyline
+    readonly property bool hasFolder: false
+
+    // Right stick: scroll the page, wherever the selection is.
+    function scrollStep(direction) {
+        if (pageMedia.anyOpen)
+            return
+        pageFocus.scrollStep(direction)
+    }
+
     // ── Uninstall confirm step ──────────────────────────────────────────────
     // Steam games hand off to Steam, which prompts on its own. A local game is
     // deleted off the disk by us, with nothing to undo it, so that one gets a
@@ -244,6 +299,7 @@ Popup {
         browseRoot.gameRow = null
         browseRoot.cancelUninstall()
         pageMedia.closeAll()
+        pageFocus.reset()
         aboutSection.storyExpanded = false
         browseRoot.api.loadBrowseDetails(item.igdbId)
         browseRoot.open()
@@ -255,6 +311,7 @@ Popup {
         if (!name || !browseRoot.api) return
         browseRoot.cancelUninstall()
         pageMedia.closeAll()
+        pageFocus.reset()
         aboutSection.storyExpanded = false
         browseRoot.fromRecommendation = true
         browseRoot.launchOrigin = origin || "Recommendations"
@@ -293,6 +350,14 @@ Popup {
         Qt.openUrlExternally(browseRoot.steamUrl)
     }
     function install() {
+        if (browseRoot.notInstalled && browseRoot.isEpic && !browseRoot.installStatus) {
+            browseRoot.api.logEpic("EpicInstall", "INSTALL pressed on the details page for "
+                                   + browseRoot.gameName)
+            browseRoot.epicInstallRequested(browseRoot.epicAppName, browseRoot.gameName,
+                                            browseRoot.gameRow.coverPath || "",
+                                            browseRoot.gameRow.epicThirdParty || "")
+            return
+        }
         if (browseRoot.notInstalled && browseRoot.steamAppId > 0 && !browseRoot.installStatus)
             browseRoot.installRequested(browseRoot.steamAppId, browseRoot.gameName,
                                         browseRoot.gameRow ? (browseRoot.gameRow.coverPath || "") : "")
@@ -354,6 +419,10 @@ Popup {
         }
         if (pageMedia.navigate(direction))
             return
+        // The sections below the action row: About, Details, the trailer and
+        // screenshot rows and the reviews.
+        if (pageFocus.navigate(direction))
+            return
         if (direction === "up" || direction === "down") {
             browseRoot.scrollBy(direction === "down" ? 240 : -240)
             return
@@ -375,6 +444,8 @@ Popup {
             return
         }
         if (pageMedia.activate())
+            return
+        if (pageFocus.accept())
             return
         switch (browseRoot.focusedKey) {
         case "play":      browseRoot.play(); break
@@ -503,7 +574,7 @@ Popup {
 
         readonly property bool hovered: actionArea.containsMouse
         readonly property bool emphasized:
-            action.available && ((action.focused && browseRoot.padInControl)
+            action.available && ((action.focused && browseRoot.padInControl && browseRoot.actionsFocused)
                                  || (actionArea.containsMouse && browseRoot.mouseInControl))
 
         height: 50; radius: 8
@@ -514,7 +585,7 @@ Popup {
         color: action.active && !action.heart ? action.activeColor
                              : (action.emphasized ? action.hoverColor : action.restColor)
         border.width: action.emphasized || action.outlined
-                      || (action.focused && browseRoot.padInControl) ? 3 : 0
+                      || (action.focused && browseRoot.padInControl && browseRoot.actionsFocused) ? 3 : 0
         border.color: action.ringColor
         scale: action.emphasized ? 1.06 : 1.0
 
@@ -737,7 +808,7 @@ Popup {
                             // picker, then the download's progress in place.
                             ActionButton {
                                 visible: browseRoot.actions.indexOf("install") >= 0
-                                iconSource: "assets/steam.png"
+                                iconSource: browseRoot.isEpic ? "assets/epic.png" : "assets/steam.png"
                                 label: {
                                     const s = browseRoot.installStatus
                                     if (!s) return "INSTALL"
@@ -746,9 +817,9 @@ Popup {
                                     if (s.state === "downloading") return "INSTALLING " + s.percent + "%"
                                     return "STARTING…"
                                 }
-                                restColor: Theme.steamBg
-                                hoverColor: Theme.steamBgPressed
-                                ringColor: Theme.steamAccent
+                                restColor: browseRoot.isEpic ? Theme.epicBg : Theme.steamBg
+                                hoverColor: browseRoot.isEpic ? Theme.epicBgPressed : Theme.steamBgPressed
+                                ringColor: browseRoot.isEpic ? Theme.epicAccent : Theme.steamAccent
                                 // The same sweep as the game's card while it
                                 // downloads; still while paused.
                                 sweeping: browseRoot.canCancel && !browseRoot.isPaused
@@ -769,7 +840,7 @@ Popup {
                                 readonly property bool focused: browseRoot.focusedKey === "pause"
                                 readonly property bool emphasized:
                                     (pauseArea.containsMouse && browseRoot.mouseInControl)
-                                    || (pauseButton.focused && browseRoot.padInControl)
+                                    || (pauseButton.focused && browseRoot.padInControl && browseRoot.actionsFocused)
 
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: browseRoot.notInstalled && browseRoot.canCancel
@@ -819,7 +890,7 @@ Popup {
                                 readonly property bool focused: browseRoot.focusedKey === "cancel"
                                 readonly property bool emphasized:
                                     (cancelArea.containsMouse && browseRoot.mouseInControl)
-                                    || (cancelButton.focused && browseRoot.padInControl)
+                                    || (cancelButton.focused && browseRoot.padInControl && browseRoot.actionsFocused)
 
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: browseRoot.notInstalled && browseRoot.canCancel
@@ -1199,6 +1270,7 @@ Popup {
                         id: aboutSection
                         width: parent.width
                         details: browseRoot.details
+                        padFocused: pageFocus.zone === "about" && browseRoot.padInControl
                         visible: !browseRoot.loading && aboutSection.hasContent
                         opacity: browseRoot.revealAt(0)
                         transform: Translate { y: 16 * (1 - browseRoot.revealAt(0)) }
@@ -1214,13 +1286,16 @@ Popup {
                         // everything GameDetails used to.
                         row: browseRoot.fromRecommendation ? browseRoot.gameRow : null
                         visible: !browseRoot.loading && factsSection.facts.length > 0
+                        padFocused: pageFocus.zone === "facts" && browseRoot.padInControl
                         opacity: browseRoot.revealAt(1)
                         transform: Translate { y: 16 * (1 - browseRoot.revealAt(1)) }
                     }
 
                     // Trailers
                     TrailerStrip {
+                        id: trailerStrip
                         width: parent.width
+                        focusedIndex: pageFocus.zone === "trailers" ? pageFocus.trailerIndex : -1
                         trailers: pageMedia.trailers
                         mouseInControl: browseRoot.mouseInControl
                         visible: !browseRoot.loading && pageMedia.trailers.length > 0
@@ -1231,7 +1306,9 @@ Popup {
 
                     // Screenshots
                     ScreenshotStrip {
+                        id: screenshotStrip
                         width: parent.width
+                        focusedIndex: pageFocus.zone === "screenshots" ? pageFocus.shotIndex : -1
                         screenshots: pageMedia.screenshots
                         mouseInControl: browseRoot.mouseInControl
                         visible: !browseRoot.loading && pageMedia.screenshots.length > 0
@@ -1242,8 +1319,11 @@ Popup {
 
                     // Reviews
                     ReviewsSection {
+                        id: reviewsSection
                         width: parent.width
                         api: browseRoot.api
+                        mouseInControl: browseRoot.mouseInControl
+                        focusedIndex: pageFocus.zone === "reviews" ? pageFocus.reviewIndex : -1
                         details: browseRoot.details
                         reviews: browseRoot.reviews
                         // A recommendation can still have Steam reviews when

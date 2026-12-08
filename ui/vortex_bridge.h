@@ -2,24 +2,35 @@
 #define VORTEX_BRIDGE_H
 
 #include <QObject>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonObject>
 #include <QSet>
 #include <QSize>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QPointer>
+#include <memory>
+#include <mutex>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include "switch_emulators.h"
 
 namespace fs = std::filesystem;
 
 // Internal game record — holds real paths needed for launching / uninstalling.
 // Not exposed to QML directly; QML gets a QVariantMap built from this.
+struct EpicGame;
+class LibraryWatch;
+namespace legendary { class Job; class ClipboardCodeWatcher; }
+
 struct BridgeGame {
     std::string name;
-    std::string source;      // "Steam" or "Local"
+    std::string source;      // "Steam", "Epic", "Local" or "Switch"
     int         appid    = 0;
     long long   igdb_id  = 0;
     fs::path    installDir;
@@ -28,10 +39,21 @@ struct BridgeGame {
     std::string customName;  // the user's own title, "" when not renamed
     bool        isEa     = false; // a Local game the EA app launches (read_ea_install)
     bool        isRiot   = false; // a Local game the Riot Client launches (read_riot_install)
+    // source "Epic": the ids every Epic call takes (see epic_manager.h), and
+    // whether Legendary manages the install rather than the Epic Games
+    // Launcher -- which decides how it launches, updates and uninstalls.
+    std::string epicAppName;
+    std::string epicNamespace;
+    std::string epicItemId;
+    bool        epicViaLegendary = false;
     // Steam Family: the SteamID64 lending this install's licence (the
     // manifest's LastOwner, when it is not the signed-in account); 0 when the
     // game is the account's own.
     unsigned long long sharedBy = 0;
+    // source "Switch": installDir and gamePath are both the ROM file, which is
+    // what stands for the game wherever a folder would (switch_emulators.h).
+    // The title id when the ROM names one, "" when it does not.
+    std::string switchTitleId;
 };
 
 class VortexBridge : public QObject {
@@ -43,6 +65,11 @@ class VortexBridge : public QObject {
     Q_PROPERTY(int          currentMood READ currentMood NOTIFY moodChanged)
     Q_PROPERTY(QString      recommendationStatus READ recommendationStatus NOTIFY recommendationStatusChanged)
     Q_PROPERTY(QVariantList localDirectories READ localDirectories NOTIFY localDirectoriesChanged)
+    // Switch emulators set up for PLAY ({id, brand, version, exe, isDefault}),
+    // and the ROM folders their own configs list ({path, from, deep}).
+    Q_PROPERTY(QVariantList switchEmulators  READ switchEmulators  NOTIFY switchEmulatorsChanged)
+    Q_PROPERTY(QVariantList switchRomFolders READ switchRomFolders NOTIFY switchEmulatorsChanged)
+    Q_PROPERTY(bool         switchScanning   READ switchScanning   NOTIFY switchEmulatorsChanged)
     // Owned games the user hearted, and saved unowned games. Separate concepts:
     // a favourite is taste (and feeds the recommender), a wishlist entry is
     // intent to acquire (and deliberately does not).
@@ -142,17 +169,20 @@ class VortexBridge : public QObject {
 
     // ---- Owned Steam games that are not installed ------------------------
     // The Library's NOT INSTALLED toggle. Steam keeps no complete list of what
-    // an account owns on disk, so these come from the Web API, authorised by
-    // the token of a Steam session signed in through SteamLogin.qml.
+    // an account owns on disk, so these come from the Web API, read through the
+    // store's API proxy by a Steam session signed in through SteamLogin.qml.
     //
     // ownedSteamGames holds only what is NOT installed, in the same row shape
     // as gameList plus notInstalled=true, so the grid can append it as is.
     Q_PROPERTY(bool         showUninstalled READ showUninstalled NOTIFY showUninstalledChanged)
     Q_PROPERTY(QVariantList ownedSteamGames READ ownedSteamGames NOTIFY ownedSteamGamesChanged)
-    // Whether a Steam session is believed to be signed in. Persisted, so the
-    // launcher knows to ask the session for a token at startup; cleared when
-    // the session turns out to have expired.
+    // Whether the account the Steam client is on has a live session here.
+    // Sessions are kept per Steam account (m_steamSessions), so switching
+    // accounts in Steam switches this, and switching back needs no sign-in.
     Q_PROPERTY(bool         steamSignedIn    READ steamSignedIn    NOTIFY steamAccountChanged)
+    // The WebEngine profile SteamLogin.qml signs the client's account in with:
+    // the one its session already lives in, or a new one named for it.
+    Q_PROPERTY(QString      steamLoginProfileName READ steamLoginProfileName NOTIFY steamAccountChanged)
     // One line for the Library to show above the grid: why the list is empty
     // or stale. Empty when there is nothing to say.
     Q_PROPERTY(QString      steamOwnedStatus READ steamOwnedStatus NOTIFY steamAccountChanged)
@@ -225,17 +255,43 @@ class VortexBridge : public QObject {
     Q_PROPERTY(bool         browseUpcomingLoading READ browseUpcomingLoading NOTIFY browseUpcomingChanged)
     Q_PROPERTY(QString      browseUpcomingStatus  READ browseUpcomingStatus  NOTIFY browseUpcomingChanged)
 
-    // Where each launch is, by game name, for the Play button: launching from
-    // the press until the game is up, running until it exits. A name is in at
-    // most one of the two.
+    // Where each game is, by name, for the Play button: launching from the
+    // press until the game is up, running until it exits. runningGames is
+    // every library game that is running, however it was started.
+    // playRunningGames is only those started with PLAY, for what must not
+    // follow an app that is up all day (Wallpaper Engine): the edit locks and
+    // BackgroundTrim.
     Q_PROPERTY(QStringList launchingGames READ launchingGames NOTIFY launchStateChanged)
     Q_PROPERTY(QStringList runningGames   READ runningGames   NOTIFY launchStateChanged)
+    Q_PROPERTY(QStringList playRunningGames READ playRunningGames NOTIFY launchStateChanged)
 
     // Steam installs under way, keyed by appid as a string (QML map keys are
     // strings): { state, percent, done, total, bytesPerSecond, secondsLeft }.
     // state is "starting", "paused", "downloading" or "done". Drives the sweep
     // over a card; an appid that is not in here is not installing.
     Q_PROPERTY(QVariantMap steamInstalls READ steamInstalls NOTIFY steamInstallsChanged)
+
+    // ---- Epic Games Store (vortex_bridge_epic.cpp) ------------------------
+    // Installed Epic games are ordinary gameList rows with source "Epic".
+    // These are the rest: what the account owns that is not installed (the
+    // NOT INSTALLED toggle, same row shape as ownedSteamGames), the signed-in
+    // state, and installs/updates under way through Legendary, keyed by app
+    // name: { state, percent, done, total, bytesPerSecond, secondsLeft, kind }
+    // with state "starting", "downloading", "paused" or "done".
+    Q_PROPERTY(QVariantList ownedEpicGames READ ownedEpicGames NOTIFY ownedEpicGamesChanged)
+    Q_PROPERTY(bool         epicSignedIn   READ epicSignedIn   NOTIFY epicAccountChanged)
+    Q_PROPERTY(QString      epicAccount    READ epicAccount    NOTIFY epicAccountChanged)
+    // Why the owned Epic list is missing or stale, "" when it is fine.
+    Q_PROPERTY(QString      epicOwnedStatus READ epicOwnedStatus NOTIFY epicAccountChanged)
+    // Legendary is bundled: sign-in, installs and updates can work at all.
+    Q_PROPERTY(bool         legendaryAvailable READ legendaryAvailable CONSTANT)
+    Q_PROPERTY(QVariantMap  epicInstalls   READ epicInstalls   NOTIFY epicInstallsChanged)
+    // App name -> available version, for installed games with an update.
+    Q_PROPERTY(QVariantMap  epicUpdates    READ epicUpdates    NOTIFY epicUpdatesChanged)
+    // Games the Epic Games Launcher installed that Legendary could take over
+    // ({appName, name}): offered once signed in, so they update and uninstall
+    // from Vortex too.
+    Q_PROPERTY(QVariantList epicImportable READ epicImportable NOTIFY epicImportableChanged)
 
     // Steam Family members as SteamID64 (string) -> persona name, "" when the
     // name lookup failed. Rows that are family shared carry familyShared and
@@ -253,9 +309,18 @@ public:
 
     QVariantList gameList()    const { return m_gameList;    }
     QVariantMap  steamInstalls() const { return m_steamInstalls; }
+    QVariantList ownedEpicGames() const { return m_ownedEpicGames; }
+    bool         epicSignedIn()   const { return m_epicSignedIn; }
+    QString      epicAccount()    const { return m_epicAccount; }
+    QString      epicOwnedStatus() const;
+    bool         legendaryAvailable() const;
+    QVariantMap  epicInstalls()   const { return m_epicInstalls; }
+    QVariantMap  epicUpdates()    const { return m_epicUpdates; }
+    QVariantList epicImportable() const { return m_epicImportable; }
     QVariantMap  familyMembers() const { return m_familyMembers; }
-    QStringList  launchingGames() const { return m_launchingGames; }
-    QStringList  runningGames()   const { return m_runningGames;   }
+    QStringList  launchingGames() const { return currentNames(m_launchingGames); }
+    QStringList  runningGames()   const;
+    QStringList  playRunningGames() const { return currentNames(m_playRunning); }
     QVariantList recommendationList() const { return m_recommendationList; }
     QVariantList favoriteGames() const;
     // The saved entries only. m_wishlist also holds rows whose entry has been
@@ -288,7 +353,8 @@ public:
     bool         showUninstalled() const { return m_showUninstalled; }
     QVariantList ownedSteamGames() const { return m_ownedSteamGames; }
     bool         reduceMotion() const;
-    bool         steamSignedIn()   const { return m_steamSignedIn; }
+    bool         steamSignedIn()   const;
+    QString      steamLoginProfileName() const;
     QString      steamOwnedStatus() const;
     QString      recommendationStatus() const { return m_recommendationStatus; }
 
@@ -365,6 +431,23 @@ public:
 
     // Configured local game folders, as plain path strings for the settings panel.
     QVariantList localDirectories() const;
+    QVariantList switchEmulators() const;
+    QVariantList switchRomFolders() const;
+    bool         switchScanning() const { return m_switchScanning; }
+
+    // Looks through a folder (and four levels below it) for Switch emulators,
+    // keeping the newest of each, off the UI thread. Answers through
+    // switchScanFinished(), then rescans the library.
+    Q_INVOKABLE void    scanSwitchEmulators(QString folderUrl);
+    // One emulator picked by hand. Returns "" when added, else why not.
+    Q_INVOKABLE QString addSwitchEmulator(QString exeUrl);
+    Q_INVOKABLE void    removeSwitchEmulator(QString id);
+    Q_INVOKABLE void    setDefaultSwitchEmulator(QString id);
+    // The emulator one Switch game (by its installDir, the ROM) starts in;
+    // "" goes back to the default.
+    Q_INVOKABLE void    setGameSwitchEmulator(QString installDir, QString id);
+    // That game's own choice, "" when it follows the default.
+    Q_INVOKABLE QString gameSwitchEmulator(QString installDir) const;
 
     // Called by the QML mood picker on startup; triggers a full scan.
     Q_INVOKABLE void   initialize(int mood);
@@ -431,16 +514,20 @@ public:
     // fresh owned-games list when signed in to Steam.
     Q_INVOKABLE void   setShowUninstalled(bool enabled);
 
-    // Hands over the Web API token SteamLogin.qml read from the signed-in
-    // store session, and fetches the owned list with it in the background.
-    // Empty means the session has none -- signed out, or expired. The token is
-    // held in memory for this one fetch and never written anywhere.
-    Q_INVOKABLE void   setSteamWebToken(QString token);
+    // What SteamLogin.qml read from the store session in `profile`: the
+    // SteamID64 it is signed in as ("" when it is signed out or expired), and
+    // `data` = { owned: { ok, games | error }, family: { ok, inGroup, apps |
+    // error } }, read through the store's own API proxy with the session's
+    // cookies. No token crosses into C++.
+    Q_INVOKABLE void   setSteamPageResult(QString steamId, QVariantMap data, QObject *profile);
 
-    // Forgets the Steam session: clears the cookies of `profile` (the
-    // WebEngineProfile SteamLogin.qml signs in with), the signed-in flag and
-    // the cached owned list.
+    // Forgets the session of the account the Steam client is on: clears the
+    // cookies of `profile` (its WebEngineProfile), its entry and its cached
+    // owned list. Other accounts' sessions stay.
     Q_INVOKABLE void   signOutSteam(QObject *profile);
+
+    // A line from SteamLogin.qml for vortex.log (hosts only, never cookies or tokens).
+    Q_INVOKABLE void   logSteam(QString message);
 
     // Opens Steam's install dialog for an owned game, then follows the
     // download once the player confirms there, and rescans when it is done.
@@ -465,6 +552,43 @@ public:
     // there. The card's button flips at once; Steam is told off the UI thread.
     Q_INVOKABLE void   pauseSteamInstall(int appid);
     Q_INVOKABLE void   resumeSteamInstall(int appid);
+
+    // ---- Epic (vortex_bridge_epic.cpp) -------------------------------------
+    // One line in vortex.log from the UI side: popup states, button presses.
+    // category is an Epic one ("EpicAuth", "EpicInstall" ...).
+    Q_INVOKABLE void   logEpic(QString category, QString message);
+    // The authorizationCode EpicLogin.qml read from Epic's redirect page, or
+    // "" when the popup's session had none (signed out, expired). Handed to
+    // `legendary auth --code` off the UI thread; never logged.
+    Q_INVOKABLE void   setEpicAuthCode(QString code);
+    // While on, a code Epic's redirect page put on the clipboard -- the page
+    // copied whole, or just the code -- signs in by itself, then the
+    // clipboard is cleared of it. Only while EpicLogin.qml waits for the
+    // browser; only changes after it was switched on count.
+    Q_INVOKABLE void   watchClipboardForEpicCode(bool on);
+    // Signs out: Legendary forgets its session, the popup profile's cookies
+    // go, and the owned list is cleared.
+    Q_INVOKABLE void   signOutEpic(QObject *profile);
+    // Fetches the owned list again when signed in; at most every ten minutes
+    // unless force.
+    Q_INVOKABLE void   requestOwnedEpicRefresh(bool force = false);
+    // Drives Epic games can go on, for InstallPicker; answers epicDrivesReady.
+    Q_INVOKABLE void   requestEpicDrives();
+    // Installs an owned game into basePath (a "<drive>:/Epic Games" folder)
+    // through Legendary, following its progress in epicInstalls.
+    Q_INVOKABLE void   installEpicGameTo(QString appName, QString basePath);
+    // The Epic Games Launcher's own install dialog, for when Legendary is not
+    // bundled or the game is one only the launcher can install.
+    Q_INVOKABLE void   installEpicGameViaLauncher(QString appName);
+    Q_INVOKABLE void   pauseEpicInstall(QString appName);
+    Q_INVOKABLE void   resumeEpicInstall(QString appName);
+    // Stops the download and deletes what it had written.
+    Q_INVOKABLE void   cancelEpicInstall(QString appName);
+    Q_INVOKABLE void   updateEpicGame(QString appName);
+    // legendary import for every game in epicImportable.
+    Q_INVOKABLE void   importEpicLauncherGames();
+    // The game's store page, in the Epic launcher or on the web.
+    Q_INVOKABLE void   openEpicStorePage(QString appName);
 
     // Where to play a Steam trailer from to land at positionMs -- {url,
     // offsetMs, durationMs} -- since the player cannot seek one in place (see
@@ -501,9 +625,9 @@ public:
     // Takes the origin explicitly rather than defaulting it: Q_INVOKABLE default
     // parameters are unreliable across moc versions.
     Q_INVOKABLE void   launchGameFrom(QString name, QString origin);
-    // Closes a running game: asks its windows to close, then terminates what
-    // is left a few seconds later. The launch thread sees it exit and records
-    // the session as usual.
+    // Closes a running game, however it was started: asks its windows to
+    // close, then terminates what is left a few seconds later. Whoever is
+    // timing it sees it exit and records the session as usual.
     Q_INVOKABLE void   quitGame(QString name);
     Q_INVOKABLE void   logRecommendationClick(QString name, int rank);
     Q_INVOKABLE void   uninstallGame(QString name);
@@ -675,10 +799,15 @@ signals:
     void showUninstalledChanged();
     void ownedSteamGamesChanged();
     void steamAccountChanged();
-    // Asks SteamLogin.qml for a token; it answers through setSteamWebToken().
-    void steamTokenWanted();
+    // Asks SteamLogin.qml to read the library through the session in the
+    // WebEngine profile `profileName`; it answers through setSteamPageResult().
+    void steamTokenWanted(QString profileName);
     void recommendationStatusChanged();
     void localDirectoriesChanged();
+    void switchEmulatorsChanged();
+    void switchScanFinished(QString message);
+    // PLAY on a Switch game with no emulator to start it in.
+    void switchEmulatorMissing(QString name);
     void directoryRemoved(QString folder, int gamesRemoved, int artworkDeleted);
     void credentialsChanged();
     // Per-key outcome of validateCredentials(): igdbOk, igdbDetail,
@@ -708,6 +837,18 @@ signals:
     void familyChanged();
     // rows: { folderIndex, path, drive, label, freeBytes, totalBytes, isDefault }
     void steamLibrariesReady(QVariantList libraries, bool clientRoute);
+    // Epic
+    void ownedEpicGamesChanged();
+    void epicAccountChanged();
+    void epicInstallsChanged();
+    void epicUpdatesChanged();
+    void epicImportableChanged();
+    // EpicLogin.qml should read a fresh authorizationCode from its session.
+    void epicCodeWanted();
+    // The clipboard watcher took a code and is signing in with it.
+    void epicClipboardCodeTaken();
+    // { drive, label, path, freeBytes, isDefault } rows.
+    void epicDrivesReady(QVariantList drives);
     // An install could not be started at all; `message` is for the player.
     void steamInstallFailed(int appid, QString message);
     // A walk requestInstallSize() started has finished. bytes is -1 when the
@@ -826,11 +967,134 @@ private:
     // Riot installs handed to the Riot Client's uninstall; see
     // watchRiotUninstall(). Keyed by the lowercased install folder.
     QSet<QString>           m_pendingRiotUninstalls;
-    void watchRiotUninstall(const fs::path &installDir);
-    // Main thread only; the launch thread posts its changes over.
+    // store names the app doing the removal, for the log line.
+    void watchRiotUninstall(const fs::path &installDir,
+                            const std::string &store = "Riot Client");
+
+    // ---- Epic (vortex_bridge_epic.cpp) -------------------------------------
+    // What a scan lists as Epic: the Epic Games Launcher's manifests plus
+    // Legendary's installed.json, one row per app name (Legendary's wins).
+    std::vector<EpicGame> collectEpicInstalls() const;
+    static EpicGame epicGameOf(const BridgeGame &bg);
+    // `legendary launch`; true once Legendary has started the game.
+    bool legendaryLaunch(const EpicGame &game);
+    void uninstallEpicGame(const BridgeGame &bg);
+    void initEpic();                 // constructor: cache, pending installs
+    // The end of every sign-in by code: flags, settings, the owned list.
+    void finishEpicSignIn(bool ok, const QString &account, const QString &error);
+    void loadOwnedEpicCache();
+    void saveOwnedEpicCache() const;
+    void rebuildOwnedEpicGames();
+    void fetchOwnedEpicGames();      // `legendary list`, off the UI thread
+    void checkEpicUpdates();         // `list-installed --check-updates`
+    void refreshEpicImportable();
+    // Epic's own lifetime playtime per game, imported once as each installed
+    // game's starting playtime (as Steam's is) and shown on owned rows.
+    void importEpicPlaytime();
+    void startEpicJob(int kind, const QString &appName, const QString &title,
+                      const QString &basePath, double percentBase);
+    void onEpicJobProgress(const QString &appName);
+    void onEpicJobFinished(const QString &appName, bool ok, bool stopped,
+                           const QString &message);
+    void setEpicInstallRow(const QString &appName, const QVariantMap &row);
+    void saveEpicPending() const;
+    void loadEpicPending();
+    QString epicTitleFor(const QString &appName) const;
+    QVariantMap ownedEpicEntry(const QString &appName) const;
+
+    QVariantList m_ownedEpicAll;     // the whole owned list, as cached
+    QVariantList m_ownedEpicGames;   // the part that is not installed
+    bool         m_epicSignedIn = false;
+    QString      m_epicAccount;
+    QString      m_epicOwnedError;
+    bool         m_epicOwnedInFlight = false;
+    bool         m_epicCodeAsked = false;   // one re-auth per failure
+    legendary::ClipboardCodeWatcher *m_epicClipboard = nullptr;   // created on first use
+    QElapsedTimer m_epicOwnedClock;
+    QVariantMap  m_epicInstalls;
+    QVariantMap  m_epicUpdates;
+    QVariantList m_epicImportable;
+    QHash<QString, qint64> m_epicPlaytime;   // app name -> seconds, from Epic
+    bool         m_epicPlaytimeInFlight = false;
+    QElapsedTimer m_epicPlaytimeClock;
+    bool         m_epicUpdateCheckInFlight = false;
+    QElapsedTimer m_epicUpdateClock;
+    // Legendary allows one process at a time on its installed.json; every
+    // short call waits its turn on this.
+    std::shared_ptr<std::mutex> m_legendaryMutex = std::make_shared<std::mutex>();
+    struct EpicPending {
+        int     kind = 0;            // legendary::Job::Kind
+        QString title;
+        QString basePath;
+        double  percent = 0;         // overall, when it was last running
+        double  percentBase = 0;     // overall % at the start of this run
+        bool    paused = false;
+        QStringList foldersBefore;   // basePath's folders before it started
+        // Added to every run of this job: the shared-memory fix, once
+        // Legendary has said the game needs it. Saved, so a resume uses it.
+        QStringList extraArgs;
+        int     lastLoggedDecile = -1;
+        QList<QPair<qint64, double>> rateSamples; // (ms, MiB downloaded)
+    };
+    QHash<QString, EpicPending> m_epicPending;            // by app name
+    QHash<QString, QPointer<legendary::Job>> m_epicJobs;  // running ones
+    // Main thread only; the launch thread and the watch post their changes over.
     QStringList             m_launchingGames;
-    QStringList             m_runningGames;
+    QStringList             m_playRunning;    // started with PLAY
+    QStringList             m_watchRunning;   // timed by m_watch, by name
+    QSet<QString>           m_watchDirs;      // and by lowercase install folder
     void setLaunchState(const QString &name, bool launching, bool running);
+    QHash<QString, QString> m_launchDirs;     // launched name -> install folder
+    // switch_emulators.txt. Main thread only; a launch takes a copy of the
+    // emulator it starts.
+    SwitchSettings m_switch;
+    bool m_switchScanning = false;
+    void saveSwitchSettings();
+    // Lowercase install folder -> the key a running PLAY records under, and the
+    // keys a scan has replaced since. See followPlayKeys().
+    QHash<QString, QString> m_playKeys;
+    QHash<QString, QString> m_keyMoves;
+    void followPlayKeys();
+    QStringList currentNames(const QStringList &launched) const;
+    // Names the folders in m_watchDirs from the library as it is now.
+    void updateWatchRunning();
+
+    // Times games started outside Vortex. Shared with the launch threads,
+    // which outlive the bridge when Vortex closes mid-game.
+    std::shared_ptr<LibraryWatch> m_watch;
+    // m_internalGames carries final playtime keys: false from a scan's first
+    // pass until it has resolved them.
+    bool                    m_libraryResolved = false;
+    // tray_watchlist.txt, which both watchers read, from the library as it is.
+    void updateWatchlist();
+
+    // Sessions that reached the stats file since the last refresh.
+    class QTimer           *m_recordedTimer = nullptr;
+    QSet<QString>           m_recordedKeys;
+    bool                    m_recordedByPlay = false;
+    QDateTime               m_recordedSince;       // when the first of them arrived
+    void queueRecordedRefresh(const QStringList &keys, bool fromPlay);
+    void applyRecordedSessions();
+    // Rebuilds those rows in place (all of them for an empty set), which keeps
+    // the grid's scroll position where refreshGameList() would lose it.
+    void refreshPlayedRows(const QSet<QString> &keys);
+
+    // What a play-data sync is for; combined when several wait on one.
+    enum PlaySync {
+        SyncIfMaterial = 0,   // re-rank only on MATERIAL=1
+        SyncAlwaysRank = 1,
+        SyncSession    = 2,   // a session was just recorded
+        SyncFromPlay   = 4,   // and it came from a PLAY
+    };
+    bool                    m_syncRunning = false;
+    int                     m_syncQueued = -1;     // PlaySync bits, -1 for none
+    // The sessions a queued sync is to judge, merged like the bits.
+    QSet<QString>           m_syncQueuedJudge;
+    QDateTime               m_syncQueuedSince;
+    // judgeKeys/judgeSince name the sessions just recorded, which the script
+    // reports on (SESSION=) whether or not this run is the one inserting them.
+    void syncPlayData(int flags, const QSet<QString> &judgeKeys = {},
+                      const QDateTime &judgeSince = {});
     bool                    m_recommendationQueued = false;  // coalesced by the debounce timer
     // "Loading recommendations..." is shown for the first run after boot only;
     // later refreshes keep whatever the header already says.
@@ -863,8 +1127,7 @@ private:
     // Writes the Run value (or removes it) to match m_runInTray && m_startWithWindows.
     void        applyStartWithWindows() const;
     // installed_games.txt, the analytics sync, then a re-rank, off the UI
-    // thread: what a session recorded outside launchGameFrom() needs before the
-    // recommender can see it.
+    // thread, for playtime changed by hand.
     void        resyncPlayData();
     bool                    m_trailersStartMuted = false;
     int                     m_trailerQuality = 0;      // 0 = Auto
@@ -874,7 +1137,26 @@ private:
 
     // ---- Owned Steam games ------------------------------------------------
     bool                    m_showUninstalled = false;
-    bool                    m_steamSignedIn   = false;
+    // One Steam store session per account: SteamID64 (string) ->
+    // { profile: WebEngine storage name, state: "ok" | "expired" }. Persisted.
+    QJsonObject             m_steamSessions;
+    // The single profile ("VortexSteam") from before sessions were kept per
+    // account. Its account is unknown until a read through it says; then
+    // it joins m_steamSessions. "" once settled.
+    QString                 m_steamLegacyProfile;
+    bool                    m_steamLegacyAsked = false;
+    // The account the Steam client is on (steam_current_steamid()), and the
+    // value one poll ago, so a switch only counts once it has held.
+    unsigned long long      m_steamActiveId = 0;
+    unsigned long long      m_steamActiveCandidate = 0;
+    class QTimer           *m_steamAccountTimer = nullptr;
+    // A sign-in landed on a different account than the client's.
+    bool                    m_steamWrongAccount = false;
+    QElapsedTimer           m_steamAskClock;      // since the last ask
+    QJsonObject activeSteamSession() const;
+    void        pollSteamAccount();
+    void        applySteamAccount(unsigned long long id);
+    void        loadSteamCachesFor(unsigned long long id);
     // Everything the account owns, as GetOwnedGames last answered: appid,
     // name, playtimeMinutes, lastPlayed. Cached on disk so the list shows at
     // startup and offline; rebuildOwnedSteamGames() narrows it to what is not
@@ -886,16 +1168,18 @@ private:
     // m_ownedSteamAll, cached beside it as steam_family_cache.json.
     QVariantList            m_familySteamAll;
     QVariantMap             m_familyMembers;
-    fs::path    familySteamCachePath() const;
-    void        saveFamilySteamCache() const;
-    bool                    m_ownedFetchInFlight = false;
+    // Per account (steam_family_cache_<id>.json); 0 is the file from before
+    // caches were kept per account.
+    fs::path    familySteamCachePath(unsigned long long id) const;
+    void        saveFamilySteamCache(unsigned long long id, const QVariantList &apps,
+                                     const QVariantMap &members) const;
     QString                 m_ownedFetchError;    // last fetch's failure, "" when fine
     QElapsedTimer           m_ownedFetchClock;    // since the last successful fetch
     void        requestOwnedSteamRefresh(bool force);
     void        rebuildOwnedSteamGames();
     void        loadOwnedSteamCache();
-    void        saveOwnedSteamCache() const;
-    fs::path    ownedSteamCachePath() const;
+    void        saveOwnedSteamCache(unsigned long long id, const QVariantList &list) const;
+    fs::path    ownedSteamCachePath(unsigned long long id) const;
 
     // Covers that replaced a missing library_600x900.jpg, by appid:
     // { cover, at, fromSgdb }. On disk as owned_steam_art.json so the chain

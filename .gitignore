@@ -144,12 +144,26 @@ Images/
 /owned_steam_art.json
 /details_cache.json
 /steam_family_cache.json
+# The Epic account's owned games (see ui/vortex_bridge_epic.cpp), and the raw
+# output of every Legendary install, update and import.
+/epic_owned_cache.json
+/logs/
+# Legendary is fetched, not committed: scripts/fetch_legendary.ps1 downloads
+# the pinned build and checks its SHA-256. LICENSE and VERSION.txt stay.
+/tools/legendary/legendary.exe
+/tools/legendary/*.download
 /cover_http_cache/
-# VortexTray.exe's state (see source/tray_main.cpp).
+# The playtime watchers' state (see GameWatcher in source/game_manager.h).
 /tray_watchlist.txt
+/tray_watchlist.txt.tmp
 /tray_sessions.txt
+/tray_sessions.txt.tmp
+/playtime_stats.txt.tmp
 /outside_games.txt
 /unassigned_sessions.txt
+# Detected Switch emulators and their game folders (see source/switch_emulators.h).
+/switch_emulators.txt
+/switch_emulators.txt.tmp
 
 # =========================
 # User-specific CMake configuration

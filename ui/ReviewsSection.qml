@@ -14,6 +14,18 @@ Column {
     // The bridge's browseReviews map.
     property var reviews: ({})
     property int maxCardWidth: 1100
+    // Hover only lights a card while the mouse, not the pad, is in control.
+    property bool mouseInControl: true
+    // The review the controller is on, or -1; the page steps it with up and
+    // down and A expands it.
+    property int focusedIndex: -1
+
+    readonly property int count: reviewRepeater.count
+    function cardAt(index) { return reviewRepeater.itemAt(index) }
+    function toggle(index) {
+        const card = reviewRepeater.itemAt(index)
+        if (card) card.expanded = !card.expanded
+    }
 
     spacing: 14
 
@@ -51,6 +63,7 @@ Column {
     }
 
     Repeater {
+        id: reviewRepeater
         model: (reviewsSection.reviews && reviewsSection.reviews.reviews) || []
         delegate: Rectangle {
             id: reviewCard
@@ -58,7 +71,11 @@ Column {
             required property int index
             property bool expanded: false
 
-            readonly property bool hovered: cardHover.hovered
+            readonly property bool padFocused:
+                reviewCard.index === reviewsSection.focusedIndex && !reviewsSection.mouseInControl
+            readonly property bool hovered:
+                (cardHover.hovered && reviewsSection.mouseInControl) || reviewCard.padFocused
+            onHoveredChanged: if (reviewCard.hovered) sheenSweep.restart()
             // Green for a recommendation, red for a pan: the backlight, the
             // edge and the halo all take this one colour.
             readonly property color glow: modelData.votedUp ? Theme.reviewUp : Theme.reviewDown
@@ -79,8 +96,8 @@ Column {
             height: reviewColumn.implicitHeight + 32
             radius: 12
             color: Qt.tint(Theme.bgSurface, Qt.alpha(glow, 0.05))
-            border.width: 1
-            border.color: Qt.alpha(glow, hovered ? 0.75 : 0.4)
+            border.width: reviewCard.padFocused ? 3 : 1
+            border.color: reviewCard.padFocused ? Theme.focusRing : Qt.alpha(glow, hovered ? 0.75 : 0.4)
             Behavior on border.color { ColorAnimation { duration: 220 } }
 
             opacity: 0
@@ -112,7 +129,6 @@ Column {
 
             HoverHandler {
                 id: cardHover
-                onHoveredChanged: if (hovered) sheenSweep.restart()
             }
 
             NumberAnimation {

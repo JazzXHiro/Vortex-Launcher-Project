@@ -12,10 +12,32 @@ Item {
     id: page
 
     property var api: vortexApi
+
+    // False while another tab shows: the covers are let go then, and come
+    // back from their thumbnails on return.
+    property bool current: true
+    // Set by the background trim (background_trim.h) while the launcher is
+    // minimised or a game has the screen.
+    property bool backgrounded: false
+
+    // Same as coverThumb() in main.qml.
+    function coverThumb(url) {
+        if (!page.current || page.backgrounded)
+            return ""
+        const text = String(url || "")
+        if (typeof coverThumbs === "undefined" || !coverThumbs
+                || !/^(file|https?):/i.test(text))
+            return text
+        return "image://coverthumb/" + encodeURIComponent(text)
+    }
+
     // Mirrors root.igdbConfigured; credentialStatus() is not bindable.
     property bool igdbConfigured: false
     property bool padActive: false
     property bool padInControl: false
+    // A controller is plugged in, whoever moved last; the search box's Y
+    // shows on that.
+    property bool padConnected: false
     // main.qml's glowStage, which the cards' hover glows are drawn on.
     property Item glowStage: null
     // The results grid's card size, from main.qml's size slider. The rails
@@ -79,6 +101,10 @@ Item {
 
     function focusSearch() {
         searchBox.focusField()
+    }
+    readonly property bool searchEditing: searchBox.editing
+    function releaseSearch() {
+        searchBox.release()
     }
 
     readonly property string query: searchBox.text.trim()
@@ -175,6 +201,8 @@ Item {
             height: 48
             fontSize: 16
             placeholderText: "Search any game on IGDB"
+            padButton: "Y"
+            padShown: page.padConnected
             enabled: page.igdbConfigured
             onTextChanged: debounce.restart()
             onAccepted: page.runSearch()
@@ -421,14 +449,16 @@ Item {
                     layer.smooth: true
                     layer.effect: RoundedCorners { radius: resultCard.radius }
 
-                    Image {
+                    CoverImage {
                         id: resultCover
                         anchors.fill: parent
-                        source: resultDelegate.modelData.coverUrl || ""
-                        asynchronous: true
+                        // Through the thumbnail provider (see coverThumb() in
+                        // main.qml), at the card's size: decoding every result at
+                        // full resolution cost several MB a card and the time to
+                        // match. Fades in on first appearance (CoverImage.qml).
+                        source: page.coverThumb(resultDelegate.modelData.coverUrl)
                         fillMode: Image.PreserveAspectCrop
-                        opacity: status === Image.Ready ? 1.0 : 0.0
-                        Behavior on opacity { NumberAnimation { duration: 250 } }
+                        sourceSize: Qt.size(resultCard.width, resultCard.height)
                     }
 
                     Text {

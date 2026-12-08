@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Effects
 import Vortex
 
-// The "Launching <game>" notice in the bottom-right corner: a translucent pill
+// The "Launching <game>" notice in the bottom-right corner: a translucent rounded card
 // with the game's cover on the left, its name beside it, and the rolling cat
-// (assets/launch_cat.png) perched on top of the pill above the cover.
+// (assets/launch_cat.png) perched on top of the card above the cover.
 //
 // It watches the bridge's launchingGames rather than being told about each
 // launch, so every way of starting a game -- the card's PLAY, the details
@@ -13,7 +13,7 @@ import Vortex
 //
 // A Popup, not a plain Item, so it draws above the details pages, which are
 // Popups themselves and would otherwise cover it. It is the card's size only:
-// the cat hangs outside its bounds, so the empty corner above the pill never
+// the cat hangs outside its bounds, so the empty corner above the card never
 // swallows a click meant for whatever is underneath.
 Popup {
     id: toast
@@ -29,7 +29,7 @@ Popup {
 
     readonly property int edgeMargin: 28
     readonly property int catSize: 88
-    // How far the cat's feet sink into the pill's top edge, so it sits on it
+    // How far the cat's feet sink into the card's top edge, so it sits on it
     // rather than floating just above.
     readonly property int catOverlap: 12
 
@@ -120,10 +120,10 @@ Popup {
     contentItem: Item {
         transform: Translate { x: toast.slide }
 
-        // Soft shadow so the pill lifts off whatever is behind it.
+        // Soft shadow so the card lifts off whatever is behind it.
         MultiEffect {
-            source: pill
-            anchors.fill: pill
+            source: card
+            anchors.fill: card
             shadowEnabled: true
             shadowColor: "#000000"
             shadowOpacity: 0.55
@@ -133,9 +133,9 @@ Popup {
         }
 
         Rectangle {
-            id: pill
+            id: card
             anchors.fill: parent
-            radius: height / 2
+            radius: 18
             // A dark base under the white wash keeps white text readable even
             // over a bright cover in the grid behind it; the wash is what
             // makes it read as translucent white glass.
@@ -152,7 +152,8 @@ Popup {
             // Cover art, a 2:3 portrait like the cards.
             Rectangle {
                 id: coverFrame
-                x: 28
+                // Inset from the left edge as far as from the top and bottom.
+                x: (parent.height - height) / 2
                 anchors.verticalCenter: parent.verticalCenter
                 height: 76
                 width: Math.round(height * 2 / 3)
@@ -194,8 +195,7 @@ Popup {
                 anchors.left: coverFrame.right
                 anchors.leftMargin: 18
                 anchors.right: parent.right
-                // The pill's round end: keep the text clear of the curve.
-                anchors.rightMargin: 34
+                anchors.rightMargin: 20
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
 
@@ -240,7 +240,7 @@ Popup {
             }
         }
 
-        // The cat, sitting on the pill's top edge above the cover. Outside the
+        // The cat, sitting on the card's top edge above the cover. Outside the
         // popup's bounds on purpose -- see the note at the top.
         AnimatedSprite {
             id: cat

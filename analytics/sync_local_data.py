@@ -458,6 +458,7 @@ def collect_games_and_sessions():
 
                 sessions.append({
                     "session_id": session_uuid(game_key, start_dt, end_dt, duration),
+                    "key": game_key,
                     "game_id": gid,
                     "duration": duration,
                     "idle": idle,
@@ -505,7 +506,19 @@ def is_material(cur, user_id, added_sessions):
     return False
 
 
-def sync_data():
+def judged_sessions(sessions, judge_keys, judge_since):
+    """The sessions the launcher asked about: those of these game keys that
+    ended at or after judge_since. Picked from the log rather than from what
+    this run inserted, because another sync -- the library scan's -- may have
+    taken them in first, and they still happened."""
+    if not judge_keys:
+        return []
+    return [s for s in sessions
+            if s["key"] in judge_keys
+            and (judge_since is None or s["end"] >= judge_since)]
+
+
+def sync_data(judge_keys=None, judge_since=None):
     games, sessions = collect_games_and_sessions()
 
     conn = get_connection()
@@ -787,6 +800,12 @@ def sync_data():
     # is_material() only ever sees additions.
     material = is_material(cur, user_id, added) or retracted > 0
 
+    # The session the launcher just recorded, judged by the same bands whether
+    # this run inserted it or an earlier one did. MATERIAL alone cannot say: it
+    # is 0 both for a session too short to count and for one already synced.
+    judged = judged_sessions(sessions, judge_keys, judge_since)
+    session_counts = is_material(cur, user_id, judged) if judged else None
+
     events = ingest_feedback_events(cur, user_id)
 
     conn.commit()
@@ -794,6 +813,10 @@ def sync_data():
     conn.close()
 
     print(f"Synced {len(games)} games, {len(sessions)} sessions, {events} feedback events.")
+    # Only when asked with --judge-key and a session matched; the launcher
+    # falls back to MATERIAL without it.
+    if session_counts is not None:
+        print(f"SESSION={1 if session_counts else 0}")
     # Read by the launcher to decide whether re-running the recommender could
     # possibly change anything. Keep this the last line and the format stable.
     print(f"MATERIAL={1 if material else 0}")
@@ -846,5 +869,20 @@ def ingest_feedback_events(cur, user_id):
     return inserted
 
 
+def parse_args(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--judge-key", action="append", default=[],
+                        help="game key of a session just recorded (repeatable)")
+    parser.add_argument("--judge-since",
+                        help="local time 'YYYY-MM-DD HH:MM:SS'; only sessions of "
+                             "the judged keys that ended at or after it")
+    args = parser.parse_args(argv)
+    since = None
+    if args.judge_since:
+        since = datetime.strptime(args.judge_since, "%Y-%m-%d %H:%M:%S")
+    return set(args.judge_key), since
+
+
 if __name__ == "__main__":
-    sync_data()
+    sync_data(*parse_args())

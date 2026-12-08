@@ -48,6 +48,15 @@ constexpr int kRescanIntervalMs = 2000;
 constexpr int kRepeatDelayMs    = 400;
 constexpr int kRepeatIntervalMs = 110;
 
+// The right stick drives sliders and scrolling, where a quicker, finer repeat
+// reads as continuous movement rather than as steps.
+constexpr int kAdjustDelayMs    = 250;
+constexpr int kAdjustIntervalMs = 60;
+
+// How long Start has to be held to bring up the controller hints. A shorter
+// press is the settings panel, so that one waits for the release.
+constexpr int kHintsHoldMs = 3000;
+
 // Stick thresholds against the ±32767 range. The release value is lower than
 // the press value on purpose: without that hysteresis a stick resting just
 // around the deadzone edge fires a stream of navigation events.
@@ -97,13 +106,22 @@ protected:
 signals:
     // "left" / "right" / "up" / "down" — left thumbstick or D-pad, with repeat.
     void navigate(const QString &direction);
+    // Same four names, from the right stick, with its own quicker repeat:
+    // sliders and scrolling rather than moving the selection.
+    void adjust(const QString &direction);
     void accept();                 // A
     void cancel();                 // B
-    void filterPrevious();         // LT
-    void filterNext();             // RT
-    void toggleRecommendations();  // Back / Select
-    void options();                // R3 — the focused card's overflow menu
     void play();                   // X — start the focused card's game
+    void search();                 // Y — the search box
+    void quickMenu();              // LB + Y — the details page's folder button
+    void toggleNotInstalled();     // LB + X — the NOT INSTALLED switch
+    void filterPrevious();         // LB, on release when it chorded nothing
+    void filterNext();             // RB
+    void showHints();              // Start held for kHintsHoldMs — the hints
+    void tabPrevious();            // LT
+    void tabNext();                // RT
+    void settings();               // Start, released before the hold counts
+    void options();                // R3 — the focused card's overflow menu
     void connectedChanged();
     void padInControlChanged();
 
@@ -120,6 +138,21 @@ private:
     // Direction currently held, and when it should fire again.
     QString m_heldDirection;
     qint64  m_nextRepeatMs = 0;
+
+    // The same for the right stick.
+    QString m_heldAdjust;
+    qint64  m_nextAdjustMs = 0;
+
+    // LB is both a button and a modifier: X and Y pressed while it is held
+    // mean something else, so its own action waits for the release and is
+    // dropped if it chorded anything.
+    bool    m_shoulderChorded = false;
+
+    // Start is a tap (settings, on release) or a hold (the hints, once the
+    // hold reaches kHintsHoldMs). Set once the hold has fired, or the press
+    // is otherwise spent, so the release then does nothing.
+    qint64  m_startDownMs = 0;
+    bool    m_startSpent = true;
 
     // Who is driving, plus where the mouse sat when the pad took over, so a
     // nudge can be told apart from Qt re-reporting the same position.
@@ -228,6 +261,9 @@ bool ControllerSupport::eventFilter(QObject *watched, QEvent *event) {
 // focus, so a direction held at that moment does not resume repeating later.
 void ControllerSupport::releaseAllInput() {
     m_heldDirection.clear();
+    m_heldAdjust.clear();
+    m_shoulderChorded = true;   // a release after focus returns is not a tap
+    m_startSpent = true;
 #ifdef Q_OS_WIN
     m_prevButtons      = 0;
     m_leftTriggerHeld  = false;
@@ -326,28 +362,80 @@ void ControllerSupport::poll() {
         emit navigate(direction);
     }
 
+    // ── Right stick: the same shape, its own repeat ──────────────────────────
+    const QString adjustDir = stickDirection(pad.sThumbRX, pad.sThumbRY,
+                                             !m_heldAdjust.isEmpty());
+    if (adjustDir.isEmpty()) {
+        m_heldAdjust.clear();
+    } else if (adjustDir != m_heldAdjust) {
+        m_heldAdjust   = adjustDir;
+        m_nextAdjustMs = now + kAdjustDelayMs;
+        acted = true;
+        emit adjust(adjustDir);
+    } else if (now >= m_nextAdjustMs) {
+        m_nextAdjustMs = now + kAdjustIntervalMs;
+        acted = true;
+        emit adjust(adjustDir);
+    }
+
     // ── Buttons: edge-triggered, so holding never repeats an action ──────────
-    const WORD pressed = static_cast<WORD>(pad.wButtons & ~m_prevButtons);
+    const WORD pressed  = static_cast<WORD>(pad.wButtons & ~m_prevButtons);
+    const WORD released = static_cast<WORD>(m_prevButtons & ~pad.wButtons);
     m_prevButtons = pad.wButtons;
+
+    constexpr WORD kLB = XINPUT_GAMEPAD_LEFT_SHOULDER;
+    const bool shoulderHeld = (pad.wButtons & kLB) != 0;
+    if (pressed & kLB) m_shoulderChorded = false;
+    // Anything else pressed with LB down makes it a modifier this time.
+    if (shoulderHeld && (pressed & ~kLB)) m_shoulderChorded = true;
+
+    // Start: settings on a tap, the hints once held for kHintsHoldMs. The
+    // hold fires while still held, so the user sees it land without letting go.
+    if (pressed & XINPUT_GAMEPAD_START) {
+        m_startDownMs = now;
+        m_startSpent  = false;
+    }
+    if ((pad.wButtons & XINPUT_GAMEPAD_START) && !m_startSpent
+        && now - m_startDownMs >= kHintsHoldMs) {
+        m_startSpent = true;
+        acted = true;
+        emit showHints();
+    }
+    if (released & XINPUT_GAMEPAD_START) {
+        if (!m_startSpent) { acted = true; emit settings(); }
+        m_startSpent = true;
+    }
 
     if (pressed)                       acted = true;
     if (pressed & XINPUT_GAMEPAD_A)    emit accept();
     if (pressed & XINPUT_GAMEPAD_B)    emit cancel();
-    if (pressed & XINPUT_GAMEPAD_BACK) emit toggleRecommendations();
     // R3 rather than one of the face buttons: A and B are taken, and X/Y were
     // worth keeping free for actions rather than spending on a menu.
     if (pressed & XINPUT_GAMEPAD_RIGHT_THUMB) emit options();
-    // X is the action that was being saved for: start the focused card's game
-    // without the round trip through the details page. A still opens details.
-    if (pressed & XINPUT_GAMEPAD_X)    emit play();
+    // X starts the focused card's game without the round trip through the
+    // details page; with LB held it flips NOT INSTALLED instead.
+    if (pressed & XINPUT_GAMEPAD_X) {
+        if (shoulderHeld) emit toggleNotInstalled();
+        else              emit play();
+    }
+    // Y goes to the search box; with LB held, the details page's folder.
+    if (pressed & XINPUT_GAMEPAD_Y) {
+        if (shoulderHeld) emit quickMenu();
+        else              emit search();
+    }
+    if (released & kLB) {
+        if (!m_shoulderChorded) { acted = true; emit filterPrevious(); }
+        m_shoulderChorded = false;
+    }
+    if (pressed & XINPUT_GAMEPAD_RIGHT_SHOULDER) emit filterNext();
 
     // ── Triggers: analog, so edges come from the thresholds above ────────────
     const bool leftNow = triggerHeld(pad.bLeftTrigger, m_leftTriggerHeld);
-    if (leftNow && !m_leftTriggerHeld) { acted = true; emit filterPrevious(); }
+    if (leftNow && !m_leftTriggerHeld) { acted = true; emit tabPrevious(); }
     m_leftTriggerHeld = leftNow;
 
     const bool rightNow = triggerHeld(pad.bRightTrigger, m_rightTriggerHeld);
-    if (rightNow && !m_rightTriggerHeld) { acted = true; emit filterNext(); }
+    if (rightNow && !m_rightTriggerHeld) { acted = true; emit tabNext(); }
     m_rightTriggerHeld = rightNow;
 
     if (acted) hideCursor();

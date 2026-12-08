@@ -3,7 +3,7 @@
 -- Rebuild with:  python reset_db.py --yes
 --
 -- `games` holds two kinds of row, distinguished by `source`:
---   'Local' / 'Steam'  games the user owns, synced from the launcher's caches
+--   'Local' / 'Steam' / 'Epic'  games the user owns, synced from the launcher's caches
 --   'IGDB_Catalog'     discovery candidates fetched by igdb_catalog.py
 --
 -- `canonical_name` is lowercase-alphanumeric-only and UNIQUE. It is what stops

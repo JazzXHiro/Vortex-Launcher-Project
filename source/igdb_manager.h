@@ -32,9 +32,16 @@ struct IgdbGameInfo {
 // decoration and punctuation IGDB does not use ("《Drifting : Weight of
 // Feathers》" vs "Drifting: Weight of Feathers"), so a name search can miss a
 // game IGDB definitely has. Leave 0 for non-Steam games to search by name.
+//
+// platformId: an IGDB platform id the game must be on, 0 for any. A Switch
+// game's name can also be a PC game's ("Bayonetta"), and the console entry is
+// the one whose metadata and art fit. Cached apart from the same name
+// searched on any platform.
+constexpr int kIgdbPlatformSwitch = 130;
 IgdbGameInfo igdb_resolve_game(const std::string &folderName,
                                bool interactive = true,
-                               long long steamAppId = 0);
+                               long long steamAppId = 0,
+                               int platformId = 0);
 
 // The IGDB id already known for a name, or 0 if the cache has never resolved
 // one. Offline and side-effect free -- unlike igdb_resolve_game(), a miss costs

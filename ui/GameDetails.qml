@@ -67,6 +67,47 @@ Popup {
         active: detailsRoot.visible
     }
 
+    // The pad's walk down the page: the action row, then each section below
+    // it. See DetailsPadFocus.qml.
+    DetailsPadFocus {
+        id: pageFocus
+        view: body
+        wheel: bodyWheel
+        media: pageMedia
+        about: aboutSection
+        facts: factsSection
+        trailers: trailerStrip
+        screenshots: screenshotStrip
+        reviews: reviewsSection
+        sectionsShown: detailsRoot.metadataExpanded
+        onExpandRequested: detailsRoot.metadataExpanded = true
+    }
+    // The action row only shows its selection while the pad is on it.
+    readonly property bool actionsFocused: pageFocus.zone === "actions"
+
+    // What main.qml's controller hint bar reads to say what A does here.
+    readonly property string padZone: pageFocus.zone
+    readonly property bool trailerOpen: pageMedia.trailerIndex >= 0
+    readonly property bool lightboxOpen: pageMedia.lightboxIndex >= 0
+    readonly property bool trailerFullscreen: pageMedia.trailerFullscreen
+    readonly property bool hasStoryline: !!detailsRoot.details && !!detailsRoot.details.storyline
+    readonly property bool hasFolder: localActions.visible || openFolderButton.visible
+
+    // LB + Y: the folder button beside the game's path, when it has one.
+    function openFolder() {
+        if (!detailsRoot.api || !(localActions.visible || openFolderButton.visible))
+            return false
+        detailsRoot.api.openInstallFolder(pathBox.installDir)
+        return true
+    }
+
+    // Right stick: scroll the page, wherever the selection is.
+    function scrollStep(direction) {
+        if (pageMedia.anyOpen || detailsRoot.editingAny)
+            return
+        pageFocus.scrollStep(direction)
+    }
+
     // Esc closes an open lightbox rather than the page; closePolicy leaves
     // Escape alone while one is up.
     Shortcut {
@@ -107,7 +148,10 @@ Popup {
     property bool renaming: false
     readonly property bool canRename:
         detailsRoot.isOwned && !!detailsRoot.api && !detailsRoot.api.isLoading
-        && !detailsRoot.gameLaunching && !detailsRoot.gameRunning
+        // Only a PLAY locks the edits: a game started outside may be up all
+        // day, and the bridge saves its time before it changes anything.
+        && !detailsRoot.gameLaunching
+        && detailsRoot.api.playRunningGames.indexOf(detailsRoot.playName) < 0
         && !!detailsRoot.gameData && !!detailsRoot.gameData.installDir
 
     // Playtime edit: hours, Tab, minutes. Not for a Steam game showing Steam's
@@ -163,6 +207,27 @@ Popup {
     property int armedChoice: -1
     readonly property bool isLocalGame:
         !!detailsRoot.gameData && detailsRoot.gameData.source === "Local"
+    // An Epic game. The Epic Games Launcher removes its own installs after its
+    // own prompt; one Vortex installed through Legendary is deleted by us, so
+    // that one gets the confirm row like a local game.
+    readonly property bool isEpicGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Epic"
+    readonly property string epicAppName:
+        detailsRoot.isEpicGame ? (detailsRoot.gameData.epicAppName || "") : ""
+    // A Switch ROM. Nothing to uninstall: the file is the user's, and Remove
+    // from library hides it.
+    readonly property bool isSwitchGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Switch"
+    readonly property bool deletesFiles:
+        detailsRoot.isLocalGame
+        || (detailsRoot.isEpicGame && detailsRoot.gameData.epicViaLegendary === true)
+    // The version an installed Epic game can update to, "" when none.
+    readonly property string epicUpdate:
+        (detailsRoot.api && detailsRoot.epicAppName !== "" && detailsRoot.isOwned)
+            ? (detailsRoot.api.epicUpdates[detailsRoot.epicAppName] || "") : ""
+    readonly property bool epicUpdating:
+        !!detailsRoot.api && detailsRoot.epicAppName !== ""
+        && !!detailsRoot.api.epicInstalls[detailsRoot.epicAppName]
 
     readonly property string playName: detailsRoot.gameData ? detailsRoot.gameData.name : ""
     // Where this game's launch is, from the bridge; drives the Play button.
@@ -193,9 +258,12 @@ Popup {
     }
 
     function requestUninstall() {
-        if (!detailsRoot.gameData || !detailsRoot.api)
+        if (!detailsRoot.gameData || !detailsRoot.api || detailsRoot.isSwitchGame)
             return
-        if (!detailsRoot.isLocalGame) {
+        if (!detailsRoot.deletesFiles) {
+            if (detailsRoot.isEpicGame)
+                detailsRoot.api.logEpic("EpicUninstall", "UNINSTALL pressed for "
+                                        + detailsRoot.gameData.name + " (Epic launcher install)")
             detailsRoot.api.uninstallGame(detailsRoot.gameData.name)
             detailsRoot.close()
             return
@@ -209,6 +277,9 @@ Popup {
         if (!detailsRoot.gameData || !detailsRoot.api)
             return
         detailsRoot.cancelUninstall()
+        if (detailsRoot.isEpicGame)
+            detailsRoot.api.logEpic("EpicUninstall", "DELETE confirmed for "
+                                    + detailsRoot.gameData.name)
         detailsRoot.api.uninstallGame(detailsRoot.gameData.name)
         detailsRoot.close()
     }
@@ -351,6 +422,10 @@ Popup {
         // A lightbox open: left/right step through it, nothing else moves.
         if (pageMedia.navigate(direction))
             return
+        // The sections below the action row: About, Details, the trailer and
+        // screenshot rows and the reviews.
+        if (pageFocus.navigate(direction))
+            return
         // Every action sits in one row now, so up/down scroll the page the way
         // the Discover page does; left/right walk the row.
         if (direction === "up" || direction === "down") {
@@ -388,6 +463,8 @@ Popup {
             return
         }
         if (pageMedia.activate())
+            return
+        if (pageFocus.accept())
             return
         switch (detailsRoot.focusedAction) {
         case detailsRoot.actionPlay:
@@ -535,6 +612,7 @@ Popup {
         detailsRoot.cancelUninstall()
         detailsRoot.cancelRename()
         pageMedia.closeAll()
+        pageFocus.reset()
         aboutSection.storyExpanded = false
         body.contentY = 0
         // Same game reopened: installDir has not changed, so count it again
@@ -577,6 +655,7 @@ Popup {
         // Moved to another game while showing; a closed page loads on open.
         if (detailsRoot.visible) {
             pageMedia.closeAll();
+            pageFocus.reset();
             aboutSection.storyExpanded = false;
             detailsRoot.metadataExpanded = false;
             detailsRoot.loadDetails();
@@ -667,7 +746,7 @@ Popup {
         // Pad focus and mouse hover light every action the same way, so the
         // page looks identical whichever one you are holding.
         readonly property bool emphasized:
-            (action.focused && detailsRoot.padInControl)
+            (action.focused && detailsRoot.padInControl && detailsRoot.actionsFocused)
             || (actionArea.containsMouse && detailsRoot.mouseInControl)
 
         height: 50; radius: 8
@@ -1052,10 +1131,11 @@ Popup {
                         Item {
                             id: sourceMark
                             anchors {
-                                right: uninstallButton.left; rightMargin: 16
+                                right: uninstallButton.visible ? uninstallButton.left : parent.right
+                                rightMargin: uninstallButton.visible ? 16 : 0
                                 verticalCenter: parent.verticalCenter
                             }
-                            visible: uninstallButton.visible
+                            visible: detailsRoot.isOwned && !detailsRoot.uninstallArmed
                             width: 28; height: 28
 
                             readonly property bool fromSteam:
@@ -1064,14 +1144,18 @@ Popup {
                                 !!detailsRoot.gameData && detailsRoot.gameData.isEa === true
                             readonly property bool fromRiot:
                                 !!detailsRoot.gameData && detailsRoot.gameData.isRiot === true
+                            readonly property bool fromEpic: detailsRoot.isEpicGame
+                            readonly property bool fromSwitch: detailsRoot.isSwitchGame
 
                             // Decoded at the drawn size, as on the card: the
                             // assets are 256-1000px and alias badly handed over whole.
                             Image {
                                 anchors.fill: parent
                                 source: sourceMark.fromSteam ? "assets/steam.png"
+                                      : sourceMark.fromEpic ? "assets/epic.png"
                                       : sourceMark.fromEa ? "assets/ea.png"
                                       : sourceMark.fromRiot ? "assets/riot.png"
+                                      : sourceMark.fromSwitch ? "assets/switch.png"
                                       : "assets/local.png"
                                 sourceSize.width: 28
                                 sourceSize.height: 28
@@ -1079,7 +1163,37 @@ Popup {
                                 smooth: true
                                 // local.png is white on transparent; dimmed like the card's.
                                 opacity: sourceMark.fromSteam || sourceMark.fromEa
-                                         || sourceMark.fromRiot ? 1.0 : 0.7
+                                         || sourceMark.fromRiot || sourceMark.fromEpic ? 1.0 : 0.7
+                            }
+
+                            // Epic's mark opens the game's store page.
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: sourceMark.fromEpic
+                                hoverEnabled: sourceMark.fromEpic
+                                cursorShape: sourceMark.fromEpic ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: detailsRoot.api.openEpicStorePage(detailsRoot.epicAppName)
+                            }
+                        }
+
+                        // An Epic update Legendary can install. Mouse only, like
+                        // the store mark: the pad's slots stay as they were.
+                        ActionButton {
+                            id: epicUpdateButton
+                            anchors {
+                                right: sourceMark.left; rightMargin: 16
+                                verticalCenter: parent.verticalCenter
+                            }
+                            visible: uninstallButton.visible && detailsRoot.epicUpdate !== ""
+                                     && !detailsRoot.epicUpdating
+                            label: "UPDATE"
+                            restColor: Theme.epicBg
+                            hoverColor: Theme.epicBgPressed
+                            ringColor: Theme.epicAccent
+                            onTriggered: {
+                                detailsRoot.api.logEpic("EpicUpdate", "UPDATE pressed for "
+                                                        + detailsRoot.gameData.name)
+                                detailsRoot.api.updateEpicGame(detailsRoot.epicAppName)
                             }
                         }
 
@@ -1088,6 +1202,7 @@ Popup {
                             id: uninstallButton
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             visible: detailsRoot.isOwned && !detailsRoot.uninstallArmed
+                                     && !detailsRoot.isSwitchGame
                             // The lid lifts on hover or pad focus. The two PNGs
                             // carry dangerRest and dangerIcon baked in.
                             iconSource: emphasized ? "assets/trash_open.png" : "assets/trash.png"
@@ -1581,6 +1696,93 @@ Popup {
                                 ToolTip.text: "Open in Explorer"
                             }
                         }
+
+                        // ── Switch: the emulator PLAY starts it in ──────────────
+                        // Mouse only, like the store mark and UPDATE.
+                        SectionTitle {
+                            visible: switchPick.visible
+                            text: "EMULATOR"
+                        }
+
+                        Flow {
+                            id: switchPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isSwitchGame && pathBox.inLibrary
+
+                            // This game's own pick, "" for the default. A binding on
+                            // the game itself: refreshed by hand off another property's
+                            // change, it could read that property before it had moved
+                            // and show Default over a saved choice.
+                            property int revision: 0
+                            readonly property string chosen: {
+                                switchPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Switch")
+                                    ? detailsRoot.api.gameSwitchEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { switchPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onSwitchEmulatorsChanged() { switchPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.switchEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: switchPick.choices
+                                delegate: Rectangle {
+                                    id: choiceChip
+                                    required property var modelData
+                                    readonly property bool selected: switchPick.chosen === choiceChip.modelData.id
+                                    width: choiceText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: choiceChip.selected ? Theme.accent
+                                         : (choiceArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: choiceChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: choiceText
+                                        anchors.centerIn: parent
+                                        text: choiceChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: choiceChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: choiceArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameSwitchEmulator(pathBox.installDir,
+                                                                                  choiceChip.modelData.id)
+                                            switchPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: switchPick.visible && switchPick.choices.length <= 1
+                            text: "No Switch emulator set up yet. Add one in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
                     }
 
                     // ── SHOW MORE ──────────────────────────────────────────
@@ -1735,6 +1937,7 @@ Popup {
                                 id: aboutSection
                                 width: parent.width
                                 details: detailsRoot.details
+                                padFocused: pageFocus.zone === "about" && detailsRoot.padInControl
                                 visible: !detailsRoot.loading && aboutSection.hasContent
                                 opacity: detailsRoot.revealAt(0)
                                 transform: Translate { y: 16 * (1 - detailsRoot.revealAt(0)) }
@@ -1748,11 +1951,14 @@ Popup {
                                 details: detailsRoot.details
                                 row: detailsRoot.gameData
                                 visible: factsSection.facts.length > 0
+                                padFocused: pageFocus.zone === "facts" && detailsRoot.padInControl
                             }
 
                             // Trailers
                             TrailerStrip {
+                                id: trailerStrip
                                 width: parent.width
+                                focusedIndex: pageFocus.zone === "trailers" ? pageFocus.trailerIndex : -1
                                 trailers: pageMedia.trailers
                                 mouseInControl: detailsRoot.mouseInControl
                                 visible: !detailsRoot.loading && pageMedia.trailers.length > 0
@@ -1763,7 +1969,9 @@ Popup {
 
                             // Screenshots
                             ScreenshotStrip {
+                                id: screenshotStrip
                                 width: parent.width
+                                focusedIndex: pageFocus.zone === "screenshots" ? pageFocus.shotIndex : -1
                                 screenshots: pageMedia.screenshots
                                 mouseInControl: detailsRoot.mouseInControl
                                 visible: !detailsRoot.loading && pageMedia.screenshots.length > 0
@@ -1775,8 +1983,11 @@ Popup {
                             // Reviews. Steam's off the library's own app id, so a
                             // Steam game has them even when IGDB has no answer.
                             ReviewsSection {
+                                id: reviewsSection
                                 width: parent.width
                                 api: detailsRoot.api
+                                mouseInControl: detailsRoot.mouseInControl
+                                focusedIndex: pageFocus.zone === "reviews" ? pageFocus.reviewIndex : -1
                                 details: detailsRoot.details
                                 reviews: detailsRoot.reviews
                                 visible: !detailsRoot.loading

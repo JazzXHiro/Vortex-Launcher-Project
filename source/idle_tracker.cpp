@@ -203,6 +203,13 @@ long long IdleTracker::stop() {
     return m_idleSeconds;
 }
 
+long long IdleTracker::idle_seconds() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // run() folds the open stretch in as it stops.
+    if (m_stopping || m_prevIdleMs < kIdleThresholdMs) return m_idleSeconds;
+    return m_idleSeconds + static_cast<long long>(m_prevIdleMs / 1000UL);
+}
+
 // Sums the full length of every no-input stretch that crossed the threshold,
 // grace period included. Taking the length from the OS's own idle clock rather
 // than counting elapsed samples means a missed or late sample changes nothing,

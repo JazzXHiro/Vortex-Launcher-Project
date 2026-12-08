@@ -94,6 +94,11 @@ void mark_launcher_history_imported(const std::string& game_key,
 std::vector<std::pair<std::time_t, std::time_t>>
 recorded_sessions(const std::string& game_key);
 
+// When the latest session recorded for game_key ended, or 0. No session may
+// start before it: a watcher that finds a game already running would otherwise
+// count the part that is in the log a second time.
+std::time_t last_recorded_end(const std::string& game_key);
+
 // Moves a game's playtime from old_key to new_key -- the stats file, the
 // sessions log, the launcher import marker and the manual edit stamp -- and
 // stamps new_name on the row.

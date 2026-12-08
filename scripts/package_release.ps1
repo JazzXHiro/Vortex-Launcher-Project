@@ -170,6 +170,19 @@ if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 Copy-Item -Path (Join-Path $BuildDir '*') -Destination $StageDir -Recurse -Force
 
+# Legendary ships beside the launcher (tools\legendary\). The build copies it
+# from the source tree when it is there; a checkout that never fetched it gets
+# the pinned, hash-checked build now, so no package goes out without it.
+$stageLegendary = Join-Path $StageDir 'tools\legendary\legendary.exe'
+if (-not (Test-Path $stageLegendary)) {
+    Write-Note 'Legendary missing from the build -- fetching the pinned release'
+    & (Join-Path $PSScriptRoot 'fetch_legendary.ps1')
+    $srcLegendary = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\legendary'
+    New-Item -ItemType Directory -Force (Join-Path $StageDir 'tools\legendary') | Out-Null
+    Copy-Item -Path (Join-Path $srcLegendary '*') -Destination (Join-Path $StageDir 'tools\legendary') -Force
+}
+Write-Note ("Legendary: " + ((Get-FileHash -Algorithm SHA256 $stageLegendary).Hash.ToLowerInvariant()))
+
 
 # ---------------------------------------------------------------------------
 # 3. What gets pruned
@@ -194,7 +207,9 @@ $ArtifactFiles = @(
 # developer's library and playtime, and gives the recipient a first launch
 # pre-populated with games they do not own.
 # cover_http_cache holds the cover art the details and Browse pages fetched.
-$PersonalDirs  = @('Images', 'CandidateImages', 'cover_http_cache')
+# logs holds Legendary's raw output per Epic install, naming the developer's
+# games and folders.
+$PersonalDirs  = @('Images', 'CandidateImages', 'cover_http_cache', 'logs')
 $PersonalFiles = @(
     'installed_games.txt', 'wishlist.json', 'favorite_snapshots.json',
     # The played-games ledger: every game the developer has ever launched,
@@ -214,10 +229,14 @@ $PersonalFiles = @(
     # now, the exes launchers were seen running outside their folders, and
     # sessions it is waiting to ask about.
     'tray_watchlist.txt', 'tray_sessions.txt', 'outside_games.txt',
+    # What an interrupted save of those, or of the playtime totals, leaves.
+    'tray_watchlist.txt.tmp', 'tray_sessions.txt.tmp', 'playtime_stats.txt.tmp',
     'unassigned_sessions.txt',
     # The developer's Steam account: games they own, games shared to them by
     # family, and the artwork looked up for both.
     'steam_owned_cache.json', 'owned_steam_art.json', 'steam_family_cache.json',
+    # The developer's Epic account: the games it owns.
+    'epic_owned_cache.json',
     # Store pages fetched for the details page, for games in this library.
     'details_cache.json',
     'playtime_sessions.log', 'playtime_stats.txt',

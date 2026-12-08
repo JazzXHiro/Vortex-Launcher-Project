@@ -66,7 +66,8 @@ TEMPERATURE_BASIS_N = 10
 CATALOG_REFRESH_DAYS = 5
 CATALOG_STALE_DAYS = CATALOG_REFRESH_DAYS
 
-OWNED_SOURCES = ("Local", "Steam")
+# Every store the launcher files an owned game under (installed_games.txt).
+OWNED_SOURCES = ("Local", "Steam", "Epic")
 
 # Mood id 1, named here rather than written as a bare 1 at the filter below.
 COMPETITIVE_MOOD = 1

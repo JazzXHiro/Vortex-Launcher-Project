@@ -430,19 +430,31 @@ bool monitor_steam_session(int appid, const fs::path &installDir,
     if (onStarted)
         onStarted();
 
-    // Phase 2 — wait for it to go away, sampling input the whole time. The
-    // tracker runs its own thread rather than riding this loop so that the
-    // local-game path, which blocks inside WaitForSingleObject and has no loop
-    // at all, can measure idle exactly the same way.
-    IdleTracker idle;
-    idle.start();
+    // Phase 2 — wait for it to go away, sampling input the whole time. Steam's
+    // flag names no process, so one is looked for whenever a checkpoint is due:
+    // it is what tells a session that outlived Vortex from one that did not.
+    GameRun run;
+    unsigned long pid = 0;
+    unsigned long long created = 0;
+    std::string exe = "Steam app " + std::to_string(appid);
+    find_game_process(installDir, &pid, &created, &exe);
+    run.open(start, exe, pid, created);
 
-    while (steam_app_active(appid, installDir))
+    while (steam_app_active(appid, installDir)) {
+        const std::time_t now = std::time(nullptr);
+        if (run.wants_process(now)) {
+            pid = 0;
+            created = 0;
+            find_game_process(installDir, &pid, &created, nullptr);
+            run.update(now, pid, created);
+        }
         std::this_thread::sleep_for(kPollInterval);
+    }
 
     const std::time_t end = std::time(nullptr);
-    const long long idleSeconds = idle.stop();
-    vlog::line("Play", idle.summary());
+    std::string idleNote;
+    const long long idleSeconds = run.close(end, true, &idleNote).idleSeconds;
+    vlog::line("Play", idleNote);
 
     if (outStart) *outStart = start;
     if (outEnd)   *outEnd   = end;

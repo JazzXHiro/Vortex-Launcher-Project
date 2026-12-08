@@ -13,12 +13,22 @@ import Vortex
 //
 // With a single library there is nothing to choose and the install starts
 // straight away.
+//
+// Epic games use the same picker (openForEpic): the drives are every fixed
+// disk, each with an "Epic Games" folder at its root, and the choice goes to
+// VortexBridge::installEpicGameTo(), which installs through Legendary. With
+// no Legendary, or for a game only Ubisoft/EA can install, Install opens the
+// Epic Games Launcher's own dialog instead and says so up front.
 Item {
     id: picker
 
     property var api: vortexApi
 
     property int appid: 0
+    // "Steam" or "Epic": whose drives are listed and who installs.
+    property string store: "Steam"
+    property string epicAppName: ""
+    property string epicThirdParty: ""
     property string gameName: ""
     property string coverSource: ""
 
@@ -32,6 +42,7 @@ Item {
     function openFor(appid, name, cover) {
         if (!picker.api || appid <= 0)
             return
+        picker.store = "Steam"
         picker.appid = appid
         picker.gameName = name || ""
         picker.coverSource = cover || ""
@@ -42,11 +53,45 @@ Item {
         picker.api.requestSteamLibraries()
     }
 
+    function openForEpic(appName, name, cover, thirdParty) {
+        if (!picker.api || !appName)
+            return
+        picker.store = "Epic"
+        picker.epicAppName = appName
+        picker.epicThirdParty = thirdParty || ""
+        picker.gameName = name || ""
+        picker.coverSource = cover || ""
+        picker.libraries = []
+        picker.selected = -1
+        // Legendary installs into a drive; without it, or for a game only a
+        // third-party store can install, the Epic launcher's dialog does.
+        picker.clientRoute = picker.api.legendaryAvailable && picker.epicThirdParty === ""
+        picker.loading = picker.clientRoute
+        popup.open()
+        if (picker.clientRoute)
+            picker.api.requestEpicDrives()
+        else
+            picker.api.logEpic("EpicInstall", "picker for " + picker.gameName + ": "
+                               + (picker.epicThirdParty !== ""
+                                  ? "installs through " + picker.epicThirdParty
+                                  : "Legendary missing") + " -- Install opens the Epic launcher")
+    }
+
     function close() { popup.close() }
 
     function install() {
         if (picker.loading || !picker.api)
             return
+        if (picker.store === "Epic") {
+            if (!picker.clientRoute || picker.selected < 0) {
+                picker.api.installEpicGameViaLauncher(picker.epicAppName)
+            } else {
+                const drive = picker.libraries[picker.selected]
+                picker.api.installEpicGameTo(picker.epicAppName, drive.path)
+            }
+            popup.close()
+            return
+        }
         if (!picker.clientRoute || picker.selected < 0) {
             picker.api.installSteamGame(picker.appid)       // Steam's own dialog
         } else {
@@ -76,8 +121,19 @@ Item {
 
     Connections {
         target: picker.api
+        function onEpicDrivesReady(drives) {
+            if (!popup.visible || picker.store !== "Epic")
+                return
+            picker.libraries = drives
+            picker.loading = false
+            let pick = 0
+            for (let i = 0; i < drives.length; ++i) {
+                if (drives[i].isDefault) { pick = i; break }
+            }
+            picker.selected = drives.length > 0 ? pick : -1
+        }
         function onSteamLibrariesReady(libraries, clientRoute) {
-            if (!popup.visible)
+            if (!popup.visible || picker.store !== "Steam")
                 return
             picker.libraries = libraries
             picker.clientRoute = clientRoute
@@ -159,7 +215,8 @@ Item {
 
             Text {
                 visible: picker.loading
-                text: "Checking your Steam libraries…"
+                text: picker.store === "Epic" ? "Checking your drives…"
+                                              : "Checking your Steam libraries…"
                 color: Theme.textMuted
                 font.pixelSize: 14
             }
@@ -188,8 +245,10 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 260
                             elide: Text.ElideRight
-                            text: (driveRow.modelData.label ? driveRow.modelData.label : "Local Drive")
-                                  + " (" + driveRow.modelData.drive + ")"
+                            text: picker.store === "Epic"
+                                  ? driveRow.modelData.path
+                                  : (driveRow.modelData.label ? driveRow.modelData.label : "Local Drive")
+                                    + " (" + driveRow.modelData.drive + ")"
                             color: Theme.textPrimary
                             font.pixelSize: 17
                         }
@@ -233,7 +292,11 @@ Item {
                 visible: !picker.loading && !picker.clientRoute
                 width: popup.availableWidth
                 wrapMode: Text.WordWrap
-                text: "Steam isn't reachable from the launcher right now, so Install will open Steam's own install window."
+                text: picker.store === "Epic"
+                      ? (picker.epicThirdParty !== ""
+                         ? "This game installs through " + picker.epicThirdParty + ", so Install will open the Epic Games Launcher."
+                         : "Legendary isn't included in this build, so Install will open the Epic Games Launcher.")
+                      : "Steam isn't reachable from the launcher right now, so Install will open Steam's own install window."
                 color: Theme.caution
                 font.pixelSize: 13
             }

@@ -19,6 +19,11 @@ Rectangle {
     property string title: ""
 
     readonly property bool hovered: panelHover.hovered
+    // The controller has this panel selected on the details page. Lights it
+    // the way a hover does, plus the focus ring the pad's selection always
+    // wears, so it reads as the thing A acts on.
+    property bool padFocused: false
+    readonly property bool lit: panel.hovered || panel.padFocused
     // Where the hover sheen's band sits, as a fraction of the width; parked
     // off the left edge between sweeps.
     property real sheen: -0.4
@@ -26,8 +31,9 @@ Rectangle {
     implicitHeight: body.y + body.height + padding
     radius: 14
     color: Theme.silverLow
-    border.width: 1
-    border.color: hovered ? Theme.silverEdgeHover : Theme.silverEdge
+    border.width: panel.padFocused ? 3 : 1
+    border.color: panel.padFocused ? Theme.focusRing
+                : (panel.hovered ? Theme.silverEdgeHover : Theme.silverEdge)
     Behavior on border.color { ColorAnimation { duration: 220 } }
 
     // The sheen sweeps on the first hover only. The details pages are
@@ -38,6 +44,14 @@ Rectangle {
         sheenSweep.stop()
         panel.sheen = -0.4
         panel.sheenSpent = false
+    }
+
+    // The pad arriving gets the same one sweep a first hover would.
+    onPadFocusedChanged: {
+        if (panel.padFocused && !panel.sheenSpent) {
+            panel.sheenSpent = true
+            sheenSweep.restart()
+        }
     }
 
     HoverHandler {
@@ -61,7 +75,7 @@ Rectangle {
     Item {
         z: -1
         anchors.fill: parent
-        opacity: panel.hovered ? 1.0 : 0.5
+        opacity: panel.lit ? 1.0 : 0.5
         Behavior on opacity { NumberAnimation { duration: 220 } }
         Repeater {
             model: [ { m: 3, a: 0.10 }, { m: 6, a: 0.05 }, { m: 10, a: 0.025 } ]
@@ -342,7 +356,7 @@ Rectangle {
                 x2: 0; y2: 0
                 GradientStop {
                     position: 0.0
-                    color: panel.hovered ? Theme.silverEdgeHover : Theme.silverTabLine
+                    color: panel.lit ? Theme.silverEdgeHover : Theme.silverTabLine
                 }
                 GradientStop { position: 1.0; color: panel.border.color }
             }

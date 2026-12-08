@@ -1,11 +1,14 @@
 #include "game_manager.h"
 #include "ea_manager.h"
+#include "epic_manager.h"
 #include "riot_manager.h"
 #include "vortex_log.h"
 #include "app_paths.h"
 #include "igdb_manager.h"
 #include "idle_tracker.h"
+#include "stats_manager.h"
 #include "steam_manager.h"
+#include "switch_emulators.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -14,6 +17,8 @@
 #include <system_error>
 #include <fstream>
 #include <map>
+#include <set>
+#include <sstream>
 #include <memory>
 #include <mutex>
 #include <ctime>
@@ -471,6 +476,106 @@ std::vector<DirProcess> procs_in_dir(const fs::path &installDir) {
   return procs;
 }
 
+// ── Switch emulators ─────────────────────────────────────────────────────────
+
+// The titles of the top-level windows of pids, by process. Hidden windows
+// too: a yuzu-family emulator in fullscreen can hide the main window whose
+// title names the game.
+//
+// Only pids' windows are read, and never this process's own. For a window of
+// the calling process GetWindowText sends WM_GETTEXT and waits for the thread
+// that owns it -- the launcher's UI thread. That thread waits on the watch
+// thread as the launcher closes (LibraryWatch::stop), so reading one of its
+// windows from there hung the launcher on close, before it handed over to the
+// tray, whenever an emulator was running. Another process's title is read
+// from the window itself and sends nothing.
+std::map<DWORD, std::vector<std::wstring>> window_titles_by_pid(const std::set<DWORD> &pids) {
+  struct Context {
+    const std::set<DWORD> *pids;
+    DWORD self;
+    std::map<DWORD, std::vector<std::wstring>> titles;
+  } context{&pids, GetCurrentProcessId(), {}};
+  EnumWindows(
+      [](HWND hwnd, LPARAM lParam) -> BOOL {
+        auto *ctx = reinterpret_cast<Context *>(lParam);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == ctx->self || ctx->pids->count(pid) == 0)
+          return TRUE;
+        const int length = GetWindowTextLengthW(hwnd);
+        if (length <= 0)
+          return TRUE;
+        std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+        text.resize(static_cast<size_t>(GetWindowTextW(hwnd, text.data(), length + 1)));
+        if (!text.empty())
+          ctx->titles[pid].push_back(std::move(text));
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&context));
+  return std::move(context.titles);
+}
+
+// The emulator process showing a game, and how surely (switch_title_score).
+struct SwitchHit {
+  DWORD pid = 0;
+  unsigned long long created = 0;
+  std::string exe;
+  int score = 0;
+};
+
+// An emulator process, with its window titles, and for Ryujinx the game its
+// log says it is running (ryujinx_running_rom).
+struct SwitchProc {
+  const DirProcess *p;
+  std::vector<std::wstring> titles;
+  std::wstring loadedRom;
+};
+
+std::vector<SwitchProc> switch_procs(const std::vector<const DirProcess *> &procs,
+                                     const std::vector<std::wstring> &extraExes) {
+  std::vector<SwitchProc> found;
+  for (const DirProcess *p : procs)
+    if (is_switch_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const SwitchProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (SwitchProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    if (it != titles.end())
+      proc.titles = std::move(it->second);
+    if (is_ryujinx_image(proc.p->lower))
+      proc.loadedRom = ryujinx_running_rom(fs::path(proc.p->path), proc.p->created);
+  }
+  return found;
+}
+
+SwitchHit best_switch_hit(const std::vector<SwitchProc> &procs, const SwitchGameRef &game) {
+  SwitchHit hit;
+  for (const SwitchProc &proc : procs) {
+    const int score = switch_process_score(proc.titles, proc.loadedRom, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+SwitchHit find_switch_game(const SwitchGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  return best_switch_hit(switch_procs(refs, extraExes), game);
+}
+
 // The games a running session has proven outside its install folder, keyed by
 // that folder's prefix, so QUIT can reach them: quit_games_in_dir() otherwise
 // only sees the folder, and Prism's Minecraft runs from AppData. The creation
@@ -773,7 +878,7 @@ void remember_launcher(const fs::path &installDir, const fs::path &exe) {
 // install folder, learned the first time one is proven.
 //
 // "INSTALL_DIR|EXE_PATH|PROOF_MODULE", appended once per pair. Read by the
-// tray's orphan sweep: a game left running after its launcher closed has no
+// watcher's orphan sweep: a game left running after its launcher closed has no
 // parent to follow, and the exe it was proven as is what ties it back.
 fs::path outside_games_path() { return app_data_path("outside_games.txt"); }
 
@@ -849,7 +954,7 @@ std::time_t ticks_to_time(unsigned long long ticks) {
 // proven.
 //
 // Shared by run_local_session(), seeded with the exe it started, and the
-// tray's GameWatcher, seeded with whatever launcher is running from the folder.
+// GameWatcher, seeded with whatever launcher is running from the folder.
 // Members stay in the family once in it, so a game outlives the launcher that
 // started it.
 class OutsideGameTracker {
@@ -994,19 +1099,37 @@ private:
 };
 
 // ── tray_sessions.txt ────────────────────────────────────────────────────────
-// KEY \t PID \t CREATED_TICKS \t SEGMENT_START \t EXE, one open session per
-// line. Read-modify-write under a named mutex, because the launcher and the
-// tray may both hold sessions for a moment, and each must only touch its own
-// keys. A line whose process has gone is stale and is ignored by the reader.
+// KEY \t PID \t CREATED_TICKS \t SEGMENT_START \t EXE \t NAME \t ORIGIN \t
+// LAST_SEEN \t IDLE, one open session per line. Read-modify-write under a named
+// mutex, because the launcher and the tray may both hold sessions for a moment,
+// and each must only touch its own keys.
+//
+// PID + CREATED_TICKS say whether the game is still up. ORIGIN is "play" for a
+// launch from Vortex and "outside" otherwise. LAST_SEEN is when the writer last
+// saw the game up: what a session is recorded to when neither writer nor game
+// survived. Lines from before the last four columns existed stop at EXE.
+constexpr std::time_t kCheckpointSeconds = 60;
+
 struct HandoverEntry {
   std::string key;
   DWORD pid = 0;
   unsigned long long created = 0;
   std::time_t start = 0;
   std::string exe;
+  std::string name;
+  bool play = false;
+  std::time_t lastSeen = 0;
+  long long idle = 0;
 };
 
 fs::path handover_path() { return app_data_path("tray_sessions.txt"); }
+
+std::string one_field(std::string s) {
+  for (char &c : s)
+    if (c == '\t' || c == '\n' || c == '\r')
+      c = ' ';
+  return s;
+}
 
 class NamedLock {
 public:
@@ -1057,6 +1180,12 @@ std::vector<HandoverEntry> read_handover_unlocked() {
       e.created = std::stoull(fields[2]);
       e.start = static_cast<std::time_t>(std::stoll(fields[3]));
       e.exe = fields[4];
+      if (fields.size() >= 9) {
+        e.name = fields[5];
+        e.play = fields[6] == "play";
+        e.lastSeen = static_cast<std::time_t>(std::stoll(fields[7]));
+        e.idle = std::stoll(fields[8]);
+      }
     } catch (...) {
       continue;
     }
@@ -1090,23 +1219,61 @@ void handover_update(const std::string &key, const HandoverEntry *entry) {
     fs::remove(handover_path(), ec);
     return;
   }
-  std::ofstream out(handover_path(), std::ios::trunc);
-  if (!out.is_open())
-    return;
-  out << "# Vortex open sessions -- KEY\tPID\tCREATED_TICKS\tSEGMENT_START\tEXE\n";
+  std::ostringstream out;
+  out << "# Vortex open sessions -- KEY\tPID\tCREATED_TICKS\tSEGMENT_START\tEXE"
+         "\tNAME\tORIGIN\tLAST_SEEN\tIDLE\n";
   for (const HandoverEntry &e : entries)
     out << e.key << '\t' << e.pid << '\t' << e.created << '\t'
-        << static_cast<long long>(e.start) << '\t' << e.exe << '\n';
+        << static_cast<long long>(e.start) << '\t' << one_field(e.exe) << '\t'
+        << one_field(e.name) << '\t' << (e.play ? "play" : "outside") << '\t'
+        << static_cast<long long>(e.lastSeen) << '\t' << e.idle << '\n';
+  if (!write_file_durably(handover_path(), out.str()))
+    vlog::line("Watch", "could not save the session checkpoint for " + key);
 }
 
-thread_local std::string t_handoverKey;
+// Records what a checkpoint proves was played -- its start, or the end of what
+// is already in the log if that is later, up to when the game was last seen --
+// and says so. The caller clears the line afterwards, never before: a crash in
+// between is harmless, since the next recovery clamps to what this recorded.
+// False when there was nothing left to record.
+bool recover_checkpoint(const HandoverEntry &e, const char *category, WatchedSession *out) {
+  const std::string name = e.name.empty() ? e.key : e.name;
+  if (e.lastSeen <= 0) {
+    vlog::line(category, name + " was left open by an older Vortex, with no record of when "
+                                "it was last seen -- nothing can be saved for it");
+    return false;
+  }
+  const std::time_t start = std::max(e.start, last_recorded_end(e.key));
+  const std::time_t end = std::min(e.lastSeen, std::time(nullptr));
+  if (e.start <= 0 || end <= start)
+    return false;
+  const long long idle = start > e.start ? 0 : e.idle;
+  record_play_session(e.key, name, start, end, idle);
+  vlog::item(category, name, vlog::Status::Ok,
+             "played for " + vlog::duration(static_cast<long long>(end - start)) +
+                 (e.play ? "" : ", started outside Vortex") +
+                 " -- saved from its last checkpoint");
+  if (out) {
+    out->key = e.key;
+    out->name = name;
+    out->exe = e.exe;
+    out->start = start;
+    out->end = end;
+    out->idleSeconds = idle;
+  }
+  return true;
+}
 
 // Starts the exe with its own folder as the working directory, elevating if
 // its manifest demands it. *outProcess is the process handle, or null when the
-// shell elevated it without handing one back.
-bool start_process(const fs::path &gamePath, HANDLE *outProcess) {
+// shell elevated it without handing one back. args, when given, follow the
+// exe on its command line (a Switch emulator's game).
+bool start_process(const fs::path &gamePath, HANDLE *outProcess,
+                   const std::wstring &args = {}) {
   *outProcess = nullptr;
   std::wstring command = L"\"" + gamePath.wstring() + L"\"";
+  if (!args.empty())
+    command += L" " + args;
 
   STARTUPINFOW si;
   PROCESS_INFORMATION pi;
@@ -1137,6 +1304,7 @@ bool start_process(const fs::path &gamePath, HANDLE *outProcess) {
   sei.fMask = SEE_MASK_NOCLOSEPROCESS;
   sei.lpVerb = L"runas";
   sei.lpFile = gamePath.c_str();
+  sei.lpParameters = args.empty() ? nullptr : args.c_str();
   sei.lpDirectory = workDir.c_str();
   sei.nShow = SW_SHOWNORMAL;
   if (!ShellExecuteExW(&sei)) {
@@ -1151,11 +1319,232 @@ bool start_process(const fs::path &gamePath, HANDLE *outProcess) {
 } // namespace
 #endif
 
-void set_session_handover_key(const std::string &key) {
+// ── GameRun ──────────────────────────────────────────────────────────────────
+namespace {
+thread_local const PlayTracking *t_tracking = nullptr;
+}  // namespace
+
+struct GameRun::Impl {
+  bool open = false;
+  bool tracked = false;
+  PlayTracking tracking;
+  std::time_t start = 0;
+  std::time_t lastSaved = 0;
+  std::string exe;
+  unsigned long pid = 0;
+  unsigned long long created = 0;
+  std::unique_ptr<IdleTracker> idle;
+};
+
+namespace {
+
+// Every tracked run open in this process. Never destroyed: play threads are
+// still running when the launcher's statics go.
+struct OpenRuns {
+  std::mutex mutex;
+  std::set<GameRun::Impl *> runs;
+  bool finished = false;
+  // rekey_play_runs(): old key -> (new key, new name).
+  std::map<std::string, std::pair<std::string, std::string>> moved;
+};
+
+OpenRuns &open_runs() {
+  static OpenRuns *runs = new OpenRuns;
+  return *runs;
+}
+
+// Under open_runs().mutex.
+void save_run(GameRun::Impl &r, std::time_t now) {
 #ifdef _WIN32
-  t_handoverKey = key;
+  HandoverEntry e;
+  e.key = r.tracking.key;
+  e.name = r.tracking.name;
+  e.play = true;
+  e.pid = r.pid;
+  e.created = r.created;
+  e.start = r.start;
+  e.exe = r.exe;
+  e.lastSeen = now;
+  e.idle = r.idle ? r.idle->idle_seconds() : 0;
+  handover_update(e.key, &e);
+#endif
+  r.lastSaved = now;
+}
+
+void clear_run(const GameRun::Impl &r) {
+#ifdef _WIN32
+  handover_update(r.tracking.key, nullptr);
 #else
-  (void)key;
+  (void)r;
+#endif
+}
+
+}  // namespace
+
+PlayTrackingScope::PlayTrackingScope(PlayTracking tracking)
+    : m_tracking(std::move(tracking)) {
+  t_tracking = &m_tracking;
+}
+
+PlayTrackingScope::~PlayTrackingScope() { t_tracking = nullptr; }
+
+GameRun::GameRun() : d(std::make_unique<Impl>()) {}
+
+GameRun::~GameRun() {
+  std::lock_guard<std::mutex> lock(open_runs().mutex);
+  open_runs().runs.erase(d.get());
+}
+
+bool GameRun::is_open() const { return d->open; }
+
+void GameRun::open(std::time_t now, const std::string &exe, unsigned long pid,
+                   unsigned long long created) {
+  OpenRuns &all = open_runs();
+  std::lock_guard<std::mutex> lock(all.mutex);
+  d->open = true;
+  d->start = now;
+  d->exe = exe;
+  d->pid = pid;
+  d->created = created;
+  d->idle = std::make_unique<IdleTracker>();
+  d->idle->start();
+  d->tracked = t_tracking && !t_tracking->key.empty() && !all.finished;
+  if (!d->tracked)
+    return;
+  d->tracking = *t_tracking;
+  for (int hop = 0; hop < 8; ++hop) {
+    const auto to = all.moved.find(d->tracking.key);
+    if (to == all.moved.end())
+      break;
+    d->tracking.key = to->second.first;
+    d->tracking.name = to->second.second;
+  }
+#ifdef _WIN32
+  // A line still there is a run whose owner died; this one is about to replace it.
+  for (const HandoverEntry &left : read_handover())
+    if (left.key == d->tracking.key)
+      recover_checkpoint(left, "Play", nullptr);
+#endif
+  all.runs.insert(d.get());
+  save_run(*d, now);
+}
+
+void GameRun::update(std::time_t now, unsigned long pid, unsigned long long created) {
+  OpenRuns &all = open_runs();
+  std::lock_guard<std::mutex> lock(all.mutex);
+  if (!d->open)
+    return;
+  const bool changed = pid != 0 && (pid != d->pid || created != d->created);
+  if (changed) {
+    d->pid = pid;
+    d->created = created;
+  }
+  if (d->tracked && !all.finished && (changed || now - d->lastSaved >= kCheckpointSeconds))
+    save_run(*d, now);
+}
+
+bool GameRun::wants_process(std::time_t now) const {
+  return d->open && d->tracked &&
+         (d->pid == 0 || now - d->lastSaved >= kCheckpointSeconds);
+}
+
+PlaySegment GameRun::close(std::time_t now, bool keep, std::string *idleNote) {
+  PlaySegment segment;
+  std::function<void(const PlaySegment &)> recorded;
+  {
+    OpenRuns &all = open_runs();
+    std::lock_guard<std::mutex> lock(all.mutex);
+    if (!d->open)
+      return segment;
+    segment.start = d->start;
+    segment.end = now;
+    segment.exe = d->exe;
+    segment.idleSeconds = d->idle ? d->idle->stop() : 0;
+    if (idleNote && d->idle)
+      *idleNote = d->idle->summary();
+    if (d->tracked && !all.finished) {
+      if (keep && segment.end > segment.start) {
+        record_play_session(d->tracking.key, d->tracking.name, segment.start, segment.end,
+                            segment.idleSeconds);
+        recorded = d->tracking.recorded;
+      }
+      clear_run(*d);
+    }
+    all.runs.erase(d.get());
+    d->idle.reset();
+    d->open = false;
+  }
+  if (recorded)
+    recorded(segment);
+  return segment;
+}
+
+void finish_play_sessions(bool handOver) {
+  OpenRuns &all = open_runs();
+  std::lock_guard<std::mutex> lock(all.mutex);
+  if (all.finished)
+    return;
+  all.finished = true;
+  const std::time_t now = std::time(nullptr);
+  for (GameRun::Impl *run : all.runs) {
+    const std::string played = vlog::duration(static_cast<long long>(now - run->start));
+    if (handOver) {
+      save_run(*run, now);
+      vlog::line("Play", run->tracking.name + " is still running after " + played +
+                             " -- the tray carries its session on");
+    } else {
+      record_play_session(run->tracking.key, run->tracking.name, run->start, now,
+                          run->idle ? run->idle->idle_seconds() : 0);
+      clear_run(*run);
+      vlog::item("Play", run->tracking.name, vlog::Status::Ok,
+                 "played for " + played + ", saved as Vortex closed");
+    }
+  }
+}
+
+void rekey_play_runs(const std::string &oldKey, const std::string &newKey,
+                     const std::string &newName) {
+  if (oldKey.empty() || newKey.empty() || oldKey == newKey)
+    return;
+  OpenRuns &all = open_runs();
+  std::lock_guard<std::mutex> lock(all.mutex);
+  all.moved[oldKey] = {newKey, newName};
+  if (all.finished)
+    return;
+  const std::time_t now = std::time(nullptr);
+  for (GameRun::Impl *run : all.runs) {
+    if (run->tracking.key != oldKey)
+      continue;
+    clear_run(*run);
+    run->tracking.key = newKey;
+    run->tracking.name = newName;
+    save_run(*run, now);
+  }
+}
+
+bool find_game_process(const fs::path &installDir, unsigned long *pid,
+                       unsigned long long *created, std::string *exe) {
+#ifdef _WIN32
+  bool found = false;
+  unsigned long long earliest = 0;
+  for (const DirProcess &p : procs_in_dir(installDir)) {
+    if (is_helper_stem(fs::path(p.lower).stem().wstring()))
+      continue;
+    if (found && p.created >= earliest)
+      continue;
+    found = true;
+    earliest = p.created;
+    if (pid) *pid = p.pid;
+    if (created) *created = p.created;
+    if (exe) *exe = file_name_of(p.path);
+  }
+  return found;
+#else
+  (void)installDir;
+  (void)pid;
+  (void)created;
+  (void)exe;
+  return false;
 #endif
 }
 
@@ -1215,45 +1604,26 @@ LocalSession run_local_session(const fs::path &gamePath,
   const int kStartupGraceSeconds = 10;
   const std::time_t sessionStart = std::time(nullptr);
 
-  bool inGame = false;
-  std::time_t segStart = 0;
-  std::string segExe;
-  std::unique_ptr<IdleTracker> idle;
-
-  // Copied: the key belongs to this thread, and the lambdas below run on it.
-  const std::string handoverKey = t_handoverKey;
+  GameRun run;
 
   const auto openSegment = [&](std::time_t now, const std::string &exe,
                                const std::string &detail, DWORD pid,
                                unsigned long long created) {
-    inGame = true;
-    segStart = now;
-    segExe = exe;
-    idle = std::make_unique<IdleTracker>();
-    idle->start();
+    run.open(now, exe, pid, created);
     vlog::line("Play", "game started: " + detail);
-    // So VortexTray.exe can carry this run on if the launcher is closed
-    // before the game is.
-    if (!handoverKey.empty()) {
-      HandoverEntry entry{handoverKey, pid, created, now, exe};
-      handover_update(handoverKey, &entry);
-    }
   };
   // keep=false throws the stretch away: it turned out to be the launcher
   // sitting alone, which is exactly the time this exists not to count.
   const auto closeSegment = [&](std::time_t now, bool keep) {
-    const long long idleSeconds = idle ? idle->stop() : 0;
-    const std::string idleNote = idle ? idle->summary() : std::string();
-    idle.reset();
-    inGame = false;
-    handover_update(handoverKey, nullptr);
+    std::string idleNote;
+    const PlaySegment seg = run.close(now, keep, &idleNote);
     if (!keep)
       return;
-    session.segments.push_back({segStart, now, idleSeconds, segExe});
-    std::string detail = "game closed: " + segExe + " after " +
-                         vlog::duration(static_cast<long long>(now - segStart));
-    if (idleSeconds > 0)
-      detail += " (" + vlog::duration(idleSeconds) + " idle)";
+    session.segments.push_back(seg);
+    std::string detail = "game closed: " + seg.exe + " after " +
+                         vlog::duration(static_cast<long long>(seg.end - seg.start));
+    if (seg.idleSeconds > 0)
+      detail += " (" + vlog::duration(seg.idleSeconds) + " idle)";
     vlog::line("Play", detail);
     if (!idleNote.empty())
       vlog::line("Play", idleNote);
@@ -1425,7 +1795,7 @@ LocalSession run_local_session(const fs::path &gamePath,
       vlog::line("Play", "launcher detected: " + launchedName + " started " +
                              otherGame +
                              " -- remembered; launcher time is not counted");
-      if (inGame)
+      if (run.is_open())
         closeSegment(now, false);
       scan();
       mergeOutside();
@@ -1434,14 +1804,19 @@ LocalSession run_local_session(const fs::path &gamePath,
     const bool gameUp =
         viaLauncher ? !otherGame.empty() : (launchedIsGame || !otherGame.empty());
 
-    if (gameUp && !inGame) {
+    if (gameUp && !run.is_open()) {
       if (launchedIsGame && !viaLauncher)
         openSegment(now, launchedName, launchedName, launchedGamePid,
                     launchedGameCreated);
       else
         openSegment(now, otherGame, otherDetail, otherPid, otherCreated);
     }
-    else if (!gameUp && inGame)
+    else if (gameUp) {
+      if (launchedIsGame && !viaLauncher)
+        run.update(now, launchedGamePid, launchedGameCreated);
+      else
+        run.update(now, otherPid, otherCreated);
+    } else if (run.is_open())
       closeSegment(now, true);
 
     if (!anythingUp && now - sessionStart >= kStartupGraceSeconds)
@@ -1451,7 +1826,7 @@ LocalSession run_local_session(const fs::path &gamePath,
 
   const std::time_t sessionEnd = std::time(nullptr);
   publish_outside_games(installPrefix, {});
-  if (inGame)
+  if (run.is_open())
     closeSegment(sessionEnd, true);
   if (process)
     CloseHandle(process);
@@ -1525,9 +1900,13 @@ LocalSession watch_store_session(
   GameDirs *const knownGameDirs =
       find_game_dir(installDir, gameDirs).empty() ? nullptr : &gameDirs;
   const std::wstring installPrefix = dir_prefix(installDir);
+  DWORD gamePid = 0;
+  unsigned long long gameCreated = 0;
   const auto poll = [&](bool &clientUp, bool &storeUp) -> std::string {
     clientUp = false;
     storeUp = false;
+    gamePid = 0;
+    gameCreated = 0;
     std::string game;
     for (const DirProcess &p : all_procs()) {
       if (!under(p, installPrefix)) {
@@ -1540,8 +1919,11 @@ LocalSession watch_store_session(
         continue;
       }
       if (game.empty() &&
-          classify(p, L"", L"", false, knownGameDirs) == ProcKind::Game)
+          classify(p, L"", L"", false, knownGameDirs) == ProcKind::Game) {
         game = file_name_of(p.path);
+        gamePid = p.pid;
+        gameCreated = p.created;
+      }
     }
     return game;
   };
@@ -1551,10 +1933,7 @@ LocalSession watch_store_session(
   std::time_t launcherLastSeen = launchedAt;
   bool waitNoted = false;
   bool notified = false;
-  bool inGame = false;
-  std::time_t segStart = 0;
-  std::string segExe;
-  std::unique_ptr<IdleTracker> idle;
+  GameRun run;
 
   for (;;) {
     const std::time_t now = std::time(nullptr);
@@ -1566,12 +1945,10 @@ LocalSession watch_store_session(
     if (clientUp || storeUp)
       launcherLastSeen = now;
     if (!game.empty()) {
-      if (!inGame) {
-        inGame = true;
-        segStart = now;
-        segExe = game;
-        idle = std::make_unique<IdleTracker>();
-        idle->start();
+      if (run.is_open()) {
+        run.update(now, gamePid, gameCreated);
+      } else {
+        run.open(now, game, gamePid, gameCreated);
         vlog::line("Play", "game started: " + game + " (after " +
                                vlog::duration(static_cast<long long>(
                                    now - launchedAt)) +
@@ -1582,21 +1959,19 @@ LocalSession watch_store_session(
           onStarted();
         notified = true;
       }
-    } else if (inGame) {
-      const long long idleSeconds = idle->stop();
-      const std::string idleNote = idle->summary();
-      idle.reset();
-      inGame = false;
-      session.segments.push_back({segStart, now, idleSeconds, segExe});
-      std::string detail = "game closed: " + segExe + " after " +
-                           vlog::duration(static_cast<long long>(now - segStart));
-      if (idleSeconds > 0)
-        detail += " (" + vlog::duration(idleSeconds) + " idle)";
+    } else if (run.is_open()) {
+      std::string idleNote;
+      const PlaySegment seg = run.close(now, true, &idleNote);
+      session.segments.push_back(seg);
+      std::string detail = "game closed: " + seg.exe + " after " +
+                           vlog::duration(static_cast<long long>(seg.end - seg.start));
+      if (seg.idleSeconds > 0)
+        detail += " (" + vlog::duration(seg.idleSeconds) + " idle)";
       vlog::line("Play", detail);
       vlog::line("Play", idleNote);
     }
 
-    if (!inGame) {
+    if (!run.is_open()) {
       if (session.segments.empty()) {
         if (now - launchedAt >= kStartupTimeoutSeconds) {
           if (now - launcherLastSeen < kRestartGraceSeconds) {
@@ -1674,6 +2049,130 @@ LocalSession run_riot_session(const RiotGame &game,
   return session;
 }
 
+LocalSession run_epic_session(const EpicGame &game,
+                              const std::function<bool()> &launch,
+                              const std::function<void()> &onStarted) {
+  LocalSession session;
+#ifdef _WIN32
+  const bool viaLegendary = static_cast<bool>(launch);
+  vlog::line("EpicLaunch", game.displayName + " -- launching through " +
+                               (viaLegendary ? std::string("Legendary")
+                                             : "the Epic Games Launcher") +
+                               " (app " + game.appName + ")");
+  const bool started = viaLegendary ? launch() : launch_epic_game_egl(game);
+  if (!started) {
+    vlog::item("EpicLaunch", game.displayName, vlog::Status::Fail,
+               "the launch request was not accepted -- see the line above");
+    return session;
+  }
+  session = watch_store_session(
+      game.installDir, viaLegendary ? "Legendary launch" : "Epic Games Launcher",
+      nullptr,
+      [](const DirProcess &p) {
+        const std::wstring name = fs::path(p.lower).filename().wstring();
+        return name == L"epicgameslauncher.exe" || name == L"epicwebhelper.exe" ||
+               name == L"legendary.exe";
+      },
+      onStarted);
+  if (session.segments.empty())
+    vlog::item("EpicLaunch", game.displayName, vlog::Status::Skipped,
+               "no game process ever ran from " + game.installDir.u8string());
+#else
+  std::cout << "[MOCK] Linux: Skipping Epic launch for " << game.appName << "\n";
+  (void)launch;
+  (void)onStarted;
+#endif
+  return session;
+}
+
+LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &rom,
+                                const SwitchGameRef &game,
+                                const std::function<void()> &onStarted) {
+  LocalSession session;
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = switch_emulator_images(load_switch_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+
+  HANDLE process = nullptr;
+  const SwitchHit already = find_switch_game(game, extraExes);
+  if (already.pid) {
+    vlog::line("Play", shown + " is already running in " + already.exe + " -- timing it there");
+  } else {
+    vlog::line("Play", "Switch game -- starting " + emu + " with " + rom.filename().u8string());
+    if (!start_process(emulator.exe, &process, switch_launch_args(emulator, rom)))
+      return session;
+  }
+  session.started = true;
+
+  // Long: the first run of a game compiles shaders before its title shows,
+  // and an emulator missing keys or firmware sits on a prompt.
+  const int kStartupTimeoutSeconds = 180;
+  // A game that restarts itself, or a title that blinks while the window is
+  // rebuilt for fullscreen, is the same run.
+  const int kGoneGraceSeconds = 6;
+
+  GameRun run;
+  bool seen = false;
+  bool notified = false;
+  const std::time_t startedAt = std::time(nullptr);
+  std::time_t lastSeen = 0;
+  for (;;) {
+    const std::time_t now = std::time(nullptr);
+    const SwitchHit hit = find_switch_game(game, extraExes);
+    if (hit.pid) {
+      if (!run.is_open()) {
+        run.open(now, hit.exe, hit.pid, hit.created);
+        vlog::line("Play", shown + " is up in " + hit.exe);
+      } else {
+        run.update(now, hit.pid, hit.created);
+      }
+      if (!notified && onStarted)
+        onStarted();
+      notified = true;
+      seen = true;
+      lastSeen = now;
+    } else if (run.is_open()) {
+      if (now - lastSeen >= kGoneGraceSeconds) {
+        std::string idleNote;
+        const PlaySegment segment = run.close(lastSeen, true, &idleNote);
+        if (segment.end > segment.start)
+          session.segments.push_back(segment);
+        if (!idleNote.empty())
+          vlog::line("Play", idleNote);
+        vlog::line("Play", shown + " closed -- the emulator is back on its game list or gone");
+        break;
+      }
+    } else if (!seen) {
+      if (process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
+        vlog::item("Play", shown, vlog::Status::Skipped,
+                   emulator.exe.filename().u8string() +
+                       " closed before the game's title showed -- nothing recorded");
+        break;
+      }
+      if (now - startedAt >= kStartupTimeoutSeconds) {
+        vlog::item("Play", shown, vlog::Status::Skipped,
+                   emu + " never showed the game running within " +
+                       std::to_string(kStartupTimeoutSeconds) + "s -- nothing recorded");
+        break;
+      }
+    } else {
+      break;
+    }
+    Sleep(2000);
+  }
+  if (process)
+    CloseHandle(process);
+#else
+  std::cout << "[MOCK] Linux: Skipping Switch launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+#endif
+  return session;
+}
+
 bool is_game_running_in_dir(const fs::path &installDir) {
 #ifdef _WIN32
   return !procs_in_dir(installDir).empty();
@@ -1714,6 +2213,33 @@ int quit_games_in_dir(const fs::path &installDir, int graceSeconds,
     return static_cast<int>(pids.size());
   }
 
+  // Windows lets a program neither message nor end one running as
+  // administrator unless it is one too. The game stays on QUIT, so say why.
+  const auto terminate = [](DWORD pid) {
+    HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+    if (hProcess && TerminateProcess(hProcess, 0)) {
+      CloseHandle(hProcess);
+      return;
+    }
+    const DWORD error = GetLastError();
+    if (hProcess)
+      CloseHandle(hProcess);
+    std::string exe = "process " + std::to_string(pid);
+    bool running = false;
+    for (const DirProcess &p : all_procs())
+      if (p.pid == pid) {
+        exe = file_name_of(p.path);
+        running = true;
+      }
+    if (!running)
+      return;  // it closed by itself meanwhile
+    vlog::item("Play", exe, vlog::Status::Fail,
+               "Windows refused to let Vortex close it (error " + std::to_string(error) + ")" +
+                   (error == ERROR_ACCESS_DENIED
+                        ? " -- it runs as administrator or is protected; close it from the game"
+                        : ""));
+  };
+
   // A game the session found outside the folder -- Minecraft, started by
   // Prism -- goes first, and on its own: closing the launcher does not close
   // it, and it gets longer to save, since a world killed mid-save is lost.
@@ -1728,13 +2254,8 @@ int quit_games_in_dir(const fs::path &installDir, int graceSeconds,
         break;
       Sleep(500);
     }
-    for (DWORD pid : live_outside_games(prefix)) {
-      HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-      if (hProcess) {
-        TerminateProcess(hProcess, 0);
-        CloseHandle(hProcess);
-      }
-    }
+    for (DWORD pid : live_outside_games(prefix))
+      terminate(pid);
   }
 
   const std::vector<DWORD> pids = pids_in_dir(installDir);
@@ -1749,13 +2270,8 @@ int quit_games_in_dir(const fs::path &installDir, int graceSeconds,
 
   // Still up: no window, ignored WM_CLOSE, or sitting on a confirm dialog.
   // An elevated game refuses the handle, and there is nothing more to do.
-  for (DWORD pid : pids_in_dir(installDir)) {
-    HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-    if (hProcess) {
-      TerminateProcess(hProcess, 0);
-      CloseHandle(hProcess);
-    }
-  }
+  for (DWORD pid : pids_in_dir(installDir))
+    terminate(pid);
   return static_cast<int>(outside.size() + pids.size());
 #else
   (void)installDir;
@@ -1765,8 +2281,46 @@ int quit_games_in_dir(const fs::path &installDir, int graceSeconds,
 #endif
 }
 
+bool is_switch_game_running(const SwitchGameRef &game) {
+#ifdef _WIN32
+  return find_switch_game(game, switch_emulator_images(load_switch_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_switch_game(const SwitchGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = switch_emulator_images(load_switch_settings());
+  const SwitchHit hit = find_switch_game(game, extraExes);
+  if (!hit.pid)
+    return 0;
+  EnumWindows(post_close_to_pid, static_cast<LPARAM>(hit.pid));
+  // A yuzu-family emulator asks before it closes with a game running; the
+  // answer is waited for, then the game is closed the way a PC game would be.
+  for (int waited = 0; waited < graceSeconds * 2; ++waited) {
+    Sleep(500);
+    if (find_switch_game(game, extraExes).pid != hit.pid)
+      return 1;
+  }
+  HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, hit.pid);
+  if (!process || !TerminateProcess(process, 0))
+    vlog::item("Play", hit.exe, vlog::Status::Fail,
+               "Windows refused to let Vortex close it (error " +
+                   std::to_string(GetLastError()) + ")");
+  if (process)
+    CloseHandle(process);
+  return 1;
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// GameWatcher -- the library, watched from VortexTray.exe.
+// GameWatcher -- the library, watched from the launcher or VortexTray.exe.
 // ─────────────────────────────────────────────────────────────────────────────
 #ifdef _WIN32
 namespace {
@@ -1855,6 +2409,10 @@ struct GameWatcher::Impl {
     std::wstring installDirLower;  // the same without it
     std::wstring launchedLower, launchedDirLower;
     bool steam = false, store = false, riot = false;
+    // A Switch ROM: up while an emulator's window title names it, which is
+    // all that tells it apart from every other game the same emulator runs.
+    bool switchGame = false;
+    SwitchGameRef switchRef;
 
     // Settled the first time anything runs from the folder: the walk for
     // engine files is a disk read, and most of the library never runs.
@@ -1872,15 +2430,22 @@ struct GameWatcher::Impl {
     bool steamRunning = false;
 
     bool inGame = false;
+    bool play = false;   // carried on from a launch Vortex made
     std::time_t segStart = 0;
     std::string segExe;
     std::unique_ptr<IdleTracker> idle;
-    // The process the session opened on, held so its exit time can be read
+    long long idleBefore = 0; // from the watcher this session was carried on from
+    // The process standing for the game, held so its exit time can be read
     // once it has gone: a sweep that runs late must not make the session
     // longer. And when the last sweep still saw the game up -- the session
     // ended somewhere after that.
     std::unique_ptr<void, HandleCloser> segProcess;
+    DWORD segPid = 0;
+    unsigned long long segCreated = 0;
     std::time_t lastSeenUp = 0;
+    std::time_t lastSaved = 0;
+    // Its games outside the folder are in g_outsideGames, for QUIT.
+    bool published = false;
   };
 
   // A game whose launcher had gone, proven but not tied to one target.
@@ -1893,6 +2458,13 @@ struct GameWatcher::Impl {
     std::vector<size_t> candidates;
   };
 
+  Owner owner = Owner::Tray;
+  std::string handedBy;
+  // Emulators set up in Vortex under a name Vortex would not know them by.
+  std::vector<std::wstring> switchExes;
+  bool anySwitch = false;
+  std::set<std::string> claimed;
+  std::set<std::wstring> claimedDirs;
   std::vector<Target> targets;
   std::unordered_map<DWORD, Proc> procs;
   unsigned generation = 0;
@@ -1914,6 +2486,21 @@ struct GameWatcher::Impl {
       }
     }
     return best;
+  }
+
+  const char *category() const { return owner == Owner::Launcher ? "Play" : "Tray"; }
+
+  bool is_claimed(const std::string &key) const { return claimed.count(key) != 0; }
+  bool is_claimed(const Target &t) const {
+    return is_claimed(t.t.key) || claimedDirs.count(t.installDirLower) != 0;
+  }
+
+  // Two installs can share a key (the same IGDB id); only one holds a session.
+  bool key_active(const std::string &key) const {
+    for (const Target &t : targets)
+      if (t.inGame && t.t.key == key)
+        return true;
+    return false;
   }
 
   bool alive(DWORD pid, unsigned long long created) const {
@@ -1998,35 +2585,76 @@ struct GameWatcher::Impl {
     return everything;
   }
 
-  void open_session(Target &t, std::time_t now, std::time_t start,
-                    const std::string &exe, DWORD pid, unsigned long long created) {
+  void hold_process(Target &t, DWORD pid, unsigned long long created) {
+    t.segPid = pid;
+    t.segCreated = created;
+    t.segProcess.reset(pid ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                         FALSE, pid)
+                           : nullptr);
+  }
+
+  void checkpoint(Target &t, std::time_t now) {
+    HandoverEntry e;
+    e.key = t.t.key;
+    e.name = t.t.name;
+    e.play = t.play;
+    e.pid = t.segPid;
+    e.created = t.segCreated;
+    e.start = t.segStart;
+    e.exe = t.segExe;
+    e.lastSeen = now;
+    e.idle = t.idleBefore + (t.idle ? t.idle->idle_seconds() : 0);
+    handover_update(e.key, &e);
+    t.lastSaved = now;
+  }
+
+  void open_session(Target &t, std::time_t now, std::time_t start, const std::string &exe,
+                    DWORD pid, unsigned long long created, const HandoverEntry *from) {
+    t.play = from && from->play;
+    t.idleBefore = from ? from->idle : 0;
+    // Never into what is already recorded, whether start came from the
+    // process's creation or from a checkpoint.
+    const std::time_t counted = last_recorded_end(t.t.key);
+    if (counted > start) {
+      start = std::min(counted, now);
+      t.idleBefore = 0;
+    }
     t.inGame = true;
     t.segStart = start;
     t.segExe = exe;
     t.lastSeenUp = now;
-    t.segProcess.reset(pid ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-                                         FALSE, pid)
-                           : nullptr);
+    hold_process(t, pid, created);
     t.idle = std::make_unique<IdleTracker>();
     t.idle->start();
-    HandoverEntry entry{t.t.key, pid, created, start, exe};
-    handover_update(t.t.key, &entry);
-    std::string line = "game started: " + t.t.name + " (" + exe + ")";
-    if (start < now)
-      line += ", running for " + vlog::duration(static_cast<long long>(now - start)) +
-              " already";
-    vlog::line("Tray", line);
+    checkpoint(t, now);
+
+    std::string running;
+    if (now - start >= 5)
+      running = ", running for " + vlog::duration(static_cast<long long>(now - start)) +
+                " already";
+    if (owner == Owner::Tray) {
+      vlog::line("Tray", "game started: " + t.t.name + " (" + exe + ")" +
+                             (from ? ", picked up from " + handedBy : std::string()) + running);
+    } else if (from) {
+      vlog::line("Play", t.t.name + " picked up from " + handedBy + " (" + exe + ")" + running);
+    } else {
+      vlog::phase("Play session");
+      vlog::line("Play", t.t.name + " started outside Vortex (" + exe + ")" + running);
+    }
   }
 
-  WatchedSession close_session(Target &t, std::time_t now, bool keep = true) {
+  // gameOver=false: timing stops here with the game still up (Exit, a PLAY
+  // taking over, the launcher closing with no tray).
+  WatchedSession close_session(Target &t, std::time_t now, bool keep = true,
+                               bool gameOver = true) {
     WatchedSession s;
     s.key = t.t.key;
     s.name = t.t.name;
     s.exe = t.segExe;
     s.start = t.segStart;
     s.end = now;
-    // The game's own exit time, when the process the session opened on is
-    // the one that went after the last sweep that saw it up.
+    // The game's own exit time, when the process standing for it is the one
+    // that went after the last sweep that saw it up.
     if (t.segProcess && WaitForSingleObject(t.segProcess.get(), 0) == WAIT_OBJECT_0) {
       FILETIME created{}, exited{}, kernel{}, user{};
       if (GetProcessTimes(t.segProcess.get(), &created, &exited, &kernel, &user)) {
@@ -2038,21 +2666,43 @@ struct GameWatcher::Impl {
       }
     }
     t.segProcess.reset();
-    s.idleSeconds = t.idle ? t.idle->stop() : 0;
+    const long long idleSeconds = t.idleBefore + (t.idle ? t.idle->stop() : 0);
+    s.idleSeconds =
+        std::max(0LL, std::min(idleSeconds, static_cast<long long>(s.end - s.start)));
     const std::string idleNote = t.idle ? t.idle->summary() : std::string();
     t.idle.reset();
     t.inGame = false;
+    // Recorded first, cleared second; see recover_checkpoint().
+    const bool recorded = keep && s.end > s.start;
+    if (recorded)
+      record_play_session(s.key, s.name, s.start, s.end, s.idleSeconds);
     handover_update(t.t.key, nullptr);
-    if (!keep)
+    if (!recorded)
       return s;
-    std::string line = "game closed: " + t.t.name + " after " +
-                       vlog::duration(static_cast<long long>(s.end - s.start));
-    if (s.idleSeconds > 0)
-      line += " (" + vlog::duration(s.idleSeconds) + " idle)";
-    vlog::line("Tray", line);
+
+    const std::string length = vlog::duration(static_cast<long long>(s.end - s.start));
+    const std::string idled =
+        s.idleSeconds > 0 ? " (" + vlog::duration(s.idleSeconds) + " idle)" : std::string();
+    const bool launcher = owner == Owner::Launcher;
+    const std::string what = launcher ? s.exe : s.name;
+    vlog::line(category(), gameOver ? "game closed: " + what + " after " + length + idled
+                                    : "timing stopped with " + what + " still running, after " +
+                                          length + idled);
     if (!idleNote.empty())
-      vlog::line("Tray", idleNote);
+      vlog::line(category(), idleNote);
+    vlog::item(category(), s.name, vlog::Status::Ok,
+               launcher ? "played for " + length + idled +
+                              (t.play ? "" : ", started outside Vortex")
+                        : "recorded " + length + idled);
     return s;
+  }
+
+  // close_session(), for the caller's list of what was recorded.
+  void end_session(Target &t, std::time_t now, std::vector<WatchedSession> &ended,
+                   bool gameOver = true) {
+    WatchedSession s = close_session(t, now, true, gameOver);
+    if (s.end > s.start)
+      ended.push_back(std::move(s));
   }
 
   WatchedSession close_orphan(Orphan &o, std::time_t now) {
@@ -2065,10 +2715,64 @@ struct GameWatcher::Impl {
     o.idle.reset();
     for (size_t i : o.candidates)
       s.candidates.emplace_back(targets[i].t.key, targets[i].t.name);
-    vlog::line("Tray", "unassigned game closed: " + o.exe + " after " +
-                           vlog::duration(static_cast<long long>(now - o.start)) +
-                           " -- the launcher will ask which game it was");
+    UnassignedSession u;
+    u.exe = s.exe;
+    u.start = s.start;
+    u.end = s.end;
+    u.idle_seconds = s.idleSeconds;
+    u.candidates = s.candidates;
+    append_unassigned_session(u);
+    vlog::line(category(), "unassigned game closed: " + o.exe + " after " +
+                               vlog::duration(static_cast<long long>(now - o.start)) +
+                               " -- the launcher will ask which game it was");
     return s;
+  }
+
+  // What the checkpoint file holds, sorted on the first sweep. A live one is
+  // filed under the target it belongs to now -- its key may have moved since it
+  // was written. A dead one is recorded and cleared here.
+  std::map<size_t, HandoverEntry> adopt_checkpoints(std::time_t now, std::set<DWORD> &livePids,
+                                                    std::vector<WatchedSession> &ended) {
+    std::map<size_t, HandoverEntry> live;
+    const std::time_t bootedAt = now - static_cast<std::time_t>(GetTickCount64() / 1000ULL);
+    for (const HandoverEntry &e : read_handover()) {
+      const bool running = e.pid != 0 && alive(e.pid, e.created);
+      if (running)
+        livePids.insert(e.pid);
+      if (is_claimed(e.key))
+        continue;
+
+      const int where = running ? procs[e.pid].target : -1;
+      int index = where;
+      for (size_t i = 0; index < 0 && i < targets.size(); ++i)
+        if (targets[i].t.key == e.key)
+          index = static_cast<int>(i);
+
+      bool carryOn = false;
+      if (index >= 0) {
+        Target &t = targets[static_cast<size_t>(index)];
+        // Steam's flag names no process, so a session that rests on it alone is
+        // the same one only if it was seen moments ago, in this boot.
+        const bool onFlagAlone = e.pid == 0 && t.steam && t.steamRunning && e.lastSeen > 0 &&
+                                 e.lastSeen >= bootedAt &&
+                                 now - e.lastSeen < 2 * kCheckpointSeconds;
+        carryOn = (running || onFlagAlone) && !is_claimed(t) &&
+                  live.count(static_cast<size_t>(index)) == 0;
+        if (carryOn) {
+          // An emulator up is not its game up; the title decides that.
+          if (running && where < 0 && !t.switchGame)
+            t.adopted.push_back({e.pid, e.created});
+          live.emplace(static_cast<size_t>(index), e);
+        }
+      }
+      if (carryOn)
+        continue;
+      WatchedSession s;
+      if (recover_checkpoint(e, category(), &s))
+        ended.push_back(std::move(s));
+      handover_update(e.key, nullptr);
+    }
+    return live;
   }
 
   // Games a launcher ran from outside its folder and then left: Prism set to
@@ -2077,7 +2781,7 @@ struct GameWatcher::Impl {
   // game library it loaded, which for Minecraft name Prism's data folder --
   // and, failing that, by the exe a launcher was seen starting before. What
   // still cannot be tied to exactly one game is tracked anyway and asked about.
-  void sweep_orphans(std::time_t now, const std::map<std::string, HandoverEntry> &handed) {
+  void sweep_orphans(std::time_t now, const std::set<DWORD> &handedPids) {
     const std::vector<OutsideSignature> signatures = read_outside_games();
 
     // Only games played through a launcher whose game is not in its own
@@ -2111,11 +2815,9 @@ struct GameWatcher::Impl {
       const Proc &proc = entry.second;
       if (!proc.readable || proc.target >= 0 || starts_with(proc.p.lower, windowsDir))
         continue;
-      bool handedOver = false;
-      for (const auto &h : handed)
-        if (h.second.pid == proc.p.pid)
-          handedOver = true;
-      if (handedOver)
+      if (handedPids.count(proc.p.pid))
+        continue;
+      if (is_switch_emulator_image(proc.p.lower, switchExes))
         continue;
       // Anti-cheat is never probed, wherever it runs.
       if (proc.p.lower.find(L"\\riot") != std::wstring::npos ||
@@ -2195,8 +2897,8 @@ struct GameWatcher::Impl {
       const std::string exe = file_name_of(proc.p.path);
       if (pool.size() == 1) {
         targets[pool[0]].adopted.push_back({proc.p.pid, proc.p.created});
-        vlog::line("Tray", exe + " is still running after its launcher closed -- "
-                               "counted as " + targets[pool[0]].t.name);
+        vlog::line(category(), exe + " is still running after its launcher closed -- "
+                                     "counted as " + targets[pool[0]].t.name);
         continue;
       }
       // 4. Nothing guessed. Tracked to its end, then asked about.
@@ -2206,17 +2908,24 @@ struct GameWatcher::Impl {
       orphan.exe = exe;
       const std::time_t created = ticks_to_time(proc.p.created);
       orphan.start = created > 0 && created <= now ? created : now;
+      // Not over what an earlier watcher already closed and asked about, nor
+      // what has since been assigned to one of the games it could be.
+      for (const UnassignedSession &before : read_unassigned_sessions())
+        if (before.exe == exe && before.end <= now)
+          orphan.start = std::max(orphan.start, before.end);
+      for (size_t i : pool)
+        orphan.start = std::max(orphan.start, std::min(last_recorded_end(targets[i].t.key), now));
       orphan.idle = std::make_unique<IdleTracker>();
       orphan.idle->start();
       orphan.candidates = pool;
-      vlog::line("Tray", exe + " is a game left running by a launcher that closed, "
-                             "but could be any of " + std::to_string(pool.size()) +
-                             " games -- tracking it, the launcher will ask");
+      vlog::line(category(), exe + " is a game left running by a launcher that closed, "
+                                   "but could be any of " + std::to_string(pool.size()) +
+                                   " games -- tracking it, the launcher will ask");
       orphans.push_back(std::move(orphan));
     }
   }
 
-  std::vector<WatchedSession> poll(bool steamChanged, bool allowNew) {
+  std::vector<WatchedSession> poll(bool steamChanged) {
     std::vector<WatchedSession> ended;
     const std::time_t now = std::time(nullptr);
     refresh_processes();
@@ -2234,18 +2943,46 @@ struct GameWatcher::Impl {
       if (t.steam && (steamChanged || firstPoll || t.inGame))
         t.steamRunning = is_steam_game_running(t.t.appid);
 
-    std::map<std::string, HandoverEntry> handed;
-    if (firstPoll) {
-      for (HandoverEntry &e : read_handover()) {
-        if (e.pid == 0 || !alive(e.pid, e.created))
+    // Each emulator process shows at most one game: the one its titles name
+    // most surely.
+    std::map<size_t, SwitchHit> switchHits;
+    if (anySwitch) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const SwitchProc &proc : switch_procs(readable, switchExes)) {
+        if (proc.titles.empty() && proc.loadedRom.empty())
           continue;
-        const int where = procs[e.pid].target;
-        for (Target &t : targets)
-          if (t.t.key == e.key && where < 0)
-            t.adopted.push_back({e.pid, e.created});
-        handed[e.key] = e;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].switchGame)
+            continue;
+          const int score = switch_process_score(proc.titles, proc.loadedRom,
+                                                 targets[i].switchRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        SwitchHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
       }
-      sweep_orphans(now, handed);
+    }
+
+    std::map<size_t, HandoverEntry> handed;
+    if (firstPoll) {
+      std::set<DWORD> livePids;
+      handed = adopt_checkpoints(now, livePids, ended);
+      sweep_orphans(now, livePids);
     }
 
     for (size_t i = 0; i < targets.size(); ++i) {
@@ -2256,7 +2993,10 @@ struct GameWatcher::Impl {
                                        return !alive(a.pid, a.created);
                                      }),
                       t.adopted.end());
-      if (bucket.empty() && t.outside.empty() && t.adopted.empty() &&
+      const auto switchHit = t.switchGame ? switchHits.find(i) : switchHits.end();
+      if (t.switchGame && switchHit == switchHits.end() && !t.inGame)
+        continue;
+      if (!t.switchGame && bucket.empty() && t.outside.empty() && t.adopted.empty() &&
           t.lastLaunchers.empty() && !t.steamRunning && !t.inGame)
         continue;
 
@@ -2348,11 +3088,13 @@ struct GameWatcher::Impl {
       // Learned, as run_local_session() learns it: the picked exe is up and
       // something else from the folder is the game, so the picked one is a
       // launcher, and the time it ran alone was not play.
-      if (!t.steam && !t.store && !t.viaLauncher && launchedAlive && otherGame) {
+      // A claimed game's play thread learns this for itself.
+      if (!t.steam && !t.store && !t.viaLauncher && launchedAlive && otherGame &&
+          !is_claimed(t)) {
         t.viaLauncher = true;
         remember_launcher(t.t.installDir, t.t.gamePath);
-        vlog::line("Tray", "launcher detected: " + t.t.gamePath.filename().u8string() +
-                               " -- remembered; launcher time is not counted");
+        vlog::line(category(), "launcher detected: " + t.t.gamePath.filename().u8string() +
+                                   " -- remembered; launcher time is not counted");
         if (t.inGame)
           close_session(t, now, false);
         evaluate();
@@ -2395,30 +3137,73 @@ struct GameWatcher::Impl {
         created = a.created;
       }
 
-      if (up && !t.inGame && allowNew) {
+      if (switchHit != switchHits.end()) {
+        up = true;
+        exe = switchHit->second.exe;
+        pid = switchHit->second.pid;
+        created = switchHit->second.created;
+      }
+
+      const bool mine = !is_claimed(t);
+      if (up && !t.inGame && mine && !key_active(t.t.key)) {
         std::time_t start = now;
         const std::time_t began = ticks_to_time(created);
-        if (firstPoll) {
-          // Already running when the watch began: the hand-over says when
-          // its run started; failing that, the process itself does.
-          auto h = handed.find(t.t.key);
-          if (h != handed.end() && h->second.start > 0 && h->second.start <= now)
-            start = h->second.start;
-          else if (began > 0 && began <= now)
-            start = began;
-        } else if (began > 0 && began <= now && began + 2 >= lastPoll) {
-          // Started since the last sweep: from when it started, not from
-          // when the sweep happened to see it. A process older than that
-          // was there before and only now became the game (a launcher's
-          // child that just loaded its engine), and starts now.
+        const auto h = handed.find(i);
+        const HandoverEntry *from = h == handed.end() ? nullptr : &h->second;
+        if (from && from->start > 0 && from->start <= now) {
+          // Carried on: the checkpoint says when its run started.
+          start = from->start;
+        } else if (!t.switchGame && began > 0 && began <= now &&
+                   (firstPoll || began + 2 >= lastPoll)) {
+          // Already running when the watch began, or started since the last
+          // sweep: from when it started, not from when a sweep happened to see
+          // it. A process older than that was there before and only now became
+          // the game (a launcher's child that just loaded its engine), and
+          // starts now.
           start = began;
         }
-        open_session(t, now, start, exe, pid, created);
+        open_session(t, now, start, exe, pid, created, from);
+        if (from) {
+          // The key moved while the session was open.
+          if (from->key != t.t.key && !key_active(from->key))
+            handover_update(from->key, nullptr);
+          handed.erase(h);
+        }
       } else if (up && t.inGame) {
         t.lastSeenUp = now;
+        const bool changed = pid != t.segPid || created != t.segCreated;
+        if (changed)
+          hold_process(t, pid, created);
+        if (changed || now - t.lastSaved >= kCheckpointSeconds)
+          checkpoint(t, now);
       } else if (!up && t.inGame) {
-        ended.push_back(close_session(t, now));
+        end_session(t, now, ended);
       }
+
+      // So QUIT reaches a game running outside the folder.
+      if (owner == Owner::Launcher && mine) {
+        std::vector<TrackedProcess> outside;
+        if (t.inGame) {
+          outside = t.outside.proven_processes();
+          outside.insert(outside.end(), t.adopted.begin(), t.adopted.end());
+        }
+        if (!outside.empty() || t.published) {
+          t.published = !outside.empty();
+          publish_outside_games(t.prefix, std::move(outside));
+        }
+      }
+    }
+
+    // Checkpointed as running, but what runs is not the game: it goes as far
+    // as it was last seen.
+    for (const auto &left : handed) {
+      const HandoverEntry &e = left.second;
+      if (key_active(e.key))
+        continue;
+      WatchedSession s;
+      if (recover_checkpoint(e, category(), &s))
+        ended.push_back(std::move(s));
+      handover_update(e.key, nullptr);
     }
 
     for (auto it = orphans.begin(); it != orphans.end();) {
@@ -2435,12 +3220,99 @@ struct GameWatcher::Impl {
     return ended;
   }
 
+  std::vector<WatchedSession> claim(const std::string &key, const fs::path &installDir) {
+    std::vector<WatchedSession> ended;
+    const std::time_t now = std::time(nullptr);
+    const std::wstring dir = strip_separators(lower_copy(installDir.wstring()));
+    if (!dir.empty())
+      claimedDirs.insert(dir);
+    for (Target &t : targets) {
+      if (t.t.key != key && t.installDirLower != dir)
+        continue;
+      if (t.inGame)
+        end_session(t, now, ended, false);
+      t.published = false;  // the play thread publishes from here
+    }
+    claimed.insert(key);
+    return ended;
+  }
+
+  void release(const std::string &key, const fs::path &installDir) {
+    const std::wstring dir = strip_separators(lower_copy(installDir.wstring()));
+    claimed.erase(key);
+    claimedDirs.erase(dir);
+    // The play thread may have learned that the picked exe is a launcher.
+    for (Target &t : targets)
+      if (t.t.key == key || t.installDirLower == dir) {
+        t.dirsResolved = false;
+        t.viaLauncher = false;
+      }
+  }
+
+  std::vector<WatchedSession> split(const std::string &key) {
+    std::vector<WatchedSession> ended;
+    const std::time_t now = std::time(nullptr);
+    for (Target &t : targets) {
+      if (!t.inGame || t.t.key != key || now <= t.segStart)
+        continue;
+      WatchedSession s;
+      s.key = key;
+      s.name = t.t.name;
+      s.exe = t.segExe;
+      s.start = t.segStart;
+      s.end = now;
+      s.idleSeconds =
+          std::min(t.idleBefore + t.idle->stop(), static_cast<long long>(now - t.segStart));
+      record_play_session(s.key, s.name, s.start, s.end, s.idleSeconds);
+      vlog::line(category(), t.t.name + ": " +
+                                 vlog::duration(static_cast<long long>(now - t.segStart)) +
+                                 " saved ahead of a playtime edit, still timing");
+      t.segStart = now;
+      t.idleBefore = 0;
+      t.idle = std::make_unique<IdleTracker>();
+      t.idle->start();
+      checkpoint(t, now);
+      ended.push_back(std::move(s));
+    }
+    return ended;
+  }
+
+  void rekey(const fs::path &installDir, const std::string &key, const std::string &name) {
+    const std::wstring dir = strip_separators(lower_copy(installDir.wstring()));
+    for (Target &t : targets) {
+      if (t.installDirLower != dir)
+        continue;
+      const std::string oldKey = t.t.key;
+      t.t.key = key;
+      t.t.name = name;
+      if (t.inGame) {
+        if (oldKey != key && !key_active(oldKey))
+          handover_update(oldKey, nullptr);
+        checkpoint(t, std::time(nullptr));
+      }
+    }
+  }
+
+  void detach() {
+    const std::time_t now = std::time(nullptr);
+    for (Target &t : targets) {
+      if (!t.inGame)
+        continue;
+      checkpoint(t, now);
+      t.idle.reset();
+      t.segProcess.reset();
+      t.inGame = false;
+    }
+    // Found again by the next watcher's sweep_orphans().
+    orphans.clear();
+  }
+
   std::vector<WatchedSession> close_all() {
     std::vector<WatchedSession> ended;
     const std::time_t now = std::time(nullptr);
     for (Target &t : targets)
       if (t.inGame)
-        ended.push_back(close_session(t, now));
+        end_session(t, now, ended, false);
     for (Orphan &o : orphans)
       ended.push_back(close_orphan(o, now));
     orphans.clear();
@@ -2449,9 +3321,12 @@ struct GameWatcher::Impl {
 #endif
 };
 
-GameWatcher::GameWatcher(std::vector<WatchTarget> targets)
+GameWatcher::GameWatcher(std::vector<WatchTarget> targets, Owner owner,
+                         std::string handedBy)
     : d(std::make_unique<Impl>()) {
 #ifdef _WIN32
+  d->owner = owner;
+  d->handedBy = std::move(handedBy);
   d->targets.reserve(targets.size());
   for (WatchTarget &w : targets) {
     if (w.key.empty() || w.installDir.empty())
@@ -2459,7 +3334,16 @@ GameWatcher::GameWatcher(std::vector<WatchTarget> targets)
     Impl::Target t;
     t.steam = w.source == "Steam";
     t.riot = w.source == "Riot";
-    t.store = t.riot || w.source == "EA";
+    t.switchGame = w.source == "Switch";
+    // Nothing of a Switch game runs from its "folder" (the ROM), so none of
+    // the launcher learning a local game gets applies to it.
+    t.store = t.riot || t.switchGame || w.source == "EA" || w.source == "Epic";
+    if (t.switchGame) {
+      t.switchRef.titleId = switch_title_id_of(w.gamePath);
+      t.switchRef.names = {w.name, switch_clean_name(w.gamePath.stem().u8string())};
+      t.switchRef.rom = w.gamePath;
+      d->anySwitch = true;
+    }
     t.prefix = dir_prefix(w.installDir);
     t.installDirLower = strip_separators(lower_copy(w.installDir.wstring()));
     if (!w.gamePath.empty()) {
@@ -2470,21 +3354,119 @@ GameWatcher::GameWatcher(std::vector<WatchTarget> targets)
     d->targets.push_back(std::move(t));
   }
   d->buckets.resize(d->targets.size());
+  if (d->anySwitch)
+    d->switchExes = switch_emulator_images(load_switch_settings());
 #else
   (void)targets;
+  (void)owner;
+  (void)handedBy;
 #endif
 }
 
 GameWatcher::~GameWatcher() = default;
 
-std::vector<WatchedSession> GameWatcher::poll(bool steamChanged, bool allowNew) {
+std::vector<WatchedSession> GameWatcher::poll(bool steamChanged) {
 #ifdef _WIN32
-  return d->poll(steamChanged, allowNew);
+  return d->poll(steamChanged);
 #else
   (void)steamChanged;
-  (void)allowNew;
   return {};
 #endif
+}
+
+std::vector<WatchedSession> GameWatcher::claim(const std::string &key,
+                                               const fs::path &installDir) {
+#ifdef _WIN32
+  return d->claim(key, installDir);
+#else
+  (void)key;
+  (void)installDir;
+  return {};
+#endif
+}
+
+void GameWatcher::release(const std::string &key, const fs::path &installDir) {
+#ifdef _WIN32
+  d->release(key, installDir);
+#else
+  (void)key;
+  (void)installDir;
+#endif
+}
+
+std::vector<WatchedSession> GameWatcher::split(const std::string &key) {
+#ifdef _WIN32
+  return d->split(key);
+#else
+  (void)key;
+  return {};
+#endif
+}
+
+void GameWatcher::rekey(const fs::path &installDir, const std::string &key,
+                        const std::string &name) {
+#ifdef _WIN32
+  d->rekey(installDir, key, name);
+#else
+  (void)installDir;
+  (void)key;
+  (void)name;
+#endif
+}
+
+void GameWatcher::detach() {
+#ifdef _WIN32
+  d->detach();
+#endif
+}
+
+std::vector<std::string> GameWatcher::active_dirs() const {
+  std::vector<std::string> dirs;
+#ifdef _WIN32
+  for (const Impl::Target &t : d->targets)
+    if (t.inGame)
+      dirs.push_back(t.t.installDir.u8string());
+#endif
+  return dirs;
+}
+
+// tray_watchlist.txt:
+// KEY \t NAME \t SOURCE \t APPID \t INSTALL_DIR \t GAME_PATH
+std::vector<WatchTarget> read_watch_targets() {
+  std::vector<WatchTarget> targets;
+  std::ifstream file(app_data_path("tray_watchlist.txt"));
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.empty() || line[0] == '#')
+      continue;
+    std::vector<std::string> f;
+    for (size_t start = 0;;) {
+      const size_t tab = line.find('\t', start);
+      f.push_back(line.substr(start, tab == std::string::npos ? std::string::npos
+                                                              : tab - start));
+      if (tab == std::string::npos)
+        break;
+      start = tab + 1;
+    }
+    if (f.size() < 6 || f[0].empty() || f[4].empty())
+      continue;
+    WatchTarget t;
+    t.key = f[0];
+    t.name = f[1];
+    t.source = f[2];
+    try {
+      t.appid = std::stoi(f[3]);
+    } catch (...) {
+      t.appid = 0;
+    }
+    t.installDir = fs::u8path(f[4]);
+    if (!f[5].empty())
+      t.gamePath = fs::u8path(f[5]);
+    targets.push_back(std::move(t));
+  }
+  return targets;
 }
 
 std::vector<WatchedSession> GameWatcher::close_all() {

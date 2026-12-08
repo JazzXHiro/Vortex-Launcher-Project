@@ -6,76 +6,225 @@ import Vortex
 
 // The one-time Steam sign-in behind the Library's NOT INSTALLED toggle.
 //
-// Steam keeps no list of what an account owns on disk, and the Web API that
-// has one wants either a developer key or the access token Steam's own store
-// hands a signed-in session. This is that session: the player signs in on
+// Steam keeps no list of what an account owns on disk; the Web API has one,
+// and Steam's own store pages reach it through the store's API proxy with a
+// signed-in session's cookies. This is that session: the player signs in on
 // Steam's real login page, Steam Guard and all, and Vortex never sees the
-// password. The session's cookies stay in a WebEngine profile of their own --
-// not YouTubePlayer's off-the-record one -- and only the short-lived Web API
-// token read from it is handed to the bridge, for one request at a time.
+// password. The session's cookies stay in a WebEngine profile of their own
+// per Steam account -- not YouTubePlayer's off-the-record one -- and only the
+// lists read with them (owned games, the family's shared ones) are handed to
+// the bridge.
 //
 // Chromium is heavy, so neither view exists until it is needed: the login
-// page while its popup is up, the token fetch for the second it takes.
+// page while its popup is up, the library read for the seconds it takes.
 Item {
     id: steam
 
     property var api: vortexApi
 
-    // The persistent profile the session lives in. Passed to the bridge on
-    // sign-out, which clears its cookies from C++ (the QML profile has no
-    // cookie API of its own). Taken once the prototype is complete, so the
-    // profile is built with the storage settings below and not the defaults.
-    property var profile: null
-    Component.onCompleted: steam.profile = steamProfile.instance()
+    // One persistent profile per Steam account, by storage name: the bridge
+    // says which account's session to use (VortexBridge::m_steamSessions), so
+    // switching accounts in Steam never signs another one out. A profile is
+    // passed to the bridge on sign-out, which clears its cookies from C++ (the
+    // QML profile has no cookie API of its own). Each is taken once its
+    // prototype is complete, so it is built with the storage settings below.
+    property var profiles: ({})
+    function profileFor(name) {
+        if (!name)
+            return null
+        let entry = steam.profiles[name]
+        if (!entry) {
+            const prototype = profilePrototype.createObject(steam, { storageName: name })
+            entry = { prototype: prototype, profile: prototype.instance() }
+            steam.profiles[name] = entry
+        }
+        return entry.profile
+    }
+
+    Component {
+        id: profilePrototype
+        WebEngineProfilePrototype {
+            // Steam's session cookie can be a session-only one; without this it
+            // would be dropped at exit and the sign-in would not be one-time.
+            persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
+            httpCacheType: WebEngineProfile.MemoryHttpCache
+        }
+    }
+
+    // The profile the popup signs in with, fixed while it is open.
+    property string loginProfile: ""
 
     function signIn() {
+        if (!steam.api)
+            return
+        steam.loginProfile = steam.api.steamLoginProfileName
         loginPopup.open()
     }
 
     function signOut() {
         if (steam.api)
-            steam.api.signOutSteam(steam.profile)
+            steam.api.signOutSteam(steam.profileFor(steam.api.steamLoginProfileName))
     }
 
-    // Reads a fresh token from the session and passes it on.
-    function refresh() {
-        if (!tokenFetch.active)
-            tokenFetch.active = true
-    }
-
-    WebEngineProfilePrototype {
-        id: steamProfile
-        storageName: "VortexSteam"
-        // Steam's session cookie can be a session-only one; without this it
-        // would be dropped at exit and the sign-in would not be one-time.
-        persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
-        httpCacheType: WebEngineProfile.MemoryHttpCache
+    // Reads the library through the session in profile `name` and passes it
+    // on. One at a time; a request for another profile meanwhile runs next.
+    property string fetchProfile: ""
+    property string queuedProfile: ""
+    function refresh(name) {
+        if (!name)
+            return
+        if (tokenFetch.active) {
+            if (name !== steam.fetchProfile)
+                steam.queuedProfile = name
+            return
+        }
+        steam.fetchProfile = name
+        steam.fetchStage = 0
+        tokenFetch.active = true
     }
 
     Connections {
         target: steam.api
-        function onSteamTokenWanted() { steam.refresh() }
+        function onSteamTokenWanted(profileName) { steam.refresh(profileName) }
     }
 
-    // ── Token fetch ─────────────────────────────────────────────────────────
-    // The store's own async config carries the session's Web API token (the
-    // one store pages use to call the Web API themselves). Empty when the
-    // session is gone.
-    readonly property url tokenUrl: "https://store.steampowered.com/pointssummary/ajaxgetasyncconfig"
+    // ── Library read ────────────────────────────────────────────────────────
+    // What the account owns, and what its Steam Family lends it. This used to
+    // be a Web API token read from /pointssummary/ajaxgetasyncconfig and
+    // handed to the bridge for api.steampowered.com, but Steam has taken the
+    // token out of its pages (that address now answers with an account page),
+    // which read as "no session" and signed everyone out. Steam's own pages
+    // call the Web API through the store's /um/ proxy instead, authorised by
+    // the session's cookies; so does this. The hidden view loads a store page,
+    // as a person would -- which also renews the short-lived session cookie
+    // through login.steampowered.com while the longer sign-in holds -- reads
+    // who it is signed in as from #application_config's data-userinfo, and
+    // asks the proxy from inside the page. The proxy speaks protobuf; the few
+    // fields needed are encoded and decoded by hand below. Not signed in: one
+    // reload, then it counts as signed out.
+    readonly property url storeUrl: "https://store.steampowered.com/"
+    // 0: first load; 1: the reload.
+    property int fetchStage: 0
 
-    function finishFetch(text) {
+    // Runs in the page and starts the read; the answer lands in
+    // window.__vortexSteam as JSON { signedIn: "yes" | "no" | "unknown",
+    // steamid, owned: { ok, games | error }, family: { ok, inGroup, apps | error } }.
+    //
+    // Protobuf fields (steammessages_player / _familygroups):
+    //   Player.GetOwnedGames      in:  1 steamid, 2 include_appinfo, 3 include_played_free_games
+    //                             out: 2 games { 1 appid, 2 name, 4 playtime_forever, 11 rtime_last_played }
+    //   FamilyGroups.GetFamilyGroupForUser in: 1 steamid (fixed64)   out: 1 family_groupid
+    //   FamilyGroups.GetSharedLibraryApps  in: 1 family_groupid (fixed64)
+    //                             out: 1 apps { 1 appid, 2 owner_steamids (fixed64), 6 name,
+    //                                           10 exclude_reason, 12 rt_last_played, 13 rt_playtime }
+    readonly property string readLibraryScript: "(function() {"
+        + " window.__vortexSteam = '';"
+        + " function done(answer) { window.__vortexSteam = JSON.stringify(answer); }"
+        + " var el = document.getElementById('application_config');"
+        + " var info = null;"
+        + " try { info = el ? JSON.parse(el.getAttribute('data-userinfo') || 'null') : null; } catch (e) {}"
+        + " if (!info) { done({ signedIn: 'unknown' }); return 'started'; }"
+        + " if (!info.logged_in || !info.steamid) { done({ signedIn: 'no' }); return 'started'; }"
+        + " var me = String(info.steamid);"
+        + " function varint(n) { n = BigInt(n); var out = []; while (n >= 128n) { out.push(Number(n & 127n) | 128); n >>= 7n; } out.push(Number(n)); return out; }"
+        + " function fixed64(n) { n = BigInt(n); var out = []; for (var k = 0; k < 8; ++k) { out.push(Number(n & 255n)); n >>= 8n; } return out; }"
+        + " function readVarint(b, p) { var r = 0n, sh = 0n; for (;;) { var x = b[p.i++]; r |= BigInt(x & 127) << sh; if (!(x & 128)) break; sh += 7n; } return r; }"
+        + " function decode(b, start, end) { var p = { i: start }, f = [];"
+        + "   while (p.i < end) { var tag = Number(readVarint(b, p)), n = tag >> 3, w = tag & 7, v = null;"
+        + "     if (w === 0) v = readVarint(b, p);"
+        + "     else if (w === 2) { var len = Number(readVarint(b, p)); v = b.subarray(p.i, p.i + len); p.i += len; }"
+        + "     else if (w === 5) { p.i += 4; }"
+        + "     else if (w === 1) { var q = 0n; for (var k = 7; k >= 0; --k) q = (q << 8n) | BigInt(b[p.i + k]); v = q; p.i += 8; }"
+        + "     else throw new Error('wire type ' + w);"
+        + "     f.push([n, w, v]); } return f; }"
+        + " var utf8 = new TextDecoder('utf-8');"
+        + " function call(method, bytes) {"
+        + "   var input = encodeURIComponent(btoa(String.fromCharCode.apply(null, bytes)));"
+        + "   return fetch('/um/' + method + '/?origin=' + encodeURIComponent(location.origin) + '&input_protobuf_encoded=' + input,"
+        + "                { credentials: 'include' })"
+        + "     .then(function(r) {"
+        + "       var eresult = r.headers.get('x-eresult');"
+        + "       if (r.status !== 200 || (eresult && eresult !== '1'))"
+        + "         throw new Error(method + ': HTTP ' + r.status + ', eresult ' + eresult);"
+        + "       return r.arrayBuffer(); })"
+        + "     .then(function(ab) { var b = new Uint8Array(ab); return decode(b, 0, b.length); }); }"
+        + " function failed(e) { return { ok: false, error: e && e.message ? e.message : 'could not reach Steam' }; }"
+        + " function isTool(name) { var l = name.toLowerCase(); return l.indexOf('proton') >= 0 || l.indexOf('runtime') >= 0 || l.indexOf('steamworks') >= 0; }"
+        + " function byName(a, b) { return a.name === b.name ? a.appid - b.appid : (a.name < b.name ? -1 : 1); }"
+        + " var owned = call('Player/GetOwnedGames', [8].concat(varint(me), [16, 1, 24, 1])).then(function(top) {"
+        + "   var games = [];"
+        + "   top.forEach(function(t) { if (t[0] !== 2 || t[1] !== 2) return;"
+        + "     var g = { appid: 0, name: '', playtimeMinutes: 0, lastPlayed: 0 };"
+        + "     decode(t[2], 0, t[2].length).forEach(function(u) {"
+        + "       if (u[0] === 1 && u[1] === 0) g.appid = Number(u[2]);"
+        + "       else if (u[0] === 2 && u[1] === 2) g.name = utf8.decode(u[2]);"
+        + "       else if (u[0] === 4 && u[1] === 0) g.playtimeMinutes = Number(u[2]);"
+        + "       else if (u[0] === 11 && u[1] === 0) g.lastPlayed = Number(u[2]); });"
+        + "     if (g.appid > 0 && g.name && !isTool(g.name)) games.push(g); });"
+        + "   games.sort(byName);"
+        + "   return { ok: true, games: games }; }, failed);"
+        + " var family = call('FamilyGroups/GetFamilyGroupForUser', [9].concat(fixed64(me))).then(function(top) {"
+        + "   var gid = 0n; top.forEach(function(t) { if (t[0] === 1 && t[1] === 0) gid = t[2]; });"
+        + "   if (gid === 0n) return { ok: true, inGroup: false, apps: [] };"
+        + "   return call('FamilyGroups/GetSharedLibraryApps', [9].concat(fixed64(gid))).then(function(top2) {"
+        + "     var apps = [];"
+        + "     top2.forEach(function(t) { if (t[0] !== 1 || t[1] !== 2) return;"
+        + "       var a = { appid: 0, name: '', ownerIds: [], playtimeMinutes: 0, lastPlayed: 0 }, excluded = false;"
+        + "       decode(t[2], 0, t[2].length).forEach(function(u) {"
+        + "         if (u[0] === 1 && u[1] === 0) a.appid = Number(u[2]);"
+        + "         else if (u[0] === 2 && u[1] === 1) a.ownerIds.push(String(u[2]));"
+        + "         else if (u[0] === 6 && u[1] === 2) a.name = utf8.decode(u[2]);"
+        + "         else if (u[0] === 10 && u[1] === 0) excluded = u[2] !== 0n;"
+        + "         else if (u[0] === 12 && u[1] === 0) a.lastPlayed = Number(u[2]);"
+        + "         else if (u[0] === 13 && u[1] === 0) a.playtimeMinutes = Number(u[2]); });"
+        + "       if (a.appid > 0 && a.name && a.ownerIds.length && !excluded"
+        + "           && a.ownerIds.indexOf(me) < 0 && !isTool(a.name)) apps.push(a); });"
+        + "     apps.sort(byName);"
+        + "     return { ok: true, inGroup: true, apps: apps }; }); }).catch(failed);"
+        + " Promise.all([owned, family]).then(function(r) {"
+        + "   done({ signedIn: 'yes', steamid: me, owned: r[0], family: r[1] }); });"
+        + " return 'started';"
+        + " })()"
+
+    function endFetch() {
         // Not torn down from inside the view's own signal.
-        Qt.callLater(function() { tokenFetch.active = false })
-        if (!steam.api || text === null)
+        Qt.callLater(function() {
+            tokenFetch.active = false
+            const next = steam.queuedProfile
+            steam.queuedProfile = ""
+            if (next && next !== steam.fetchProfile)
+                steam.refresh(next)
+        })
+    }
+
+    // The page's answer (readLibraryScript's JSON), or null when it never loaded.
+    function pageAnswered(view, result) {
+        if (!steam.api || result === null) {
+            steam.endFetch()
             return      // offline or Steam down: keep the cached list as it is
-        let token = ""
-        try {
-            const reply = JSON.parse(text)
-            token = (reply && reply.data && reply.data.webapi_token) || ""
-        } catch (e) {
-            // Not JSON: Steam answered with a page, which means no session.
         }
-        steam.api.setSteamWebToken(token)
+        let answer = { signedIn: "unknown" }
+        try { answer = JSON.parse(String(result)) } catch (e) {}
+
+        if (answer.signedIn === "yes") {
+            steam.api.setSteamPageResult(String(answer.steamid),
+                                         { owned: answer.owned, family: answer.family },
+                                         steam.profileFor(steam.fetchProfile))
+            steam.endFetch()
+            return
+        }
+        steam.api.logSteam("Store page " + (answer.signedIn === "no" ? "is not signed in" : "has no account info")
+                           + " (load " + (steam.fetchStage + 1) + ")")
+        if (steam.fetchStage === 0) {
+            steam.fetchStage = 1
+            view.reload()
+            return
+        }
+        // Signed out for certain only when the page says so; a page without
+        // account info says nothing either way.
+        if (answer.signedIn === "no")
+            steam.api.setSteamPageResult("", {}, steam.profileFor(steam.fetchProfile))
+        steam.endFetch()
     }
 
     Loader {
@@ -85,17 +234,58 @@ Item {
             id: fetchView
             visible: false
             width: 1; height: 1
-            profile: steam.profile
-            url: steam.tokenUrl
+            profile: steam.profileFor(steam.fetchProfile)
+            url: steam.storeUrl
+
+            // A renewal runs through login.steampowered.com; hosts only go to the log.
+            onUrlChanged: {
+                const host = steam.hostOf(fetchView.url)
+                if (steam.api && host !== "store.steampowered.com")
+                    steam.api.logSteam("Store page load passed through " + host)
+            }
 
             onLoadingChanged: (info) => {
-                if (info.status === WebEngineLoadingInfo.LoadSucceededStatus)
-                    fetchView.runJavaScript("document.body ? document.body.innerText : ''",
-                                            function(text) { steam.finishFetch(text) })
-                else if (info.status === WebEngineLoadingInfo.LoadFailedStatus)
-                    steam.finishFetch(null)
+                if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
+                    // Only the store itself answers; a hop through the renewal
+                    // is not the end of the load.
+                    if (steam.hostOf(fetchView.url) === "store.steampowered.com") {
+                        fetchView.runJavaScript(steam.readLibraryScript)
+                        answerPoll.restart()
+                    }
+                } else if (info.status === WebEngineLoadingInfo.LoadFailedStatus) {
+                    answerPoll.stop()
+                    steam.pageAnswered(fetchView, null)
+                }
             }
-            onRenderProcessTerminated: steam.finishFetch(null)
+            onRenderProcessTerminated: {
+                answerPoll.stop()
+                steam.pageAnswered(fetchView, null)
+            }
+
+            // The read inside the page is asynchronous; its answer is picked up here.
+            Timer {
+                id: answerPoll
+                interval: 250
+                repeat: true
+                onTriggered: fetchView.runJavaScript("window.__vortexSteam || ''", function(result) {
+                    if (!answerPoll.running || !result)
+                        return
+                    answerPoll.stop()
+                    steam.pageAnswered(fetchView, result)
+                })
+            }
+
+            // A load or read that never settles counts as no answer.
+            Timer {
+                running: true
+                interval: 45000
+                onTriggered: {
+                    answerPoll.stop()
+                    if (steam.api)
+                        steam.api.logSteam("Steam library read timed out")
+                    steam.pageAnswered(fetchView, null)
+                }
+            }
         }
     }
 
@@ -204,7 +394,7 @@ Item {
                 active: loginPopup.visible
                 sourceComponent: WebEngineView {
                     id: loginView
-                    profile: steam.profile
+                    profile: steam.profileFor(steam.loginProfile)
                     backgroundColor: Theme.steamBg
                     url: "https://store.steampowered.com/login/"
 
@@ -213,7 +403,7 @@ Item {
                         if (steam.hostOf(loginView.url) === "store.steampowered.com"
                                 && !steam.pathOf(loginView.url).startsWith("/login")) {
                             loginPopup.close()
-                            steam.refresh()
+                            steam.refresh(steam.loginProfile)
                         }
                     }
 

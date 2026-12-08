@@ -53,6 +53,18 @@ void phase_done(const std::string &name, double seconds, int ok, int cached,
 // file could not be opened -- console output still works in that case.
 std::string file_path();
 
+// Registers a credential that only exists at runtime -- an Epic sign-in code,
+// an access token -- so every line written from here on shows "***" in its
+// place. Values shorter than 8 characters are ignored, as for the fixed keys.
+void add_secret(const std::string &value);
+
+// What a line looks like once every known secret is taken out: the fixed API
+// keys, everything add_secret() was given, and the value after any marker
+// that only ever precedes a credential ("--code ", "access_token",
+// "refresh_token", "authorizationCode", "-AUTH_PASSWORD=" ...). For text that
+// is written somewhere other than vortex.log -- Legendary's raw output files.
+std::string redact_text(const std::string &text);
+
 // Human-readable length: "1h 23m", "4m 10s", "12s". The log is read by someone
 // asking "did that count", and 4980 does not answer that as directly as 1h 23m.
 std::string duration(long long seconds);

@@ -11,8 +11,17 @@ Column {
     property var screenshots: []
     // Hover only lights a card while the mouse, not the pad, is in control.
     property bool mouseInControl: true
+    // The card the controller is on, or -1. Only drawn while the pad is in
+    // control; the page owns the index and steps it with left and right.
+    property int focusedIndex: -1
+    readonly property int count: shotList.count
 
     signal picked(int index)
+
+    onFocusedIndexChanged: {
+        if (strip.focusedIndex >= 0 && strip.focusedIndex < shotList.count)
+            shotList.positionViewAtIndex(strip.focusedIndex, ListView.Contain)
+    }
 
     spacing: 14
 
@@ -40,7 +49,8 @@ Column {
             id: shot
             required property var modelData
             required property int index
-            readonly property bool hovered: shotArea.containsMouse && strip.mouseInControl
+            readonly property bool hovered: (shotArea.containsMouse && strip.mouseInControl)
+                                            || (shot.index === strip.focusedIndex && !strip.mouseInControl)
 
             width: 320; height: shotList.height
             z: shot.hovered ? 1 : 0
@@ -79,7 +89,7 @@ Column {
                     radius: parent.radius
                     color: "transparent"
                     border.width: 2
-                    border.color: Theme.borderMuted
+                    border.color: shot.hovered ? Theme.focusRing : Theme.borderMuted
                 }
 
                 MouseArea {

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <vector>
 
 #include "app_paths.h"
 #include "secrets.h"
@@ -18,6 +19,11 @@ std::mutex g_mutex;
 std::ofstream g_file;
 std::string g_path;
 bool g_initialised = false;
+
+// add_secret()'s values. Own mutex: redact() runs with g_mutex held, and
+// redact_text() without it.
+std::mutex g_secretMutex;
+std::vector<std::string> g_runtimeSecrets;
 
 // Past this the log is truncated at startup rather than appended to. Large
 // enough to hold several full cold-cache scans, small enough to mail.
@@ -70,14 +76,46 @@ std::string redact(std::string text) {
         "IGDB_CLIENT_SECRET", "IGDB_CLIENT_ID", "STEAMGRIDDB_API_KEY",
     };
 
-    for (const char *key : kSecretKeys) {
-        const std::string value = get_secret(key);
-        if (value.size() < 8) continue;
-
+    const auto blank = [&text](const std::string &value) {
+        if (value.size() < 8) return;
         for (std::string::size_type at = text.find(value);
              at != std::string::npos;
              at = text.find(value, at + 3)) {
             text.replace(at, value.size(), "***");
+        }
+    };
+    for (const char *key : kSecretKeys)
+        blank(get_secret(key));
+    {
+        std::lock_guard<std::mutex> guard(g_secretMutex);
+        for (const std::string &value : g_runtimeSecrets)
+            blank(value);
+    }
+
+    // Markers that only ever precede a credential. The value after one is
+    // blanked even when it was never registered -- a token Legendary
+    // refreshed by itself, an exchange code it put on a game's command line.
+    // The value runs to the next quote, space, comma, ampersand or brace.
+    static const char *const kMarkers[] = {
+        "--code ", "--code=", "authorizationCode", "authorization_code",
+        "access_token", "refresh_token", "exchange_code", "exchangeCode",
+        "-AUTH_PASSWORD=", "code=",
+    };
+    for (const char *marker : kMarkers) {
+        const std::string m = marker;
+        for (std::string::size_type at = text.find(m); at != std::string::npos;
+             at = text.find(m, at + m.size())) {
+            std::string::size_type v = at + m.size();
+            // "key": "value" / key=value / key value
+            static const std::string kLead = "\"': =";
+            static const std::string kStop = "\"' ,&}\r\n";
+            while (v < text.size() && kLead.find(text[v]) != std::string::npos)
+                ++v;
+            std::string::size_type end = v;
+            while (end < text.size() && kStop.find(text[end]) == std::string::npos)
+                ++end;
+            if (end - v >= 8)
+                text.replace(v, end - v, "***");
         }
     }
     return text;
@@ -179,6 +217,18 @@ void phase_done(const std::string &name, double seconds, int ok, int cached,
         << std::setprecision(1) << seconds << "s -- " << ok << " ok, " << cached
         << " cached, " << skipped << " skipped, " << failed << " failed";
     emit_locked(out.str());
+}
+
+void add_secret(const std::string &value) {
+    if (value.size() < 8) return;
+    std::lock_guard<std::mutex> guard(g_secretMutex);
+    for (const std::string &known : g_runtimeSecrets)
+        if (known == value) return;
+    g_runtimeSecrets.push_back(value);
+}
+
+std::string redact_text(const std::string &text) {
+    return redact(text);
 }
 
 std::string file_path() {

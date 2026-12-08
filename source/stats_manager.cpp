@@ -1,11 +1,13 @@
 // Persistent per-game playtime totals and a human-readable session log.
 
 #include "stats_manager.h"
+#include "app_paths.h"
 
 #include <algorithm>
 #include <iostream>
 #include <iterator>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +31,9 @@ namespace {
 // a lock across processes, the second writer would put back a file missing the
 // first one's session. A named mutex rather than a file lock, because it is
 // released by the OS if a holder dies.
+//
+// Readers take it too: an open ifstream blocks the rename that save_stats()
+// and rekey_lines() finish with. It is recursive, as Windows mutexes are.
 class StatsFileLock {
 public:
     StatsFileLock() {
@@ -161,6 +166,15 @@ static std::unordered_map<std::string, StatEntry> load_stats() {
     }
 
     std::ifstream file(stats_path);
+#ifdef _WIN32
+    // Writers rewrite the whole file from what this returns, so a moment's
+    // refusal (a virus scanner) must not read as "no playtime at all".
+    for (int attempt = 0; !file.is_open() && attempt < 20; ++attempt) {
+        Sleep(25);
+        file.clear();
+        file.open(stats_path);
+    }
+#endif
     if (!file.is_open()) {
         std::cerr << "[WARN] Failed to open " << stats_path << " for reading.\n";
         return stats;
@@ -187,13 +201,9 @@ static std::unordered_map<std::string, StatEntry> load_stats() {
 
 // Writes the playtime data from the unordered_map back to the file
 static void save_stats(const std::unordered_map<std::string, StatEntry>& stats) {
-    fs::path stats_path = get_stats_file_path();
-    std::ofstream file(stats_path, std::ios::trunc);
-    if (!file.is_open()) {
-        std::cerr << "[WARN] Failed to open " << stats_path << " for writing.\n";
-        return;
-    }
+    const fs::path stats_path = get_stats_file_path();
 
+    std::ostringstream file;
     file << "# Vortex Playtime Stats\n";
     file << kStatsFormatLine << "\n";
     for (const auto& [key, entry] : stats) {
@@ -205,6 +215,17 @@ static void save_stats(const std::unordered_map<std::string, StatEntry>& stats) 
              << "|" << entry.baseline
              << "|" << entry.name << "\n";
     }
+
+    if (write_file_durably(stats_path, file.str())) return;
+
+    // Something outside Vortex is holding the file. In place is not crash-safe,
+    // but dropping the session would lose it for certain.
+    std::ofstream direct(stats_path, std::ios::trunc);
+    if (!direct.is_open()) {
+        std::cerr << "[WARN] Failed to open " << stats_path << " for writing.\n";
+        return;
+    }
+    direct << file.str();
 }
 
 void record_play_session(const std::string& game_key, const std::string& game_name,
@@ -254,6 +275,7 @@ void record_play_session(const std::string& game_key, const std::string& game_na
 }
 
 std::vector<PlayStat> get_all_play_stats() {
+    StatsFileLock lock;
     std::vector<PlayStat> out;
     for (const auto& [key, entry] : load_stats())
         out.push_back({ key, entry.name, entry.time, entry.idle, entry.baseline });
@@ -263,6 +285,7 @@ std::vector<PlayStat> get_all_play_stats() {
 long long get_playtime(const std::string& game_key) {
     if (game_key.empty()) return 0;
     
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(game_key);
     if (it != stats.end()) {
@@ -275,6 +298,7 @@ PlayStat get_play_stat(const std::string& game_key) {
     PlayStat stat;
     if (game_key.empty()) return stat;
 
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(game_key);
     if (it == stats.end()) return stat;
@@ -290,6 +314,7 @@ PlayStat get_play_stat(const std::string& game_key) {
 long long get_idle_time(const std::string& game_key) {
     if (game_key.empty()) return 0;
 
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(game_key);
     return it == stats.end() ? 0 : it->second.idle;
@@ -298,6 +323,7 @@ long long get_idle_time(const std::string& game_key) {
 long long get_baseline_playtime(const std::string& game_key) {
     if (game_key.empty()) return 0;
 
+    StatsFileLock lock;
     auto stats = load_stats();
     auto it = stats.find(game_key);
     return it == stats.end() ? 0 : it->second.baseline;
@@ -392,6 +418,7 @@ static std::time_t parse_log_time(const std::string& s) {
 
 std::vector<std::pair<std::time_t, std::time_t>>
 recorded_sessions(const std::string& game_key) {
+    StatsFileLock lock;
     std::vector<std::pair<std::time_t, std::time_t>> sessions;
     std::ifstream file(get_sessions_file_path());
     const std::string prefix = game_key + " |";
@@ -681,6 +708,17 @@ static bool parse_unassigned(const std::string& line, UnassignedSession& out) {
     for (size_t i = 4; i + 1 < fields.size(); i += 2)
         out.candidates.emplace_back(fields[i], fields[i + 1]);
     return out.end > out.start;
+}
+
+std::time_t last_recorded_end(const std::string& game_key) {
+    if (game_key.empty()) return 0;
+    // A minute's slack for a clock nudged back; an end further ahead than that
+    // is a clock that was wrong, and would hold off every session until then.
+    const std::time_t limit = std::time(nullptr) + 60;
+    std::time_t latest = 0;
+    for (const auto& [start, end] : recorded_sessions(game_key))
+        if (end <= limit) latest = std::max(latest, end);
+    return latest;
 }
 
 std::vector<UnassignedSession> read_unassigned_sessions() {

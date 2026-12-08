@@ -839,11 +839,22 @@ long long igdb_cached_id_for(const std::string &name) {
 }
 
 IgdbGameInfo igdb_resolve_game(const std::string &folderName,
-                               bool interactive, long long steamAppId) {
+                               bool interactive, long long steamAppId,
+                               int platformId) {
   load_igdb_cache();
 
+  // A platform-bound search is its own cache entry: "Bayonetta" on any
+  // platform and on the Switch are different answers.
+  const string cacheKey =
+      platformId == kIgdbPlatformSwitch ? folderName + " (Nintendo Switch)"
+      : platformId > 0 ? folderName + " (platform " + std::to_string(platformId) + ")"
+                       : folderName;
+  // Appended to each name search's where clause.
+  const string onPlatform =
+      platformId > 0 ? " & platforms = (" + std::to_string(platformId) + ")" : "";
+
   // Check cache first
-  auto it = s_igdb_cache.find(folderName);
+  auto it = s_igdb_cache.find(cacheKey);
   if (it != s_igdb_cache.end()) {
     vlog::item("IGDB", folderName, vlog::Status::Cached,
                it->second.id > 0 ? ("id " + std::to_string(it->second.id))
@@ -859,7 +870,7 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   if (client_id.empty()) {
     vlog::item("IGDB", folderName, vlog::Status::Skipped,
                "no IGDB credentials -- set IGDB_CLIENT_ID in analytics/.env");
-    save_to_cache(folderName, fallback);
+    save_to_cache(cacheKey, fallback);
     return fallback;
   }
 
@@ -926,7 +937,7 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   // Asking for the exact name first settles those before a substring can.
   if (resolved.name.empty()) {
     const string exact_body =
-        "where name ~ \"" + safe + "\"; " + IGDB_FIELDS + " limit 10;";
+        "where name ~ \"" + safe + "\"" + onPlatform + "; " + IGDB_FIELDS + " limit 10;";
     try {
       const string exact_resp =
           https_post(L"api.igdb.com", L"/v4/games", headers, exact_body);
@@ -946,7 +957,7 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   // the guess is only used if that finds nothing.
   IgdbGameInfo substringGuess;
   if (resolved.name.empty()) {
-    const string name_body = "where name ~ *\"" + safe + "\"*; " + IGDB_FIELDS +
+    const string name_body = "where name ~ *\"" + safe + "\"*" + onPlatform + "; " + IGDB_FIELDS +
                              " limit " + std::to_string(SUBSTRING_LIMIT) + ";";
     try {
       const string name_resp =
@@ -972,7 +983,10 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
     const string cleaned = search_friendly(folderName);
     if (!cleaned.empty()) {
       const string cleaned_body =
-          "search \"" + cleaned + "\"; " + IGDB_FIELDS + " limit 10;";
+          "search \"" + cleaned + "\"; " +
+          (platformId > 0 ? "where platforms = (" + std::to_string(platformId) + "); "
+                          : string()) +
+          IGDB_FIELDS + " limit 10;";
       try {
         const string cleaned_resp =
             https_post(L"api.igdb.com", L"/v4/games", headers, cleaned_body);
@@ -994,14 +1008,14 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
     vlog::item("IGDB", folderName, vlog::Status::Skipped,
                apiAnswered ? "no match, keeping folder name"
                            : "IGDB never answered, will retry next scan");
-    save_to_cache(folderName, fallback, apiAnswered);
+    save_to_cache(cacheKey, fallback, apiAnswered);
     return fallback;
   }
 
   s_last_auth_ok = true;
   vlog::item("IGDB", folderName, vlog::Status::Ok,
              "-> " + resolved.name + " (id " + std::to_string(resolved.id) + ")");
-  save_to_cache(folderName, resolved);
+  save_to_cache(cacheKey, resolved);
   return resolved;
 }
 

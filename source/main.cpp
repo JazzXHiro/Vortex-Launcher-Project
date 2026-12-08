@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 
+#include "epic_manager.h"
 #include "app_paths.h"
 #include "ea_manager.h"
 #include "game_manager.h"
@@ -25,7 +26,10 @@ namespace fs = std::filesystem;
 using std::cin;
 using std::cout;
 
-enum class GameSource { Steam, Local };
+// Epic: games the Epic Games Launcher installed. The CLI has no Qt and so
+// does not read Legendary's installed.json -- games Vortex installed through
+// Legendary are the launcher's to list.
+enum class GameSource { Steam, Local, Epic };
 
 struct UnifiedGame {
     GameSource source = GameSource::Local;
@@ -34,6 +38,7 @@ struct UnifiedGame {
     fs::path installDir;
     int appid = 0;
     fs::path gamePath;
+    EpicGame epic;   // source Epic only
 };
 
 // Resolved once against the executable's directory, so the CLI reads and writes
@@ -366,6 +371,8 @@ static std::vector<UnifiedGame> get_local_games() {
   games.reserve(localGames.size());
   const std::vector<RiotGame> riotGames = read_installed_riot_games(true);
   std::vector<bool> riotListed(riotGames.size(), false);
+  const std::vector<EpicGame> epicGames = read_installed_epic_games(true);
+  std::vector<bool> epicListed(epicGames.size(), false);
   for (const auto& g : localGames) {
       UnifiedGame ug;
       ug.source = GameSource::Local;
@@ -377,6 +384,25 @@ static std::vector<UnifiedGame> get_local_games() {
       for (size_t r = 0; r < riotGames.size(); ++r)
           if (riot_install_matches(riotGames[r], ug.installDir))
               riotListed[r] = true;
+      // Likewise an Epic install: listed once, as the Epic game.
+      for (size_t e = 0; e < epicGames.size(); ++e)
+          if (epic_install_matches(epicGames[e], ug.installDir)) {
+              epicListed[e] = true;
+              ug.source = GameSource::Epic;
+              ug.epic = epicGames[e];
+          }
+      games.push_back(std::move(ug));
+  }
+  // The Epic Games Launcher's own install list.
+  for (size_t e = 0; e < epicGames.size(); ++e) {
+      if (epicListed[e]) continue;
+      const IgdbGameInfo info = igdb_resolve_game(epicGames[e].displayName);
+      UnifiedGame ug;
+      ug.source = GameSource::Epic;
+      ug.name = epicGames[e].displayName;
+      ug.igdb_id = info.id;
+      ug.installDir = epicGames[e].installDir;
+      ug.epic = epicGames[e];
       games.push_back(std::move(ug));
   }
   // Riot's own install list, so a Riot game needs no local folder. Listed as
@@ -405,6 +431,8 @@ static std::string playtime_key(const UnifiedGame &game) {
     return "igdb_" + std::to_string(game.igdb_id);
   if (game.source == GameSource::Steam)
     return "steam_" + std::to_string(game.appid);
+  if (game.source == GameSource::Epic && !game.epic.appName.empty())
+    return "epic_" + game.epic.appName;   // as the launcher's makePtKey()
   return "local_" + make_canonical(game.name);
 }
 
@@ -479,6 +507,7 @@ static void run_games_menu(std::vector<UnifiedGame>& games, const std::string& m
       cout << "  [" << (i + 1) << "] " << games[i].name;
       if (menu_title == "All Games") {
           if (games[i].source == GameSource::Steam) cout << " (Steam)";
+          if (games[i].source == GameSource::Epic) cout << " (Epic)";
           else cout << " (Local)";
       }
 
@@ -612,6 +641,13 @@ static void run_games_menu(std::vector<UnifiedGame>& games, const std::string& m
                   } else {
                       cout << "[WARN] Failed to send uninstall request to Steam.\n";
                   }
+              } else if (selected.source == GameSource::Epic) {
+                  // The Epic Games Launcher removes its own installs.
+                  if (open_epic_library()) {
+                      cout << "[✓] Opened the Epic Games Launcher's library -- uninstall \"" << selected.name << "\" there.\n";
+                  } else {
+                      cout << "[WARN] Could not open the Epic Games Launcher.\n";
+                  }
               } else if (RiotGame riot; read_riot_install(selected.installDir, riot)) {
                   // Riot removes its own games; deleting the folder under the
                   // client would leave it still listed as installed.
@@ -676,7 +712,9 @@ static void run_games_menu(std::vector<UnifiedGame>& games, const std::string& m
             RiotGame riot;
             EaGame ea;
             const LocalSession session =
-                read_riot_install(selected.installDir, riot)
+                selected.source == GameSource::Epic
+                    ? run_epic_session(selected.epic)
+                : read_riot_install(selected.installDir, riot)
                     ? run_riot_session(riot)
                 : read_ea_install(selected.installDir, ea)
                     ? run_ea_session(ea.contentId, selected.installDir)

@@ -13,6 +13,15 @@ GlossPanel {
 
     title: "ABOUT"
 
+    // A on the panel: the storyline toggle, when there is one. True if it
+    // did anything.
+    function toggleStory() {
+        if (!about.details || !about.details.storyline)
+            return false
+        about.storyExpanded = !about.storyExpanded
+        return true
+    }
+
     Column {
         id: aboutColumn
         width: parent.width

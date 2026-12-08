@@ -1,0 +1,10 @@
+﻿Legendary 0.21.1 -- https://github.com/legendary-gl/legendary
+Release: https://github.com/legendary-gl/legendary/releases/tag/0.21.1
+Source:  https://github.com/legendary-gl/legendary/tree/0.21.1
+Asset:   legendary_windows_x64.exe
+sha256:  6be77857dc0a6dd33ea7442ce8b5291944ec6da53757f81ca95b57ce794baf5b
+
+Legendary is free software under the GNU General Public License v3 (see
+LICENSE). Vortex runs it as a separate program and does not link it. Its
+complete source for this exact version is at the Source link above.
+Fetched by scripts/fetch_legendary.ps1.

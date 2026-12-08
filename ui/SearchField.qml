@@ -6,7 +6,8 @@ import Vortex
 // Browse tab. Shaped like the tab and filter pills it sits beside, so it reads
 // as one more control in the row rather than a form field dropped into it.
 //
-// Keyboard only, deliberately: the controller has no text entry, and the pad
+// The pad's Y puts the caret here (and takes it out again), but the typing
+// itself is the keyboard's: the controller has no text entry, and the pad
 // keeps steering the grid underneath while this holds the query.
 Rectangle {
     id: field
@@ -27,7 +28,18 @@ Rectangle {
         input.text = ""
     }
 
+    // Holding the caret, and letting go of it, for the pad's Y and B.
+    readonly property bool editing: input.activeFocus
+    function release() {
+        input.focus = false
+    }
+
     readonly property bool hovered: hoverArea.containsMouse
+
+    // The controller button that puts the caret here, drawn at the right end
+    // while the pad is in control and the box is empty and idle.
+    property string padButton: ""
+    property bool padShown: false
 
     implicitWidth: 260
     implicitHeight: 35
@@ -120,6 +132,13 @@ Rectangle {
             font.pixelSize: field.fontSize
             elide: Text.ElideRight
         }
+    }
+
+    PadGlyph {
+        anchors { right: parent.right; rightMargin: 7; verticalCenter: parent.verticalCenter }
+        button: field.padButton !== "" ? field.padButton : "Y"
+        size: Math.min(24, field.height - 12)
+        visible: field.padButton !== "" && field.padShown && input.text === "" && !input.activeFocus
     }
 
     Rectangle {

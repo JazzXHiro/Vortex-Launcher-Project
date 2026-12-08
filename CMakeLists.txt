@@ -35,6 +35,7 @@ option(VORTEX_DEPLOY_QT "Run windeployqt after building VortexLauncher" ON)
 set(VORTEX_ENGINE_SOURCES
     source/app_paths.cpp
     source/ea_manager.cpp
+    source/epic_manager.cpp
     source/game_manager.cpp
     source/idle_tracker.cpp
     source/igdb_manager.cpp
@@ -44,6 +45,7 @@ set(VORTEX_ENGINE_SOURCES
     source/riot_manager.cpp
     source/secrets.cpp
     source/stats_manager.cpp
+    source/switch_emulators.cpp
     source/steam_client_internal.cpp
     source/steam_manager.cpp
     source/steamgriddb_manager.cpp
@@ -68,12 +70,23 @@ qt_add_executable(VortexLauncher
     ui/vortex_bridge.h
     ui/cover_http_cache.cpp
     ui/cover_http_cache.h
+    ui/cover_thumb_provider.cpp
+    ui/cover_thumb_provider.h
+    ui/background_trim.cpp
+    ui/background_trim.h
     # Gamepad navigation. Declares its QObject inline and includes its own .moc,
     # so AUTOMOC has to see this file — it is deliberately not part of
     # VORTEX_ENGINE_SOURCES, which the CLI builds with AUTOMOC off.
     ui/controller_support.cpp
     ui/trailer_playlist_server.cpp
     ui/trailer_playlist_server.h
+    # Epic: the bridge's Epic half, and the only code that runs Legendary.
+    ui/vortex_bridge_epic.cpp
+    ui/legendary_runner.cpp
+    ui/legendary_runner.h
+    # Times games started outside Vortex while the launcher is open.
+    source/library_watch.cpp
+    source/library_watch.h
     ${VORTEX_ENGINE_SOURCES}
     ${VORTEX_MANIFEST}
 )
@@ -156,12 +169,14 @@ qt_add_qml_module(VortexLauncher
         ui/FolderIcon.qml
         ui/ComicBurst.qml
         ui/CoverGlow.qml
+        ui/CoverImage.qml
         ui/WheelScroller.qml
         ui/RoundedCorners.qml
         ui/TrailerPlayer.qml
         ui/Ripple.qml
         ui/YouTubePlayer.qml
         ui/SteamLogin.qml
+        ui/EpicLogin.qml
         ui/ImpactStage.qml
         ui/LightSweep.qml
         ui/InstallSweep.qml
@@ -169,6 +184,10 @@ qt_add_qml_module(VortexLauncher
         ui/DetailsFormat.js
         ui/DetailsSectionTitle.qml
         ui/DetailsMedia.qml
+        ui/DetailsPadFocus.qml
+        ui/PadGlyph.qml
+        ui/PadHint.qml
+        ui/PadHintBar.qml
         ui/GlossPanel.qml
         ui/GlassChip.qml
         ui/AboutSection.qml
@@ -185,6 +204,8 @@ qt_add_qml_module(VortexLauncher
         ui/assets/local.png
         ui/assets/ea.png
         ui/assets/riot.png
+        ui/assets/epic.png
+        ui/assets/switch.png
         ui/assets/thumb_up.png
         ui/assets/thumb_down.png
         ui/assets/arrow_left.png
@@ -198,6 +219,11 @@ qt_add_qml_module(VortexLauncher
         ui/assets/quit_hover.png
         ui/assets/settings_roll.png
         ui/assets/launch_cat.png
+        # A / B / X / Y face buttons, rendered by tools/make_pad_buttons.py.
+        ui/assets/pad_a.png
+        ui/assets/pad_b.png
+        ui/assets/pad_x.png
+        ui/assets/pad_y.png
         # The page YouTubePlayer.qml plays in, served by TrailerPlaylistServer.
         ui/youtube_player.html
 )
@@ -270,6 +296,49 @@ add_custom_target(sync_analytics ALL
     VERBATIM
 )
 add_dependencies(VortexLauncher sync_analytics)
+
+# Legendary (tools/legendary/: legendary.exe, its GPLv3 LICENSE and the
+# VERSION.txt it was pinned with), next to the launcher where
+# legendary_runner.cpp looks for it. A target for the same reason as
+# sync_analytics. Missing from the source tree is not an error: Epic games
+# still list and launch through the Epic Games Launcher without it.
+add_custom_target(sync_legendary ALL
+    COMMAND "${CMAKE_COMMAND}"
+            "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tools/legendary"
+            "-DDST=${CMAKE_CURRENT_BINARY_DIR}/tools/legendary"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SyncLegendary.cmake"
+    COMMENT "Syncing Legendary next to VortexLauncher"
+    VERBATIM
+)
+add_dependencies(VortexLauncher sync_legendary)
+
+# Epic sign-in tests (tests/epic_signin_test.cpp): the Legendary runner's code
+# parsing, launcher-session detection, clipboard watch and sign-in paths, run
+# against the real legendary.exe. Off by default; configure with
+# -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest" OFF)
+if(VORTEX_BUILD_TESTS)
+    add_executable(VortexEpicTest
+        tests/epic_signin_test.cpp
+        ui/legendary_runner.cpp
+        ui/legendary_runner.h
+        source/app_paths.cpp
+        source/epic_manager.cpp
+        source/json_text.cpp
+        source/secrets.cpp
+        source/vortex_log.cpp
+        ${VORTEX_MANIFEST}
+    )
+    target_include_directories(VortexEpicTest PRIVATE ui)
+    target_link_libraries(VortexEpicTest PRIVATE Qt6::Core Qt6::Gui)
+    if(MSVC)
+        target_compile_options(VortexEpicTest PRIVATE /EHsc /utf-8)
+        if(VORTEX_DEBUG_WITH_RELEASE_QT)
+            set_property(TARGET VortexEpicTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        endif()
+    endif()
+    add_dependencies(VortexEpicTest sync_legendary)
+endif()
 
 if(WIN32)
     target_link_libraries(VortexLauncher PRIVATE winhttp)

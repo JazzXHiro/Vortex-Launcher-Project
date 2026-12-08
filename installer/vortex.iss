@@ -171,9 +171,16 @@ begin
   DeleteFile(AppDir + '\exe_cache.txt');
   DeleteFile(AppDir + '\game_metadata.txt');
 
+  { Epic: the owned-games cache and Legendary's raw logs. }
+  DeleteFile(AppDir + '\epic_owned_cache.json');
+  DelTree(AppDir + '\logs', True, True, True);
+
   { Background tracking (VortexTray.exe). }
   DeleteFile(AppDir + '\tray_watchlist.txt');
+  DeleteFile(AppDir + '\tray_watchlist.txt.tmp');
   DeleteFile(AppDir + '\tray_sessions.txt');
+  DeleteFile(AppDir + '\tray_sessions.txt.tmp');
+  DeleteFile(AppDir + '\playtime_stats.txt.tmp');
   DeleteFile(AppDir + '\outside_games.txt');
   DeleteFile(AppDir + '\unassigned_sessions.txt');
 end;
@@ -204,5 +211,16 @@ begin
               'Choose No to keep them for a future reinstall.',
               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DeleteUserData();
+
+    { Legendary's folder: the Epic sign-in, and its record of the games
+      Vortex installed. Separate, and No by default, because the games
+      themselves stay on disk -- without the record a reinstall of Vortex
+      no longer knows it manages them (they can be re-imported). }
+    if DirExists(ExpandConstant('{userappdata}\VortexLauncher\legendary')) then
+      if MsgBox('Also sign out of Epic Games and forget the Epic games Vortex installed?' + #13#10 + #13#10 +
+                'The games stay on your disk either way. Choose No to keep the ' +
+                'sign-in and let a future reinstall keep managing them.',
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DelTree(ExpandConstant('{userappdata}\VortexLauncher\legendary'), True, True, True);
   end;
 end;

@@ -166,6 +166,11 @@ QtObject {
     readonly property color steamBg:         "#1b2838"
     readonly property color steamBgPressed:  "#132b45"
     readonly property color steamAccent:     "#66c0f4"
+    // Epic's near-black and its store's sky blue, for the Epic sign-in, the
+    // Epic filter and the Epic NOT INSTALLED note.
+    readonly property color epicBg:          "#121212"
+    readonly property color epicBgPressed:   "#202020"
+    readonly property color epicAccent:      "#26bbff"
     // The drive picker's selected row and install button -- Steam's own
     // install blue.
     readonly property color installWave:     "#1a9fff"

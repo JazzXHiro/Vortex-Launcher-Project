@@ -37,6 +37,10 @@ public:
     // Safe to call when start() never ran, or twice; returns the same figure.
     long long stop();
 
+    // Idle so far, a stretch still open included, without stopping: what a
+    // checkpoint saves in case this process never gets to call stop().
+    long long idle_seconds() const;
+
     // One line saying why the session came out with the idle it did, for the
     // log, read after stop(): the longest stretch without keyboard or mouse,
     // the longest without controller input, and per connected pad how often it

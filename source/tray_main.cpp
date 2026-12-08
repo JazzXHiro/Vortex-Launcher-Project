@@ -4,12 +4,14 @@
 // its window hidden it would hold hundreds of MB to watch for a process. So
 // when "Keep tracking in the system tray" is on, closing the launcher exits it
 // and starts this instead: plain Win32, no Qt, one thread, a tray icon, and a
-// GameWatcher swept every few seconds. It records sessions through the same
+// GameWatcher swept every few seconds. That records through the same
 // record_play_session() the launcher uses, so the two write one history.
 //
-// It steps aside for the launcher on its own: once the launcher's mutex shows
-// up and no game it is watching is still running, it exits. A game that is
-// running carries on to its end here, so the launcher never sees half of it.
+// It steps aside for the launcher, games running or not: asked to by the
+// launcher (or finding its mutex), it does a last sweep, checkpoints what is
+// open and exits, and the launcher's LibraryWatch carries those sessions on.
+// Staying for as long as a game ran meant staying all day, blind, beside an
+// always-running app.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -23,7 +25,6 @@
 
 #include <algorithm>
 #include <cwchar>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,12 +51,20 @@ constexpr ULONGLONG kHandoffWindowMs = 30000;
 
 const wchar_t *const kLauncherMutex = L"Local\\Vortex.Launcher";
 const wchar_t *const kTrayMutex = L"Local\\Vortex.Tray";
+// Held by whoever has the one live GameWatcher: this, or the launcher's
+// LibraryWatch.
+const wchar_t *const kWatcherMutex = L"Local\\Vortex.Watcher";
+const wchar_t *const kHandOverMessage = L"Vortex.Tray.HandOver";
+// How long a tray just started waits for the one before it to finish leaving.
+constexpr DWORD kPreviousTrayWaitMs = 5000;
 
 struct Tray {
   HINSTANCE instance = nullptr;
   HWND window = nullptr;
   HICON icon = nullptr;
   UINT taskbarCreated = 0;
+  UINT handOverMessage = 0;
+  bool handOver = false;
   bool iconShown = false;
   std::wstring tip;
   std::unique_ptr<GameWatcher> watcher;
@@ -82,45 +91,6 @@ bool launcher_running() {
   return true;
 }
 
-// tray_watchlist.txt, written by the launcher from its library:
-// KEY \t NAME \t SOURCE \t APPID \t INSTALL_DIR \t GAME_PATH
-std::vector<WatchTarget> read_watchlist() {
-  std::vector<WatchTarget> targets;
-  std::ifstream file(app_data_path("tray_watchlist.txt"));
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.empty() && line.back() == '\r')
-      line.pop_back();
-    if (line.empty() || line[0] == '#')
-      continue;
-    std::vector<std::string> f;
-    for (size_t start = 0;;) {
-      const size_t tab = line.find('\t', start);
-      f.push_back(line.substr(start, tab == std::string::npos ? std::string::npos
-                                                              : tab - start));
-      if (tab == std::string::npos)
-        break;
-      start = tab + 1;
-    }
-    if (f.size() < 6 || f[0].empty() || f[4].empty())
-      continue;
-    WatchTarget t;
-    t.key = f[0];
-    t.name = f[1];
-    t.source = f[2];
-    try {
-      t.appid = std::stoi(f[3]);
-    } catch (...) {
-      t.appid = 0;
-    }
-    t.installDir = fs::u8path(f[4]);
-    if (!f[5].empty())
-      t.gamePath = fs::u8path(f[5]);
-    targets.push_back(std::move(t));
-  }
-  return targets;
-}
-
 void trim_working_set() {
   SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
                            static_cast<SIZE_T>(-1));
@@ -138,28 +108,6 @@ void lower_footprint() {
   state.StateMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
   SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state,
                         sizeof(state));
-}
-
-void record(const std::vector<WatchedSession> &sessions) {
-  for (const WatchedSession &s : sessions) {
-    if (s.end <= s.start)
-      continue;
-    if (s.key.empty()) {
-      UnassignedSession u;
-      u.exe = s.exe;
-      u.start = s.start;
-      u.end = s.end;
-      u.idle_seconds = s.idleSeconds;
-      u.candidates = s.candidates;
-      append_unassigned_session(u);
-      continue;
-    }
-    record_play_session(s.key, s.name, s.start, s.end, s.idleSeconds);
-    vlog::item("Tray", s.name, vlog::Status::Ok,
-               "recorded " + vlog::duration(static_cast<long long>(s.end - s.start)) +
-                   (s.idleSeconds > 0 ? " (" + vlog::duration(s.idleSeconds) + " idle)"
-                                      : std::string()));
-  }
 }
 
 void update_icon(DWORD message) {
@@ -229,7 +177,7 @@ void open_launcher() {
 
 void close_everything() {
   if (g_tray.watcher)
-    record(g_tray.watcher->close_all());
+    g_tray.watcher->close_all();
   remove_icon();
 }
 
@@ -274,6 +222,10 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       return 0;
     }
   }
+  if (g_tray.handOverMessage && msg == g_tray.handOverMessage) {
+    g_tray.handOver = true;
+    return 0;
+  }
   if (g_tray.taskbarCreated && msg == g_tray.taskbarCreated) {
     // Explorer restarted: the icon went with the old taskbar.
     g_tray.iconShown = false;
@@ -302,8 +254,14 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-  HANDLE single = CreateMutexW(nullptr, TRUE, kTrayMutex);
-  if (!single || GetLastError() == ERROR_ALREADY_EXISTS)
+  HANDLE single = CreateMutexW(nullptr, FALSE, kTrayMutex);
+  if (!single)
+    return 0;
+  // One tray. The wait is for the launcher opened and closed again before the
+  // tray it displaced had finished leaving: giving up at once would leave
+  // nobody tracking.
+  const DWORD got = WaitForSingleObject(single, kPreviousTrayWaitMs);
+  if (got != WAIT_OBJECT_0 && got != WAIT_ABANDONED)
     return 0;
   // The launcher is up and tracks for itself. (It closes its mutex before it
   // starts this, so a tray it started never lands here.)
@@ -316,7 +274,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!read_settings_flag("runInTray", false))
     return 0;
 
-  std::vector<WatchTarget> targets = read_watchlist();
+  HANDLE watching = CreateMutexW(nullptr, FALSE, kWatcherMutex);
+  if (!watching)
+    return 0;
+  for (;;) {
+    const DWORD rc = WaitForSingleObject(watching, 500);
+    if (rc == WAIT_OBJECT_0 || rc == WAIT_ABANDONED)
+      break;
+    if (launcher_running())
+      return 0;
+  }
+
+  // Read only now, so it is the list the launcher left as it closed.
+  std::vector<WatchTarget> targets = read_watch_targets();
   if (targets.empty())
     return 0;
 
@@ -324,7 +294,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   vlog::phase("Tray");
   vlog::line("Tray", "watching " + std::to_string(targets.size()) +
                          " games in the background");
-  g_tray.watcher = std::make_unique<GameWatcher>(std::move(targets));
+  g_tray.watcher = std::make_unique<GameWatcher>(
+      std::move(targets), GameWatcher::Owner::Tray, "Vortex's last checkpoint");
 
   g_tray.instance = instance;
   WNDCLASSEXW wc{};
@@ -340,6 +311,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!g_tray.window)
     return 1;
   g_tray.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+  g_tray.handOverMessage = RegisterWindowMessageW(kHandOverMessage);
 
   g_tray.icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
                                               GetSystemMetrics(SM_CXSMICON),
@@ -371,14 +343,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   MSG msg;
   for (;;) {
     ULONGLONG now = GetTickCount64();
-    if (now >= nextPoll) {
-      const bool launcherUp = launcher_running();
+    if (now >= nextPoll || g_tray.handOver) {
+      const bool leaving = g_tray.handOver || launcher_running();
       const bool wasActive = g_tray.watcher->any_active();
       const std::vector<WatchedSession> ended =
-          g_tray.watcher->poll(steamChanged || !steamWatched, !launcherUp);
+          g_tray.watcher->poll(steamChanged || !steamWatched);
       steamChanged = false;
       lastPoll = GetTickCount64();
-      record(ended);
+      if (leaving) {
+        vlog::line("Tray", "the launcher is open -- handing tracking over to it");
+        break;
+      }
       const bool active = g_tray.watcher->any_active();
       if (active != wasActive || !ended.empty())
         refresh_tip();
@@ -389,10 +364,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         trim_working_set();
       firstSweep = false;
 
-      if (launcherUp && !active) {
-        vlog::line("Tray", "the launcher is open -- tray tracking stops");
-        break;
-      }
       const DWORD interval =
           GetTickCount64() < g_tray.handoffUntil ? kHandoffIntervalMs : kSweepIntervalMs;
       nextPoll = lastPoll + interval;
@@ -426,8 +397,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     RegCloseKey(appsKey);
   if (steamEvent)
     CloseHandle(steamEvent);
+  // Nothing left open after Exit; otherwise what the next watcher carries on.
+  g_tray.watcher->detach();
   g_tray.watcher.reset();
   DestroyWindow(g_tray.window);
+  ReleaseMutex(watching);
+  CloseHandle(watching);
   ReleaseMutex(single);
   CloseHandle(single);
   return 0;

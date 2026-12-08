@@ -1,4 +1,6 @@
+#include "background_trim.h"
 #include "cover_http_cache.h"
+#include "cover_thumb_provider.h"
 #include "steam_client_internal.h"
 #include "vortex_bridge.h"
 #include "vortex_log.h"
@@ -9,6 +11,7 @@
 #include <QQmlContext>
 #include <QProcess>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QtWebView/qtwebviewfunctions.h>
 
@@ -44,9 +47,9 @@ int main(int argc, char *argv[]) {
   QGuiApplication app(argc, argv);
 
 #ifdef _WIN32
-  // Tells VortexTray.exe the launcher is up: it stops starting sessions of its
-  // own, and exits once the ones it has open are over. Held for the life of
-  // the process, so a crash releases it too.
+  // Tells VortexTray.exe the launcher is up: it hands what it is timing to
+  // LibraryWatch and exits. Held for the life of the process, so a crash
+  // releases it too.
   HANDLE launcherMutex = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.Launcher");
 #endif
 
@@ -91,12 +94,22 @@ int main(int argc, char *argv[]) {
   // Also before the engine: it hands the factory to its loader threads and
   // must not find it gone while it shuts them down.
   CoverHttpCacheFactory coverCache;
+  // Before the engine for the same reason as the bridge: QML binds to it.
+  // See background_trim.h.
+  BackgroundTrim backgroundTrim(&bridge);
 
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty("vortexApi", &bridge);
+  engine.rootContext()->setContextProperty("backgroundTrim", &backgroundTrim);
   // Remote covers off disk rather than the CDN once fetched. See
   // cover_http_cache.h. Before load(), so the first image already uses it.
   engine.setNetworkAccessManagerFactory(&coverCache);
+  // Grid covers, pre-scaled and kept on disk. See cover_thumb_provider.h.
+  // The engine owns the provider; QML also reaches it as coverThumbs to
+  // prewarm the library's covers after a scan.
+  auto *coverThumbs = new CoverThumbProvider;
+  engine.addImageProvider(u"coverthumb"_s, coverThumbs);
+  engine.rootContext()->setContextProperty("coverThumbs", coverThumbs);
 
   // Must happen before load() so main.qml can bind to "controller" while it is
   // being created.
@@ -114,13 +127,17 @@ int main(int argc, char *argv[]) {
       Qt::QueuedConnection);
 
   engine.load(url);
+  if (!engine.rootObjects().isEmpty())
+    backgroundTrim.attach(&engine,
+                          qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()));
 
   const int code = app.exec();
 
 #ifdef _WIN32
   // "Keep tracking in the system tray": hand over to VortexTray.exe, which
   // carries on any game still running and watches for the next. The mutex
-  // goes first, or the tray would see the launcher still up and leave.
+  // goes first, or the tray would see the launcher still up and leave. The
+  // bridge has already checkpointed and let go of its sessions (aboutToQuit).
   if (launcherMutex)
     CloseHandle(launcherMutex);
   if (code == 0 && bridge.runInTray()) {

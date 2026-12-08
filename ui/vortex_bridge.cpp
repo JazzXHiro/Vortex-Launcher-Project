@@ -1,5 +1,7 @@
 #include "vortex_bridge.h"
+#include "library_watch.h"
 #include "app_paths.h"
+#include <sstream>
 #include "ea_manager.h"
 #include "game_manager.h"
 #include "idle_tracker.h"
@@ -8,11 +10,13 @@
 #include "metadata_manager.h"
 #include "preference_manager.h"
 #include "riot_manager.h"
+#include "epic_manager.h"
 #include "stats_manager.h"
 #include "steam_client_internal.h"
 #include "steam_manager.h"
 #include "secrets.h"
 #include "steamgriddb_manager.h"
+#include "switch_emulators.h"
 #include "trailer_playlist_server.h"
 #include "vortex_log.h"
 
@@ -91,6 +95,7 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_baseDir(resolveBaseDir()) {
     init_stats_manager(m_baseDir.string());
     repair_metadata_cache_file();
+    m_switch = load_switch_settings();
     // Before the saved lists: loading them applies cached live art.
     loadLiveArtCache();
     loadWishlist();
@@ -101,12 +106,43 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     backfillPlayedLedgerMetadata();
     loadPlatformGroups();
     loadSettings();
+    // Whose owned list to show: the account the Steam client is on. Watched
+    // from here on, so switching accounts in Steam switches the list.
+    m_steamActiveId = steam_current_steamid();
+    m_steamActiveCandidate = m_steamActiveId;
     loadOwnedSteamCache();
+    m_steamAccountTimer = new QTimer(this);
+    m_steamAccountTimer->setInterval(10 * 1000);
+    connect(m_steamAccountTimer, &QTimer::timeout, this, &VortexBridge::pollSteamAccount);
+    m_steamAccountTimer->start();
+    initEpic();
     loadDetailsCache();
     loadUnassignedSessions();
     // The exe path in the Run value follows this install, should it have moved.
     applyStartWithWindows();
     watchForTrayExit();
+
+    LibraryWatch::Callbacks watching;
+    watching.runningChanged = [this](std::vector<std::string> dirs) {
+        QSet<QString> folders;
+        for (const std::string &dir : dirs)
+            folders.insert(QString::fromUtf8(dir.c_str()).toLower());
+        QMetaObject::invokeMethod(this, [this, folders]() {
+            m_watchDirs = folders;
+            updateWatchRunning();
+        }, Qt::QueuedConnection);
+    };
+    watching.recorded = [this](std::vector<WatchedSession> sessions) {
+        QStringList keys;
+        for (const WatchedSession &session : sessions)
+            if (!session.key.empty())
+                keys << QString::fromStdString(session.key);
+        QMetaObject::invokeMethod(this, [this, keys]() {
+            queueRecordedRefresh(keys, false);
+        }, Qt::QueuedConnection);
+    };
+    m_watch = std::make_shared<LibraryWatch>();
+    m_watch->start(std::move(watching));
 
     // The details cache saves on a short debounce; whatever is still waiting
     // when the app quits is written now rather than lost.
@@ -117,8 +153,16 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
         }
         // The library the tray is about to watch is the one on screen now,
         // renames and removals included.
-        if (m_runInTray)
-            writeTrayWatchlist(m_baseDir, m_internalGames);
+        updateWatchlist();
+
+        // Before main() lets the launcher's mutex go and starts the tray: every
+        // open session is checkpointed for it, or with no tray to take over,
+        // recorded up to now.
+        const bool handOver =
+            m_runInTray
+            && QFileInfo::exists(QCoreApplication::applicationDirPath() + "/VortexTray.exe");
+        m_watch->stop(handOver);
+        finish_play_sessions(handOver);
     });
 }
 
@@ -235,13 +279,21 @@ static bool appendNameOverride(const fs::path &installDir, const std::string &na
 // its title is never swapped for IGDB's spelling.
 static void resolveIgdb(BridgeGame &bg) {
     IgdbGameInfo info;
+    // A Switch game's name is often a PC game's too; only the Switch entry
+    // has the right art and metadata.
+    const int platform = bg.source == "Switch" ? kIgdbPlatformSwitch : 0;
     if (!bg.customName.empty())
-        info = igdb_resolve_game(bg.name, false);
+        info = igdb_resolve_game(bg.name, false, 0, platform);
+    else if (bg.source == "Switch")
+        info = igdb_resolve_game(bg.scannedName.empty() ? bg.name : bg.scannedName,
+                                 false, 0, platform);
     else if (bg.source == "Steam")
         info = igdb_resolve_game(bg.name, false, bg.appid);
     // A Riot install sits in a patchline folder (...\VALORANT\live), and IGDB
     // matched "live" to Katamari Damacy Rolling Live. Riot's own title instead.
-    else if (bg.isRiot)
+    // An Epic install is searched by Epic's own DisplayName for the same
+    // reason: its folder can be a code name ("Calluna" was once one).
+    else if (bg.isRiot || bg.source == "Epic")
         info = igdb_resolve_game(bg.scannedName.empty() ? bg.name : bg.scannedName);
     else
         info = igdb_resolve_game(local_game_title(bg.installDir));
@@ -257,7 +309,9 @@ static void resolveIgdb(BridgeGame &bg) {
     // The canonical IGDB title replaces the folder name for local games. Steam
     // store names are already presentable, so those are left alone rather than
     // swapping in a subtly different spelling under the user mid-scan.
-    if (bg.customName.empty() && bg.source != "Steam" && !info.name.empty())
+    // Epic's DisplayName is a store title too.
+    if (bg.customName.empty() && bg.source != "Steam" && bg.source != "Epic"
+        && !info.name.empty())
         bg.name = info.name;
 }
 
@@ -357,7 +411,8 @@ static bool isDefinitiveMiss(QNetworkReply::NetworkError error) {
         || error == QNetworkReply::ContentOperationNotPermittedError;
 }
 
-static QString findImagePath(const fs::path &gameDir, const std::string &type) {
+// Not static: vortex_bridge_epic.cpp finds artwork the same way.
+QString findImagePath(const fs::path &gameDir, const std::string &type) {
     for (const std::string &ext : {".jpg", ".png", ".jpeg"}) {
         fs::path full = gameDir / type / (type + ext);
         if (fs::exists(full)) {
@@ -459,7 +514,7 @@ static long long parseDateToEpoch(const QString &date) {
 // same screen is exactly the kind of thing that reads as a bug.
 // Hours and minutes rather than decimal hours -- "15.7 Hours" reads like a
 // broken clock at a glance, even though the .7 was only ever seven tenths.
-static QString formatPlaytimeLabel(long long seconds) {
+QString formatPlaytimeLabel(long long seconds) {
     if (seconds <= 0)
         return QStringLiteral("0m");
     const long long mins = std::max(1LL, seconds / 60);
@@ -468,12 +523,17 @@ static QString formatPlaytimeLabel(long long seconds) {
     return QString::number(mins / 60) + "h " + QString::number(mins % 60) + "m";
 }
 
-// Builds the playtime key string the same way the CLI does.
-static std::string makePtKey(const BridgeGame &bg) {
+// Builds the playtime key string the same way the CLI does. Not static:
+// vortex_bridge_epic.cpp files Epic's playtime under the same keys.
+std::string makePtKey(const BridgeGame &bg) {
     if (bg.igdb_id > 0)
         return "igdb_" + std::to_string(bg.igdb_id);
     if (bg.source == "Steam")
         return "steam_" + std::to_string(bg.appid);
+    if (bg.source == "Epic" && !bg.epicAppName.empty())
+        return "epic_" + bg.epicAppName;
+    if (bg.source == "Switch" && !bg.switchTitleId.empty())
+        return "switch_" + to_lower(bg.switchTitleId);
     return "local_" + make_canonical(bg.name);
 }
 
@@ -890,44 +950,56 @@ static QVariantMap bareSnapshotFor(const QString &name) {
     return snapshot;
 }
 
-// tray_watchlist.txt -- the library as VortexTray.exe watches it while the
-// launcher is closed: KEY \t NAME \t SOURCE \t APPID \t INSTALL_DIR \t
-// GAME_PATH. The key is the one this launcher records sessions under, so the
-// tray's sessions land on the same row. A game removed from the library is not
-// in m_internalGames and so is not watched.
+// tray_watchlist.txt -- the library as both watchers read it, LibraryWatch
+// while the launcher is open and VortexTray.exe while it is closed:
+// KEY \t NAME \t SOURCE \t APPID \t INSTALL_DIR \t GAME_PATH. The key is the
+// one this launcher records sessions under, so their sessions land on the same
+// row. A game removed from the library is not in m_internalGames and so is not
+// watched.
 static void writeTrayWatchlist(const fs::path &baseDir,
                                const std::vector<BridgeGame> &games) {
     // Same rule as installed_games.txt: an empty or interrupted scan must not
-    // leave the tray watching nothing.
+    // leave the watchers watching nothing.
     if (games.empty()) return;
 
-    const fs::path path = baseDir / "tray_watchlist.txt";
-    const fs::path temp = baseDir / "tray_watchlist.txt.tmp";
-    {
-        std::ofstream out(temp, std::ios::trunc);
-        if (!out) return;
-        const auto clean = [](std::string s) {
-            std::replace(s.begin(), s.end(), '\t', ' ');
-            std::replace(s.begin(), s.end(), '\n', ' ');
-            return s;
-        };
-        out << "# Library for VortexTray.exe. Written by the launcher.\n";
-        out << "# Format: KEY\tNAME\tSOURCE\tAPPID\tINSTALL_DIR\tGAME_PATH\n";
-        for (const BridgeGame &game : games) {
-            if (game.installDir.empty()) continue;
-            const std::string source = game.source == "Steam" ? "Steam"
-                                       : game.isRiot          ? "Riot"
-                                       : game.isEa            ? "EA"
-                                                              : "Local";
-            out << clean(makePtKey(game)) << '\t' << clean(game.name) << '\t' << source
-                << '\t' << game.appid << '\t' << clean(game.installDir.u8string()) << '\t'
-                << clean(game.gamePath.u8string()) << '\n';
-        }
-        if (!out) return;
+    const auto clean = [](std::string s) {
+        std::replace(s.begin(), s.end(), '\t', ' ');
+        std::replace(s.begin(), s.end(), '\n', ' ');
+        return s;
+    };
+    std::ostringstream out;
+    out << "# Library for Vortex's playtime watchers. Written by the launcher.\n";
+    out << "# Format: KEY\tNAME\tSOURCE\tAPPID\tINSTALL_DIR\tGAME_PATH\n";
+    for (const BridgeGame &game : games) {
+        if (game.installDir.empty()) continue;
+        const std::string source = game.source == "Steam" ? "Steam"
+                                   : game.source == "Epic" ? "Epic"
+                                   : game.source == "Switch" ? "Switch"
+                                   : game.isRiot          ? "Riot"
+                                   : game.isEa            ? "EA"
+                                                          : "Local";
+        out << clean(makePtKey(game)) << '\t' << clean(game.name) << '\t' << source
+            << '\t' << game.appid << '\t' << clean(game.installDir.u8string()) << '\t'
+            << clean(game.gamePath.u8string()) << '\n';
     }
-    std::error_code ec;
-    fs::rename(temp, path, ec);
-    if (ec) fs::remove(temp, ec);
+
+    // LibraryWatch reloads when the file's time moves, so leave it be when
+    // nothing in it changed.
+    const fs::path path = baseDir / "tray_watchlist.txt";
+    {
+        std::ifstream current(path);
+        std::ostringstream text;
+        if (current && (text << current.rdbuf()) && text.str() == out.str())
+            return;
+    }
+    if (!write_file_durably(path, out.str()))
+        vlog::line("Watch", "could not save the library for the playtime watchers");
+}
+
+void VortexBridge::updateWatchlist() {
+    // Mid-scan or mid-rename the keys are provisional; both write it as they end.
+    if (!m_libraryResolved || m_isLoading || m_renamesInFlight > 0) return;
+    writeTrayWatchlist(m_baseDir, m_internalGames);
 }
 
 // The set of games that exist on this machine right now, with the exact names
@@ -951,8 +1023,8 @@ static void writeInstalledGames(const fs::path &baseDir,
         // Steam's own totals, carried across so the recommender can use
         // them.
         //
-        // Vortex only records sessions it launched itself, so someone who
-        // plays through Steam had a completely empty taste profile no
+        // Vortex only records play it was running to see, so someone who
+        // played through Steam before it had a completely empty taste profile no
         // matter how many hours they had. Steam counts every session and
         // knows when the last one was; both are needed, because interest
         // decays with recency and a lifetime total cannot be weighted on
@@ -1257,6 +1329,13 @@ QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     game["source"]     = QString::fromStdString(bg.source);
     game["isEa"]       = bg.isEa;
     game["isRiot"]     = bg.isRiot;
+    game["isEpic"]     = bg.source == "Epic";
+    game["isSwitch"]   = bg.source == "Switch";
+    game["switchTitleId"] = QString::fromStdString(bg.switchTitleId);
+    game["epicAppName"]   = QString::fromStdString(bg.epicAppName);
+    game["epicNamespace"] = QString::fromStdString(bg.epicNamespace);
+    game["epicItemId"]    = QString::fromStdString(bg.epicItemId);
+    game["epicViaLegendary"] = bg.epicViaLegendary;
     game["appid"]      = bg.appid;
     // The key every details page and the Steam lookups read; the other row
     // kinds (played, owned, recommended) already carry it.
@@ -1344,6 +1423,7 @@ void VortexBridge::refreshGameList() {
     m_gameList = list;
     invalidateGameIndex();
     syncPlayedLedger();
+    updateWatchRunning();
     emit gameListChanged();
     emit favoritesChanged();
 }
@@ -2895,6 +2975,8 @@ void VortexBridge::seedPlayedLedgerFromStats() {
             entry["steamAppId"] = appid;
         } else {
             entry["source"] = key.startsWith("local_") ? QStringLiteral("Local")
+                            : key.startsWith("epic_")  ? QStringLiteral("Epic")
+                            : key.startsWith("switch_") ? QStringLiteral("Switch")
                                                        : QStringLiteral("Unknown");
             entry["appid"]      = 0;
             entry["steamAppId"] = 0;
@@ -3176,10 +3258,21 @@ void VortexBridge::loadSettings() {
         m_upcomingHypedOnly = object.value("upcomingHypedOnly").toBool(true);
     if (object.contains("showUninstalled"))
         m_showUninstalled = object.value("showUninstalled").toBool(false);
-    // A flag only -- the session itself is in SteamLogin.qml's WebEngine
-    // profile, and nothing here can act as the account.
-    if (object.contains("steamSignedIn"))
-        m_steamSignedIn = object.value("steamSignedIn").toBool(false);
+    // Which WebEngine profile holds each account's session, and whether it was
+    // live last time -- the sessions themselves are in SteamLogin.qml's
+    // profiles, and nothing here can act as an account.
+    if (object.contains("steamSessions")) {
+        m_steamSessions = object.value("steamSessions").toObject();
+        m_steamLegacyProfile = object.value("steamLegacyProfile").toString();
+    } else if (object.contains("steamSignedIn")) {
+        // Before sessions were per account: one profile, account unknown.
+        // Asked once, even if it was marked expired -- it may only have
+        // needed its short-lived cookie refreshing.
+        m_steamLegacyProfile = QStringLiteral("VortexSteam");
+    }
+    // Also a flag only: Legendary keeps the Epic session in its own folder.
+    if (object.contains("epicSignedIn"))
+        m_epicSignedIn = object.value("epicSignedIn").toBool(false);
 }
 
 void VortexBridge::saveSettings() const {
@@ -3207,7 +3300,10 @@ void VortexBridge::saveSettings() const {
     object["hideCardTitles"] = m_hideCardTitles;
     object["upcomingHypedOnly"] = m_upcomingHypedOnly;
     object["showUninstalled"] = m_showUninstalled;
-    object["steamSignedIn"] = m_steamSignedIn;
+    object["steamSessions"] = m_steamSessions;
+    if (!m_steamLegacyProfile.isEmpty())
+        object["steamLegacyProfile"] = m_steamLegacyProfile;
+    object["epicSignedIn"] = m_epicSignedIn;
 
     QFile file(pathToQString(settingsPath()));
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -3403,7 +3499,7 @@ void VortexBridge::setRunInTray(bool enabled) {
     m_runInTray = enabled;
     saveSettings();
     if (enabled)
-        writeTrayWatchlist(m_baseDir, m_internalGames);
+        updateWatchlist();
     applyStartWithWindows();
     vlog::line("Settings", std::string("keep tracking in the system tray: ") +
                                (enabled ? "on" : "off"));
@@ -3437,9 +3533,10 @@ void VortexBridge::applyStartWithWindows() const {
     }
 }
 
-// A session the tray was still recording when the launcher opened lands in
-// the stats file after this launcher has read it. The tray exits once the
-// game closes; when it has gone, the list is rebuilt and the session synced.
+// The tray leaves as soon as the launcher opens (LibraryWatch asks it to), and
+// its last sweep can record a game that had only just closed -- after this
+// launcher read the stats file. When it has gone, the rows are rebuilt and
+// synced.
 void VortexBridge::watchForTrayExit() {
     const auto trayRunning = []() {
         HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\Vortex.Tray");
@@ -3450,10 +3547,9 @@ void VortexBridge::watchForTrayExit() {
     };
     if (!trayRunning())
         return;
-    vlog::line("Tray", "VortexTray.exe is still recording a game -- its session "
-                       "is picked up when it finishes");
+    vlog::line("Tray", "VortexTray.exe is running -- waiting for it to hand over");
     m_trayWaitTimer = new QTimer(this);
-    m_trayWaitTimer->setInterval(5000);
+    m_trayWaitTimer->setInterval(1000);
     connect(m_trayWaitTimer, &QTimer::timeout, this, [this, trayRunning]() {
         // A scan in progress reads the stats file itself, and its own sync
         // runs afterwards; wait for it rather than sync alongside it.
@@ -3462,11 +3558,12 @@ void VortexBridge::watchForTrayExit() {
         m_trayWaitTimer->stop();
         m_trayWaitTimer->deleteLater();
         m_trayWaitTimer = nullptr;
-        vlog::line("Tray", "VortexTray.exe has finished -- refreshing playtime");
+        vlog::line("Tray", "VortexTray.exe has handed over -- refreshing playtime");
         loadUnassignedSessions();
         if (!m_internalGames.empty()) {
-            refreshGameList();
-            resyncPlayData();
+            refresh_steam_playtime();
+            refreshPlayedRows({});
+            syncPlayData(SyncIfMaterial);
         }
     });
     m_trayWaitTimer->start();
@@ -3533,30 +3630,172 @@ void VortexBridge::assignSession(int index, QString key) {
     }
 }
 
-void VortexBridge::resyncPlayData() {
+void VortexBridge::resyncPlayData() { syncPlayData(SyncAlwaysRank); }
+
+// One at a time. The script's MATERIAL=1 describes the sessions that run
+// inserted, so two racing could each report on the other's; those that arrive
+// meanwhile are folded into one more run, and every run re-ranks on its own
+// verdict.
+void VortexBridge::syncPlayData(int flags, const QSet<QString> &judgeKeys,
+                                const QDateTime &judgeSince) {
+    if (m_syncRunning) {
+        m_syncQueued = std::max(m_syncQueued, 0) | flags;
+        m_syncQueuedJudge.unite(judgeKeys);
+        if (judgeSince.isValid() &&
+            (!m_syncQueuedSince.isValid() || judgeSince < m_syncQueuedSince))
+            m_syncQueuedSince = judgeSince;
+        return;
+    }
+    m_syncRunning = true;
+
+    // The sessions just recorded. The library scan runs this script on its own
+    // and may take them in first, so "this run inserted nothing that counts"
+    // (MATERIAL=0) does not mean they were too short; SESSION= says that.
+    QStringList judgeArgs;
+    for (const QString &key : judgeKeys)
+        judgeArgs << "--judge-key" << key;
+    if (!judgeArgs.isEmpty() && judgeSince.isValid())
+        judgeArgs << "--judge-since" << judgeSince.toString("yyyy-MM-dd HH:mm:ss");
+
     const fs::path baseDir = m_baseDir;
     const std::vector<BridgeGame> games = m_internalGames;
-    QThread *thread = QThread::create([this, baseDir, games]() {
-        writeInstalledGames(baseDir, games);
+    QThread *thread = QThread::create([this, baseDir, games, flags, judgeArgs]() {
+        // Only for an edit. The export dates imported history by the game's
+        // last session, so rewriting it as each one ends retracts and
+        // re-derives that history -- which the script calls MATERIAL, and
+        // every short run would reshuffle the recommendations.
+        if (flags & SyncAlwaysRank)
+            writeInstalledGames(baseDir, games);
+        const char *category = (flags & SyncSession) ? "Play" : "Playtime";
         bool syncOk = false;
+        bool material = false;
+        bool sessionTooShort = false;
         if (const std::optional<fs::path> syncScript =
                 existingPath(analyticsDir(baseDir) / "sync_local_data.py")) {
             QString syncError, syncOutput;
-            syncOk = runPythonScript(*syncScript, &syncError, &syncOutput);
-            vlog::item("Playtime", "sync_local_data.py",
+            syncOk = runPythonScript(*syncScript, &syncError, &syncOutput, judgeArgs);
+            // sync reports whether what it just took in could actually move the
+            // ranking. A short session is excluded from both the interest and
+            // disinterest profiles by construction, so re-running would only
+            // reshuffle the list for no reason.
+            material = syncOk && syncOutput.contains("MATERIAL=1");
+            vlog::item(category, "sync_local_data.py",
                        syncOk ? vlog::Status::Ok : vlog::Status::Fail,
                        syncOk ? syncOutput.trimmed().remove('\r').replace('\n', " | ").toStdString()
                               : (syncError.isEmpty() ? "no output" : syncError.toStdString()));
+            // Decided by is_material() in sync_local_data.py, using the bands in
+            // interest.py. Reported here rather than recomputed: two
+            // definitions of "counted" would drift apart.
+            if (syncOk && (flags & SyncSession)) {
+                // SESSION= is about the sessions just recorded; absent when
+                // none of them could be found in the log.
+                const bool judged = syncOutput.contains("SESSION=");
+                const bool counts = syncOutput.contains("SESSION=1");
+                sessionTooShort = judged && !counts && !material;
+                const char *verdict =
+                    !judged ? (material ? "play data changed -- re-ranking recommendations"
+                                        : "no new play data that could change recommendations")
+                    : counts ? (material ? "session counted -- re-ranking recommendations"
+                                         // Every path that syncs re-ranks after
+                                         // taking in a session that counts; the
+                                         // scan's sync does unconditionally.
+                                         : "session counted -- an earlier sync already took "
+                                           "it in and re-ranked with it")
+                             : (material ? "session too short to count, but other play data "
+                                           "changed -- re-ranking recommendations"
+                                         : "session too short to change recommendations");
+                vlog::line(category, verdict);
+            }
         }
-        QMetaObject::invokeMethod(this, [this, syncOk]() {
-            if (syncOk)
-                loadRecommendations();
-            else
+        QMetaObject::invokeMethod(this, [this, syncOk, material, sessionTooShort, flags]() {
+            // Only re-ranked when the data could have changed the model;
+            // otherwise the list would be reshuffled by exploration alone,
+            // which reads as the recommendations changing at random every time
+            // a game is closed.
+            if (!syncOk)
                 setRecommendationStatus("Could not sync play data; recommendations may be stale");
+            else if (material || (flags & SyncAlwaysRank))
+                loadRecommendations();
+            else if ((flags & SyncFromPlay) && sessionTooShort)
+                setRecommendationStatus("Session too short to change recommendations");
+
+            m_syncRunning = false;
+            if (m_syncQueued >= 0) {
+                const int next = m_syncQueued;
+                const QSet<QString> judge = m_syncQueuedJudge;
+                const QDateTime since = m_syncQueuedSince;
+                m_syncQueued = -1;
+                m_syncQueuedJudge.clear();
+                m_syncQueuedSince = QDateTime();
+                syncPlayData(next, judge, since);
+            }
         }, Qt::QueuedConnection);
     });
     connect(thread, &QThread::finished, thread, &QThread::deleteLater);
     thread->start();
+}
+
+void VortexBridge::queueRecordedRefresh(const QStringList &keys, bool fromPlay) {
+    if (m_recordedKeys.isEmpty())
+        m_recordedSince = QDateTime::currentDateTime();
+    for (QString key : keys) {
+        // A PLAY started mid-scan reports the key it started with.
+        for (int hop = 0; hop < 8 && m_keyMoves.contains(key); ++hop)
+            key = m_keyMoves.value(key);
+        m_recordedKeys.insert(key);
+    }
+    m_recordedByPlay = m_recordedByPlay || fromPlay;
+    if (!m_recordedTimer) {
+        m_recordedTimer = new QTimer(this);
+        m_recordedTimer->setSingleShot(true);
+        connect(m_recordedTimer, &QTimer::timeout, this, &VortexBridge::applyRecordedSessions);
+    }
+    if (!m_recordedTimer->isActive())
+        m_recordedTimer->start(250);
+}
+
+void VortexBridge::applyRecordedSessions() {
+    // A scan or a rename is still moving keys, and writes rows back by position.
+    if (m_isLoading || m_renamesInFlight > 0) {
+        m_recordedTimer->start(1000);
+        return;
+    }
+    const QSet<QString> keys = m_recordedKeys;
+    const bool fromPlay = m_recordedByPlay;
+    // A session's end is stamped just before it is recorded and queued; the
+    // margin covers that and a clock nudged meanwhile, nothing more, so an
+    // older session of the same game is not judged in this one's place.
+    const QDateTime since = m_recordedSince.addSecs(-120);
+    m_recordedKeys.clear();
+    m_recordedByPlay = false;
+
+    loadUnassignedSessions();
+    // No key: only a game to ask about. No library yet: the scan reads the file.
+    if (keys.isEmpty() || m_internalGames.empty())
+        return;
+    refresh_steam_playtime();
+    refreshPlayedRows(keys);
+    syncPlayData(SyncSession | (fromPlay ? SyncFromPlay : 0), keys, since);
+}
+
+void VortexBridge::refreshPlayedRows(const QSet<QString> &keys) {
+    QStringList changed;
+    const int count = std::min(static_cast<int>(m_internalGames.size()),
+                               static_cast<int>(m_gameList.size()));
+    for (int i = 0; i < count; ++i) {
+        const BridgeGame &bg = m_internalGames[i];
+        if (!keys.isEmpty() && !keys.contains(QString::fromStdString(makePtKey(bg))))
+            continue;
+        m_gameList[i] = buildGameMap(bg);
+        changed << QString::fromStdString(bg.installDir.string());
+    }
+    if (changed.isEmpty())
+        return;
+    invalidateGameIndex();
+    syncPlayedLedger();
+    scheduleArtNotify();
+    for (const QString &installDir : changed)
+        emit gameRowChanged(installDir);
 }
 
 void VortexBridge::setTrailersStartMuted(bool enabled) {
@@ -5447,6 +5686,24 @@ void VortexBridge::loadGames() {
         // Client put it, no folder needed.
         const std::vector<RiotGame> riotGames = read_installed_riot_games(true);
         std::vector<bool> riotListed(riotGames.size(), false);
+        // Epic's: the Epic Games Launcher's manifests plus whatever Legendary
+        // installed for Vortex. One game installed both ways (imported into
+        // Legendary from the launcher) is listed once, as Legendary's.
+        vlog::phase("Epic games");
+        const std::vector<EpicGame> epicGames = collectEpicInstalls();
+        std::vector<bool> epicListed(epicGames.size(), false);
+        const auto epicRow = [](BridgeGame &bg, const EpicGame &g) {
+            bg.source           = "Epic";
+            bg.name             = g.displayName;
+            bg.installDir       = g.installDir;
+            bg.epicAppName      = g.appName;
+            bg.epicNamespace    = g.catalogNamespace;
+            bg.epicItemId       = g.catalogItemId;
+            bg.epicViaLegendary = g.viaLegendary;
+            bg.isEa = bg.isRiot = false;
+            if (!g.launchExe.empty())
+                bg.gamePath = g.installDir / fs::u8path(g.launchExe);
+        };
 
         // Games the user removed from the library are dropped HERE, before
         // either vector exists, rather than when the QVariantList is built:
@@ -5504,11 +5761,22 @@ void VortexBridge::loadGames() {
                     bg.isRiot = riotListed[r] = true;
                     bg.name   = riotGames[r].title; // not the folder's name
                 }
+            // Likewise an Epic install in a scanned folder (D:\Games\Control)
+            // is the Epic game, launched through Epic, not a local copy.
+            for (size_t e = 0; e < epicGames.size() && bg.source != "Epic"; ++e)
+                if (!bg.isRiot && epic_install_matches(epicGames[e], bg.installDir)) {
+                    epicListed[e] = true;
+                    vlog::item("EpicScan", epicGames[e].displayName, vlog::Status::Ok,
+                               "also found by the folder scan as \"" + bg.name +
+                               "\" -- listed once, as the Epic game");
+                    epicRow(bg, epicGames[e]);
+                }
             if (isRemovedIn(removedSnapshot, bg)) continue;
             // The same test Play uses, so the card's EA mark means it will
             // launch through the EA app and not just that EA made it.
             EaGame ea;
-            bg.isEa       = !bg.isRiot && read_ea_install(bg.installDir, ea);
+            bg.isEa       = !bg.isRiot && bg.source != "Epic"
+                            && read_ea_install(bg.installDir, ea);
             applyOverride(bg);
             internalGames.push_back(std::move(bg));
         }
@@ -5530,10 +5798,46 @@ void VortexBridge::loadGames() {
             ++riotCount;
         }
 
+        int epicCount = 0;
+        for (size_t e = 0; e < epicGames.size(); ++e) {
+            if (epicListed[e]) continue;
+            BridgeGame bg;
+            epicRow(bg, epicGames[e]);
+            if (isRemovedIn(removedSnapshot, bg)) continue;
+            applyOverride(bg);
+            internalGames.push_back(std::move(bg));
+            ++epicCount;
+        }
+
+        // Switch games: the ROMs in the folders the emulators themselves list,
+        // so a folder added in Eden or Ryujinx needs nothing here.
+        vlog::phase("Switch games");
+        int switchCount = 0;
+        {
+            const SwitchSettings switchSettings = load_switch_settings();
+            for (const SwitchRomDir &dir : switch_rom_dirs(switchSettings))
+                vlog::line("Switch", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                         (dir.deep ? ", subfolders too)" : ")"));
+            for (const SwitchRom &rom : collect_switch_roms(switchSettings)) {
+                BridgeGame bg;
+                bg.name          = rom.name;
+                bg.source        = "Switch";
+                bg.installDir    = rom.path;
+                bg.gamePath      = rom.path;
+                bg.switchTitleId = rom.titleId;
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++switchCount;
+            }
+        }
+
         const int total = static_cast<int>(internalGames.size());
         vlog::line("Scan", std::to_string(steamGames.size()) + " Steam + " +
                            std::to_string(localEntries.size()) + " local + " +
-                           std::to_string(riotCount) + " Riot = " +
+                           std::to_string(riotCount) + " Riot + " +
+                           std::to_string(epicCount) + " Epic + " +
+                           std::to_string(switchCount) + " Switch = " +
                            std::to_string(total) + " games");
 
         // Publish now. From here the library is on screen and usable; the two
@@ -5545,9 +5849,11 @@ void VortexBridge::loadGames() {
                 list << buildGameMap(bg);
 
             QMetaObject::invokeMethod(this, [this, list, internalGames]() mutable {
+                m_libraryResolved = false;
                 m_internalGames = internalGames;
                 m_gameList      = list;
                 invalidateGameIndex();
+                updateWatchRunning();
                 // Steam totals are already on these rows, so a game played
                 // outside Vortex enters the ledger here -- before the details
                 // pass has had a chance to rename anything.
@@ -5557,6 +5863,7 @@ void VortexBridge::loadGames() {
                 // The installed set is known from here on, so the cached owned
                 // list can be narrowed against it without waiting out pass 2.
                 rebuildOwnedSteamGames();
+                rebuildOwnedEpicGames();
             }, Qt::QueuedConnection);
         }
 
@@ -5613,11 +5920,38 @@ void VortexBridge::loadGames() {
                     continue;
                 }
 
+                // The watch first: a session closing between the two lands on
+                // the new key either way.
+                m_watch->rekey(bg.installDir, newKey, bg.name);
                 if (rekey_play_stats(oldKey, newKey, bg.name))
                     vlog::line("Scan", bg.name + ": IGDB id " + std::to_string(*was) +
                                        " -> " + std::to_string(bg.igdb_id) +
                                        ", playtime moved " + oldKey + " -> " + newKey);
                 movedFrom << QString::fromStdString(oldKey);
+            }
+
+            // An Epic game Vortex listed as a plain local folder before Epic
+            // support existed, with no IGDB match: its hours sit under the
+            // folder-name key. Moved once to the epic_ key it has now.
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Epic" || bg.igdb_id > 0 || !bg.customName.empty())
+                    continue;
+                const std::string newKey = makePtKey(bg);
+                for (const std::string &name :
+                     { bg.installDir.filename().u8string(), bg.scannedName }) {
+                    if (name.empty()) continue;
+                    const std::string oldKey = "local_" + make_canonical(name);
+                    if (oldKey == newKey || liveKeys.contains(QString::fromStdString(oldKey))
+                        || get_play_stat(oldKey).seconds <= 0)
+                        continue;
+                    m_watch->rekey(bg.installDir, newKey, bg.name);
+                    if (rekey_play_stats(oldKey, newKey, bg.name)) {
+                        vlog::item("EpicScan", bg.name, vlog::Status::Ok,
+                                   "playtime moved " + oldKey + " -> " + newKey);
+                        movedFrom << QString::fromStdString(oldKey);
+                    }
+                    break;
+                }
             }
 
             // Queued ahead of the delivery below, whose syncPlayedLedger()
@@ -5736,6 +6070,65 @@ void VortexBridge::loadGames() {
                                "; Vortex tracks it from here");
         }
 
+        // --- Switch emulator playtime import -------------------------------
+        // Every emulator counts its own hours per game. A Switch game's first
+        // scan takes all of them, added up, as its history before Vortex --
+        // once: after that Vortex's own sessions are the record, and reading
+        // the emulators again would count each of those a second time.
+        //
+        // Only what the emulators counted beyond Vortex's own sessions lands
+        // (import_steam_baseline), since they count those too. After pass 2
+        // for the same reason as the Steam import: the key has to be the one
+        // record_play_session() writes under.
+        {
+            std::map<std::string, SwitchPlaytime> switchHours;
+            bool switchHoursRead = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Switch" || bg.switchTitleId.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key)) continue;
+
+                // Mid-run, the emulator's figure already holds part of a
+                // session Vortex is about to record: the next scan takes it.
+                SwitchGameRef ref;
+                ref.titleId = bg.switchTitleId;
+                ref.names   = { bg.name, bg.scannedName,
+                                switch_clean_name(bg.gamePath.stem().u8string()) };
+                ref.rom     = bg.gamePath;
+                if (is_switch_game_running(ref)) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!switchHoursRead) {
+                    switchHours     = read_switch_playtimes(load_switch_settings());
+                    switchHoursRead = true;
+                }
+                const auto found = switchHours.find(bg.switchTitleId);
+                const long long before = get_play_stat(key).seconds;
+                if (found != switchHours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "switch");
+
+                std::string from;
+                if (found != switchHours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
         // Real outcomes, not a separate poll: whether the keys WORK is a
         // different question from whether they are present, and only the
         // calls that actually went out can answer it.
@@ -5805,8 +6198,9 @@ void VortexBridge::loadGames() {
         // writeInstalledGames() has to precede it -- sync_local_data.py reads
         // installed_games.txt to decide what is still installed.
         writeInstalledGames(baseDir, internalGames);
-        // Also current for a tray started at sign-in, before the launcher has
-        // been opened and closed again.
+        // LibraryWatch reloads from it, so a game this scan added is watched at
+        // once. Also current for a tray started at sign-in, before the launcher
+        // has been opened and closed again.
         writeTrayWatchlist(baseDir, internalGames);
 
         {
@@ -5837,6 +6231,11 @@ void VortexBridge::loadGames() {
 
         QMetaObject::invokeMethod(this, [this, internalGames]() mutable {
             m_internalGames = std::move(internalGames);
+            m_libraryResolved = true;
+            followPlayKeys();
+            updateWatchRunning();
+            if (!m_launchingGames.isEmpty() || !m_playRunning.isEmpty())
+                emit launchStateChanged();
             setScanProgress(false, QString(), 0, 0);
             setLoading(false);
 
@@ -5846,8 +6245,14 @@ void VortexBridge::loadGames() {
             syncPlayedLedger();
 
             // The installed set has changed, so has what is NOT installed.
+            pollSteamAccount();
             rebuildOwnedSteamGames();
             requestOwnedSteamRefresh(false);
+            rebuildOwnedEpicGames();
+            requestOwnedEpicRefresh(false);
+            refreshEpicImportable();
+            checkEpicUpdates();
+            importEpicPlaytime();
 
             if (m_rescanQueued) {
                 m_rescanQueued = false;
@@ -5882,6 +6287,9 @@ void VortexBridge::updateGameRow(int index, const BridgeGame &game) {
         if (index < 0 || index >= m_gameList.size()) return;
         m_gameList[index] = map;
         invalidateGameIndex();
+        updateWatchRunning();
+        if (!m_launchingGames.isEmpty() || !m_playRunning.isEmpty())
+            emit launchStateChanged();
         scheduleArtNotify();
     }, Qt::QueuedConnection);
 }
@@ -6154,12 +6562,13 @@ void VortexBridge::explainGameToLog(const QString &name,
 }
 
 // Looks up the real path in m_internalGames, launches on a background thread,
-// waits for the game to close, records the play session, then refreshes the list
-// so the playtime display updates.
+// waits for the game to close while each run records itself (GameRun), then
+// refreshes the list so the playtime display updates.
 void VortexBridge::launchGameFrom(QString name, QString origin) {
     // A second press while the first launch is still going would start the
     // game twice and record two overlapping sessions.
-    if (m_launchingGames.contains(name) || m_runningGames.contains(name))
+    // Running however it was started: the button reads QUIT.
+    if (launchingGames().contains(name) || runningGames().contains(name))
         return;
 
     // The ground truth the recommender never had: which surface produced this
@@ -6181,14 +6590,60 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
             break;
         }
     }
+    // A scan retitles the card before it hands over the rows launches are made
+    // from, so a card pressed in between is found by its folder.
+    if (!ok) {
+        const QString shownDir = findGameByName(m_gameList, name).value("installDir").toString();
+        for (const BridgeGame &bg : m_internalGames) {
+            if (!shownDir.isEmpty()
+                && QString::fromStdString(bg.installDir.string()).compare(shownDir, Qt::CaseInsensitive) == 0) {
+                found      = bg;
+                found.name = name.toStdString();
+                ok         = true;
+                break;
+            }
+        }
+    }
     if (!ok) return;
 
+    // A Switch game starts in an emulator, which has to be there first.
+    SwitchEmulator switchEmu;
+    if (found.source == "Switch") {
+        const SwitchEmulator *emu =
+            m_switch.emulator_for(switch_game_key(found.switchTitleId, found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       emu ? "its emulator is gone: " + emu->exe.u8string()
+                           : std::string("no Switch emulator set up -- Settings > Emulators"));
+            emit switchEmulatorMissing(name);
+            return;
+        }
+        switchEmu = *emu;
+    }
+
     std::string ptKey = makePtKey(found);
+    // Mid-scan the row still has its folder's name and key. The saved library
+    // has those the last scan resolved, which are what the time is filed under.
+    if (!m_libraryResolved) {
+        for (const WatchTarget &saved : read_watch_targets()) {
+            if (QString::fromStdString(saved.installDir.u8string())
+                    .compare(QString::fromStdString(found.installDir.u8string()),
+                             Qt::CaseInsensitive) == 0) {
+                ptKey      = saved.key;
+                found.name = saved.name;
+                break;
+            }
+        }
+    }
 
     vlog::phase("Play session");
     vlog::line("Play", "launching " + found.name + " (" + found.source +
                        ", from " + origin.toStdString() + ")");
 
+    m_launchDirs[name] = QString::fromStdString(found.installDir.u8string());
+    const QString playDir = m_launchDirs[name].toLower();
+    m_playKeys[playDir] = QString::fromStdString(ptKey);
     setLaunchState(name, true, false);
     const auto markRunning = [this, name]() {
         QMetaObject::invokeMethod(this, [this, name]() {
@@ -6196,13 +6651,29 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
         }, Qt::QueuedConnection);
     };
 
-    QThread *thread = QThread::create([this, found, ptKey, name, markRunning]() {
-        // So VortexTray.exe can carry the session on if the launcher is
-        // closed while the game is still up (tray_sessions.txt).
-        set_session_handover_key(ptKey);
+    const std::shared_ptr<LibraryWatch> watch = m_watch;
+    QThread *thread = QThread::create([this, watch, found, ptKey, name, markRunning, playDir,
+                                       switchEmu]() {
+        // This thread times the game from here; the watch leaves it alone until
+        // the last run is recorded.
+        struct Claim {
+            std::shared_ptr<LibraryWatch> watch;
+            std::string key;
+            fs::path dir;
+            Claim(std::shared_ptr<LibraryWatch> w, std::string k, fs::path d)
+                : watch(std::move(w)), key(std::move(k)), dir(std::move(d)) { watch->claim(key, dir); }
+            ~Claim() { watch->release(key, dir); }
+        } claim(watch, ptKey, found.installDir);
+
+        // Each run checkpoints while it is up and is recorded as it ends, so
+        // neither a crash nor closing Vortex while the game's launcher is still
+        // open can lose it (tray_sessions.txt).
+        PlayTrackingScope tracking({ ptKey, found.name, [this, ptKey](const PlaySegment &) {
+            QMetaObject::invokeMethod(this, [this, ptKey]() {
+                queueRecordedRefresh({ QString::fromStdString(ptKey) }, true);
+            }, Qt::QueuedConnection);
+        } });
         bool        played       = false;
-        bool        syncOk       = true;
-        bool        material     = false;
 
         // Each stretch the game itself ran. Steam yields at most one; a local
         // game started through its launcher can yield several, and the time
@@ -6210,7 +6681,24 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
         std::vector<PlaySegment> segments;
         LocalSession local;
 
-        if (found.source == "Steam") {
+        if (found.source == "Switch") {
+            SwitchGameRef ref;
+            ref.titleId = found.switchTitleId;
+            ref.names   = { found.name, found.scannedName,
+                            switch_clean_name(found.gamePath.stem().u8string()) };
+            ref.rom     = found.gamePath;
+            local    = run_switch_session(switchEmu, found.gamePath, ref, markRunning);
+            segments = local.segments;
+        } else if (found.source == "Epic") {
+            // Through Legendary when it manages the install, else through the
+            // Epic Games Launcher -- never the exe, which needs Epic's sign-in.
+            const EpicGame epic = epicGameOf(found);
+            std::function<bool()> viaLegendary;
+            if (found.epicViaLegendary)
+                viaLegendary = [this, epic]() { return legendaryLaunch(epic); };
+            local    = run_epic_session(epic, viaLegendary, markRunning);
+            segments = local.segments;
+        } else if (found.source == "Steam") {
             launch_steam_game_by_appid(found.appid);
 
             // Steam's protocol launch hands back no process to wait on, so the
@@ -6252,7 +6740,11 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
             // Nothing downstream can change, and silence here is what makes
             // "I played it and nothing happened" unanswerable.
             std::string why;
-            if (found.source != "Steam" && !local.started)
+            if (found.source == "Epic" && !local.started)
+                why = "Epic did not accept the launch -- see [EpicLaunch] above";
+            else if (found.source == "Switch" && !local.started)
+                why = "could not start " + switchEmu.exe.filename().u8string();
+            else if (found.source != "Steam" && !local.started)
                 why = "could not start " + found.gamePath.filename().string();
             else if (local.viaLauncher)
                 why = "launcher was open " + vlog::duration(local.launcherSeconds) +
@@ -6284,69 +6776,24 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
                               vlog::duration(local.launcherSeconds) + ", not counted";
             vlog::item("Play", found.name, vlog::Status::Ok, played_for);
 
-            // One session per run, so the history shows when the game was
+            // Each run was recorded, and queued for its sync, as it ended:
+            // one session per run, so the history shows when the game was
             // actually up rather than one span bridging the launcher time.
-            for (const PlaySegment &seg : segments)
-                record_play_session(ptKey, found.name, seg.start, seg.end,
-                                    seg.idleSeconds);
 
             // Steam persists its own total when the game exits — drop our cached
             // copy so the refreshed list picks the new figure up.
             if (found.source == "Steam")
                 refresh_steam_playtime();
-
-            // Push the new session into the database. No retrain here: recommend.py
-            // refits in-process (well under 100ms at catalog size), so a
-            // separate train.py run would only add a second interpreter
-            // startup and a chance for the two to disagree.
-            QString syncError, syncOutput;
-            syncOk = runPythonScript(analyticsDir(m_baseDir) / "sync_local_data.py",
-                                     &syncError, &syncOutput);
-            if (!syncOk) {
-                // Was a bare std::cerr, so a failed sync reached the console
-                // and never the log file -- the half a user can actually send.
-                vlog::item("Play", "sync_local_data.py", vlog::Status::Fail,
-                           syncError.isEmpty() ? "no output"
-                                               : syncError.toStdString());
-            } else {
-                // sync reports whether the session it just recorded could
-                // actually move the ranking. A short session is excluded from
-                // both the interest and disinterest profiles by construction,
-                // so re-running would only reshuffle the list for no reason.
-                material = syncOutput.contains("MATERIAL=1");
-
-                vlog::item("Play", "sync_local_data.py", vlog::Status::Ok,
-                           syncOutput.trimmed().remove('\r').replace('\n', " | ").toStdString());
-
-                // Whether the session moved the ranking is decided by
-                // is_material() in sync_local_data.py, using the bands in
-                // interest.py. Reported here rather than recomputed: two
-                // definitions of "counted" would drift apart.
-                vlog::line("Play", material
-                                       ? "session counted -- re-ranking recommendations"
-                                       : "session too short to change recommendations");
-            }
         }
 
         // Refresh playtime display on main thread (lightweight — no re-scan).
-        QMetaObject::invokeMethod(this, [this, played, syncOk, material]() {
+        QMetaObject::invokeMethod(this, [this, played, playDir]() {
+            m_playKeys.remove(playDir);
             refreshGameList();
-            if (!played) {
-                // No session was recorded, so nothing downstream can have
-                // changed. Say so rather than implying a successful refresh.
+            // No session was recorded, so nothing downstream can have changed.
+            // Say so rather than implying a successful refresh.
+            if (!played)
                 setRecommendationStatus("No play session detected; recommendations unchanged");
-            } else if (!syncOk) {
-                setRecommendationStatus("Could not sync play data; recommendations may be stale");
-            } else if (!material) {
-                setRecommendationStatus("Session too short to change recommendations");
-            }
-
-            // Only re-run when the session could actually have changed the
-            // model. Otherwise the list would be reshuffled by exploration
-            // alone, which reads as the recommendations randomly changing
-            // every time a game is opened and closed.
-            if (played && syncOk && material)
-                loadRecommendations();
         }, Qt::QueuedConnection);
     });
 
@@ -6356,25 +6803,122 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
 
 void VortexBridge::setLaunchState(const QString &name, bool launching, bool running) {
     m_launchingGames.removeAll(name);
-    m_runningGames.removeAll(name);
+    m_playRunning.removeAll(name);
     if (launching) m_launchingGames.append(name);
-    if (running)   m_runningGames.append(name);
+    if (running)   m_playRunning.append(name);
+    emit launchStateChanged();
+}
+
+// A launch is kept under the name it was started by, and a scan can retitle
+// the row under it: the buttons need the title on screen now, or a running
+// game reads PLAY and can be started, and counted, a second time.
+QStringList VortexBridge::currentNames(const QStringList &launched) const {
+    QStringList names;
+    for (const QString &name : launched) {
+        QString shown = name;
+        const QString dir = m_launchDirs.value(name);
+        for (const QVariant &entry : m_gameList) {
+            const QVariantMap row = entry.toMap();
+            if (!dir.isEmpty()
+                && row.value("installDir").toString().compare(dir, Qt::CaseInsensitive) == 0) {
+                shown = row.value("name").toString();
+                break;
+            }
+        }
+        names << shown;
+    }
+    return names;
+}
+
+// A PLAY started while a scan still held provisional keys, a game's first scan
+// above all, was filed under a key the scan has now replaced. What it recorded
+// so far moves to the resolved key, and its open runs record there from now on.
+void VortexBridge::followPlayKeys() {
+    for (auto it = m_playKeys.begin(); it != m_playKeys.end(); ++it) {
+        const BridgeGame *game = nullptr;
+        for (const BridgeGame &bg : m_internalGames)
+            if (QString::fromStdString(bg.installDir.u8string()).toLower() == it.key())
+                game = &bg;
+        if (!game)
+            continue;
+        const std::string oldKey = it.value().toStdString();
+        const std::string newKey = makePtKey(*game);
+        if (newKey == oldKey)
+            continue;
+        // Another installed game still files under the old key: its hours
+        // are not this one's to take.
+        bool shared = false;
+        for (const BridgeGame &bg : m_internalGames)
+            shared = shared || (&bg != game && makePtKey(bg) == oldKey);
+        if (shared) {
+            vlog::line("Play", game->name + " is running under " + oldKey +
+                                   ", which another game also uses -- left there");
+            continue;
+        }
+        rekey_play_runs(oldKey, newKey, game->name);
+        if (rekey_play_stats(oldKey, newKey, game->name))
+            dropPlayedKey(QString::fromStdString(oldKey));
+        m_keyMoves.insert(it.value(), QString::fromStdString(newKey));
+        it.value() = QString::fromStdString(newKey);
+        vlog::line("Play", game->name + " is running -- its time moves from " + oldKey +
+                               " to " + newKey + " as the scan resolved it");
+    }
+}
+
+QStringList VortexBridge::runningGames() const {
+    QStringList names = playRunningGames();
+    for (const QString &name : m_watchRunning)
+        if (!names.contains(name))
+            names << name;
+    return names;
+}
+
+// By folder rather than playtime key: early in a scan the rows still carry
+// provisional keys, and a folder stays put through renames.
+void VortexBridge::updateWatchRunning() {
+    QStringList names;
+    if (!m_watchDirs.isEmpty())
+        for (const QVariant &entry : m_gameList) {
+            const QVariantMap row = entry.toMap();
+            const QString dir = row.value("installDir").toString();
+            if (!dir.isEmpty() && m_watchDirs.contains(dir.toLower()))
+                names << row.value("name").toString();
+        }
+    if (names == m_watchRunning)
+        return;
+    m_watchRunning = names;
     emit launchStateChanged();
 }
 
 void VortexBridge::quitGame(QString name) {
-    if (!m_runningGames.contains(name))
+    if (!runningGames().contains(name))
         return;
+    // The row's title can be a scan ahead of m_internalGames: match its folder too.
+    const QString shownDir = findGameByName(m_gameList, name).value("installDir").toString();
     for (const BridgeGame &bg : m_internalGames) {
-        if (QString::fromStdString(bg.name) != name)
+        if (QString::fromStdString(bg.name) != name
+            && (shownDir.isEmpty()
+                || QString::fromStdString(bg.installDir.string()).compare(shownDir, Qt::CaseInsensitive) != 0))
             continue;
         // A local game's installDir is its folder; fall back to the exe's own
         // in case a record ever arrives without one.
+        if (bg.source == "Switch") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            SwitchGameRef ref;
+            ref.titleId = bg.switchTitleId;
+            ref.names   = { bg.name, bg.scannedName,
+                            switch_clean_name(bg.gamePath.stem().u8string()) };
+            ref.rom     = bg.gamePath;
+            QThread *thread = QThread::create([ref]() { quit_switch_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
         const fs::path dir = !bg.installDir.empty() ? bg.installDir
                                                     : bg.gamePath.parent_path();
         vlog::line("Play", "quitting " + bg.name);
         // Blocks through the grace period, so off the UI thread. The launch
-        // thread notices the exit and flips the button back to PLAY. A Riot
+        // thread or the watch notices the exit and flips the button back. A Riot
         // game is only asked to close, never killed: Vanguard refuses the
         // kill, and a match left that way is penalised.
         const bool allowForce = !bg.isRiot;
@@ -6393,9 +6937,21 @@ void VortexBridge::quitGame(QString name) {
 void VortexBridge::uninstallGame(QString name) {
     for (const BridgeGame &bg : m_internalGames) {
         if (QString::fromStdString(bg.name) == name) {
+            // Its "folder" is the ROM file and its emulator's data is not
+            // Vortex's to remove: Remove from library hides it instead.
+            if (bg.source == "Switch") {
+                vlog::item("Uninstall", bg.name, vlog::Status::Skipped,
+                           "a Switch game is a ROM file -- delete it yourself, or remove "
+                           "it from the library");
+                return;
+            }
             // The Riot Client removes its own games, after its own prompt.
             // Deleting the folder under it would leave Riot -- and so this
             // scan -- still listing the game.
+            if (bg.source == "Epic") {
+                uninstallEpicGame(bg);
+                return;
+            }
             RiotGame riot;
             if (bg.source != "Steam" && read_riot_install(bg.installDir, riot)) {
                 if (uninstall_riot_game(riot))
@@ -6428,7 +6984,8 @@ void VortexBridge::uninstallGame(QString name) {
 // before the player has confirmed anything, so the folder is polled until it
 // goes, and the poll gives up after a while in case they cancelled.
 // ─────────────────────────────────────────────────────────────────────────────
-void VortexBridge::watchRiotUninstall(const fs::path &installDir) {
+void VortexBridge::watchRiotUninstall(const fs::path &installDir,
+                                      const std::string &store) {
     const QString key = QString::fromStdString(installDir.string()).toLower();
     if (m_pendingRiotUninstalls.contains(key))
         return;
@@ -6441,7 +6998,7 @@ void VortexBridge::watchRiotUninstall(const fs::path &installDir) {
     timer->setInterval(kPollMs);
     auto elapsed = std::make_shared<QElapsedTimer>();
     elapsed->start();
-    connect(timer, &QTimer::timeout, this, [this, timer, elapsed, installDir, key]() {
+    connect(timer, &QTimer::timeout, this, [this, timer, elapsed, installDir, key, store]() {
         std::error_code ec;
         const bool gone = !fs::exists(installDir, ec);
         if (!gone && elapsed->elapsed() < kGiveUpMs)
@@ -6450,7 +7007,7 @@ void VortexBridge::watchRiotUninstall(const fs::path &installDir) {
         timer->deleteLater();
         m_pendingRiotUninstalls.remove(key);
         if (gone) {
-            vlog::line("Library", "Riot Client removed " + installDir.string()
+            vlog::line("Library", store + " removed " + installDir.string()
                                       + " -- rescanning");
             loadGames();
         }
@@ -6882,26 +7439,53 @@ void VortexBridge::finishSteamInstall(int appid, const QString &outcome, bool re
 // ─────────────────────────────────────────────────────────────────────────────
 // Owned Steam games that are not installed — the Library's NOT INSTALLED toggle.
 //
-// The list comes from IPlayerService/GetOwnedGames, authorised by the Web API
-// token of the Steam store session the user signed in to in SteamLogin.qml.
-// That session lives in its own WebEngine profile; only the token crosses into
-// C++, only for the one request, and it is never written to disk or the log.
-// What is cached is the answer: appids, names and playtime.
+// The list comes from Player.GetOwnedGames (and the family's from
+// FamilyGroups), which SteamLogin.qml asks through the store's own API proxy
+// from inside a page of the Steam store session the user signed in to there.
+// That session lives in its own WebEngine profile and no token crosses into
+// C++: only the answers do (setSteamPageResult()), and what is cached is
+// them -- appids, names and playtime.
+//
+// Sessions and caches are kept per Steam account, and the one shown is the
+// account the Steam client is on (steam_current_steamid(), polled), so
+// switching accounts in Steam switches the list and switching back needs no
+// new sign-in.
 // ─────────────────────────────────────────────────────────────────────────────
-fs::path VortexBridge::ownedSteamCachePath() const {
-    return m_baseDir / "steam_owned_cache.json";
+namespace {
+QString steamKey(unsigned long long id) { return QString::number(id); }
+}
+
+// Id 0 names the single files from before caches were kept per account.
+fs::path VortexBridge::ownedSteamCachePath(unsigned long long id) const {
+    return m_baseDir / (id == 0 ? std::string("steam_owned_cache.json")
+                                : "steam_owned_cache_" + std::to_string(id) + ".json");
+}
+
+fs::path VortexBridge::familySteamCachePath(unsigned long long id) const {
+    return m_baseDir / (id == 0 ? std::string("steam_family_cache.json")
+                                : "steam_family_cache_" + std::to_string(id) + ".json");
 }
 
 void VortexBridge::loadOwnedSteamCache() {
     loadOwnedArtCache();
-    QFile file(pathToQString(ownedSteamCachePath()));
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (doc.isArray())
-        m_ownedSteamAll = doc.array().toVariantList();
+    loadSteamCachesFor(m_steamActiveId);
+}
 
-    QFile family(pathToQString(familySteamCachePath()));
+// Only an account with a session here has a list worth showing.
+void VortexBridge::loadSteamCachesFor(unsigned long long id) {
+    m_ownedSteamAll.clear();
+    m_familySteamAll.clear();
+    m_familyMembers.clear();
+    if (id == 0 || !m_steamSessions.contains(steamKey(id)))
+        return;
+
+    QFile file(pathToQString(ownedSteamCachePath(id)));
+    if (file.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (doc.isArray())
+            m_ownedSteamAll = doc.array().toVariantList();
+    }
+    QFile family(pathToQString(familySteamCachePath(id)));
     if (family.open(QIODevice::ReadOnly)) {
         const QJsonObject cached = QJsonDocument::fromJson(family.readAll()).object();
         m_familySteamAll = cached.value("apps").toArray().toVariantList();
@@ -6909,41 +7493,106 @@ void VortexBridge::loadOwnedSteamCache() {
     }
 }
 
-fs::path VortexBridge::familySteamCachePath() const {
-    return m_baseDir / "steam_family_cache.json";
-}
-
-void VortexBridge::saveFamilySteamCache() const {
-    QFile file(pathToQString(familySteamCachePath()));
-    if (m_familySteamAll.isEmpty() && m_familyMembers.isEmpty()) {
+void VortexBridge::saveFamilySteamCache(unsigned long long id, const QVariantList &apps,
+                                        const QVariantMap &members) const {
+    if (id == 0)
+        return;
+    QFile file(pathToQString(familySteamCachePath(id)));
+    if (apps.isEmpty() && members.isEmpty()) {
         file.remove();
         return;
     }
     QJsonObject cached;
-    cached["apps"]    = QJsonArray::fromVariantList(m_familySteamAll);
-    cached["members"] = QJsonObject::fromVariantMap(m_familyMembers);
+    cached["apps"]    = QJsonArray::fromVariantList(apps);
+    cached["members"] = QJsonObject::fromVariantMap(members);
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         file.write(QJsonDocument(cached).toJson(QJsonDocument::Compact));
 }
 
-void VortexBridge::saveOwnedSteamCache() const {
-    QFile file(pathToQString(ownedSteamCachePath()));
-    if (m_ownedSteamAll.isEmpty()) {
+void VortexBridge::saveOwnedSteamCache(unsigned long long id, const QVariantList &list) const {
+    if (id == 0)
+        return;
+    QFile file(pathToQString(ownedSteamCachePath(id)));
+    if (list.isEmpty()) {
         file.remove();
         return;
     }
     if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        file.write(QJsonDocument(QJsonArray::fromVariantList(m_ownedSteamAll))
+        file.write(QJsonDocument(QJsonArray::fromVariantList(list))
                        .toJson(QJsonDocument::Compact));
 }
 
+QJsonObject VortexBridge::activeSteamSession() const {
+    if (m_steamActiveId == 0)
+        return {};
+    return m_steamSessions.value(steamKey(m_steamActiveId)).toObject();
+}
+
+bool VortexBridge::steamSignedIn() const {
+    return activeSteamSession().value("state").toString() == QLatin1String("ok");
+}
+
+QString VortexBridge::steamLoginProfileName() const {
+    const QString mapped = activeSteamSession().value("profile").toString();
+    if (!mapped.isEmpty())
+        return mapped;
+    return QStringLiteral("VortexSteam-")
+         + (m_steamActiveId ? steamKey(m_steamActiveId) : QStringLiteral("new"));
+}
+
+// Every ten seconds and after each scan. A switch counts once two reads in a
+// row agree, so the moment Steam spends between accounts is not one.
+void VortexBridge::pollSteamAccount() {
+    const unsigned long long id = steam_current_steamid();
+    if (id == m_steamActiveId) {
+        m_steamActiveCandidate = id;
+        return;
+    }
+    if (id != m_steamActiveCandidate) {
+        m_steamActiveCandidate = id;
+        return;
+    }
+    applySteamAccount(id);
+}
+
+void VortexBridge::applySteamAccount(unsigned long long id) {
+    m_steamActiveId = id;
+    m_steamActiveCandidate = id;
+    m_steamWrongAccount = false;
+    m_ownedFetchError.clear();
+    m_ownedFetchClock.invalidate();
+    m_steamAskClock.invalidate();
+    m_steamLegacyAsked = false;
+    loadSteamCachesFor(id);
+
+    const QJsonObject session = activeSteamSession();
+    vlog::line("Steam", std::string("Steam client switched accounts -- ") +
+                        (session.isEmpty() ? "no session here for it yet"
+                         : session.value("state").toString() == QLatin1String("ok")
+                             ? "signed in here" : "its session here had ended, checking it"));
+    rebuildOwnedSteamGames();
+    emit familyChanged();
+    emit steamAccountChanged();
+    requestOwnedSteamRefresh(true);
+}
+
 QString VortexBridge::steamOwnedStatus() const {
-    // Signing out clears the cached list, so a list without a session means
-    // the session ran out under it.
-    if (!m_steamSignedIn)
-        return m_ownedSteamAll.isEmpty()
+    if (m_steamWrongAccount)
+        return QStringLiteral("That was a different Steam account from the one Steam is on. "
+                              "Sign in with the account Steam is using.");
+    const QJsonObject session = activeSteamSession();
+    if (session.isEmpty()) {
+        // The sign-in from before per-account sessions is still being matched
+        // to its account; nothing to say until it is.
+        if (!m_steamLegacyProfile.isEmpty())
+            return {};
+        return m_steamSessions.isEmpty()
             ? QStringLiteral("Sign in to Steam to see the games you own but haven't installed.")
-            : QStringLiteral("Your Steam session has ended. Sign in again to refresh this list.");
+            : QStringLiteral("Steam is on an account Vortex isn't signed in to yet. "
+                             "Sign in to see its games.");
+    }
+    if (session.value("state").toString() != QLatin1String("ok"))
+        return QStringLiteral("Your Steam session has ended. Sign in again to refresh this list.");
     if (!m_ownedFetchError.isEmpty())
         return QStringLiteral("Couldn't refresh your Steam library (%1).").arg(m_ownedFetchError);
     return {};
@@ -7245,18 +7894,39 @@ void VortexBridge::setOwnedSteamCover(int appId, const QString &url, bool defini
     scheduleArtNotify();
 }
 
-// Asks SteamLogin.qml for a token when there is a session to ask and a reason
-// to: the toggle is on, or the caller insists (a fresh sign-in). A library
-// rarely changes, so between scans it is asked at most every ten minutes.
+// Asks SteamLogin.qml to read the client's account's session when it has one
+// and there is a reason to: the toggle is on, or the caller insists (a fresh
+// sign-in, an account switch). A library rarely changes, so between scans it
+// is asked at most every ten minutes. SteamLogin.qml runs one read at a time.
+//
+// A session marked ended is still asked, at the same pace: it may only have
+// been offline or between cookies, and nothing else would ever notice it is
+// back.
 void VortexBridge::requestOwnedSteamRefresh(bool force) {
-    if (!m_steamSignedIn || m_ownedFetchInFlight)
+    const QJsonObject session = activeSteamSession();
+    if (session.isEmpty()) {
+        // The sign-in from before per-account sessions may be this account's.
+        if (!m_steamLegacyProfile.isEmpty() && !m_steamLegacyAsked) {
+            m_steamLegacyAsked = true;
+            emit steamTokenWanted(m_steamLegacyProfile);
+        }
         return;
-    if (!force && !m_showUninstalled)
-        return;
+    }
     constexpr qint64 kMinIntervalMs = 10 * 60 * 1000;
-    if (!force && m_ownedFetchClock.isValid() && m_ownedFetchClock.elapsed() < kMinIntervalMs)
-        return;
-    emit steamTokenWanted();
+    const bool ended = session.value("state").toString() != QLatin1String("ok");
+    if (!force) {
+        if (ended) {
+            if (m_steamAskClock.isValid() && m_steamAskClock.elapsed() < kMinIntervalMs)
+                return;
+        } else {
+            if (!m_showUninstalled)
+                return;
+            if (m_ownedFetchClock.isValid() && m_ownedFetchClock.elapsed() < kMinIntervalMs)
+                return;
+        }
+    }
+    m_steamAskClock.start();
+    emit steamTokenWanted(session.value("profile").toString());
 }
 
 void VortexBridge::setShowUninstalled(bool enabled) {
@@ -7265,154 +7935,229 @@ void VortexBridge::setShowUninstalled(bool enabled) {
     m_showUninstalled = enabled;
     saveSettings();
     emit showUninstalledChanged();
-    if (enabled)
+    if (enabled) {
         requestOwnedSteamRefresh(false);
+        requestOwnedEpicRefresh(false);
+    }
 }
 
-void VortexBridge::setSteamWebToken(QString token) {
-    token = token.trimmed();
-    if (token.isEmpty()) {
-        if (m_steamSignedIn) {
-            m_steamSignedIn = false;
+void VortexBridge::setSteamPageResult(QString steamId, QVariantMap data, QObject *profile) {
+    auto *webProfile = qobject_cast<QQuickWebEngineProfile *>(profile);
+    const QString profileName = webProfile ? webProfile->storageName() : QString();
+    bool idOk = false;
+    const unsigned long long sub = steamId.trimmed().toULongLong(&idOk);
+
+    // Whose session this profile holds, as far as is known.
+    QString owner;
+    for (auto it = m_steamSessions.constBegin(); it != m_steamSessions.constEnd(); ++it) {
+        if (!profileName.isEmpty()
+            && it.value().toObject().value("profile").toString() == profileName) {
+            owner = it.key();
+            break;
+        }
+    }
+    const bool legacy = !m_steamLegacyProfile.isEmpty() && profileName == m_steamLegacyProfile;
+    const auto markEnded = [this](const QString &key) {
+        QJsonObject session = m_steamSessions.value(key).toObject();
+        if (session.isEmpty() || session.value("state").toString() != QLatin1String("ok"))
+            return false;
+        session["state"] = QStringLiteral("expired");
+        m_steamSessions[key] = session;
+        return true;
+    };
+
+    if (!idOk || sub == 0) {
+        if (legacy) {
+            m_steamLegacyProfile.clear();
             saveSettings();
-            vlog::line("Steam", "Store session has no web token -- signed out or expired");
+            vlog::line("Steam", "The sign-in from before per-account sessions has ended");
+        } else if (!owner.isEmpty() && markEnded(owner)) {
+            saveSettings();
+            vlog::line("Steam", "Store session is signed out or expired");
         }
         emit steamAccountChanged();
         return;
     }
 
-    if (!m_steamSignedIn) {
-        m_steamSignedIn = true;
-        saveSettings();
-    }
-    emit steamAccountChanged();
-    if (m_ownedFetchInFlight)
-        return;
-    m_ownedFetchInFlight = true;
-
-    // Blocking WinHTTP, so off the UI thread like ensureMetadata().
-    const std::string tokenUtf8 = token.toStdString();
-    QThread *thread = QThread::create([this, tokenUtf8]() {
-        std::string error;
-        bool expired = false;
-        const std::vector<SteamOwnedGame> games =
-            fetch_steam_owned_games(tokenUtf8, error, expired);
-
-        QVariantList list;
-        list.reserve(static_cast<int>(games.size()));
-        for (const SteamOwnedGame &game : games) {
-            QVariantMap entry;
-            entry["appid"]           = game.appid;
-            entry["name"]            = QString::fromStdString(game.name);
-            entry["playtimeMinutes"] = static_cast<qlonglong>(game.playtimeMinutes);
-            entry["lastPlayed"]      = static_cast<qlonglong>(game.lastPlayed);
-            list << entry;
-        }
-        const QString errorText = QString::fromStdString(error);
-
-        // The family's shared library, with the same token, only once the
-        // owned list has shown the token is good.
-        QVariantList familyApps;
-        QVariantMap familyMembers;
-        QString familyError;
-        bool familyFetched = false;
-        unsigned long long familyGroup = 0;
-        if (!expired && error.empty()) {
-            std::string ferror;
-            bool fexpired = false;
-            const SteamFamilyLibrary family = fetch_steam_family_library(tokenUtf8, ferror, fexpired);
-            familyError = QString::fromStdString(ferror);
-            familyFetched = ferror.empty();
-            familyGroup = family.groupId;
-            for (const SteamFamilyApp &app : family.apps) {
-                QVariantList owners;
-                for (unsigned long long id : app.owners)
-                    owners << QString::number(id);
-                QVariantMap entry;
-                entry["appid"]           = app.appid;
-                entry["name"]            = QString::fromStdString(app.name);
-                entry["ownerIds"]        = owners;
-                entry["playtimeMinutes"] = static_cast<qlonglong>(app.playtimeMinutes);
-                entry["lastPlayed"]      = static_cast<qlonglong>(app.lastPlayed);
-                familyApps << entry;
+    const QString key = steamKey(sub);
+    if (legacy) {
+        // The old single profile turns out to be this account's: it becomes
+        // its session, with the cached lists that were always its own.
+        m_steamLegacyProfile.clear();
+        if (!m_steamSessions.contains(key)) {
+            QJsonObject session;
+            session["profile"] = profileName;
+            session["state"]   = QStringLiteral("ok");
+            m_steamSessions[key] = session;
+            std::error_code ec;
+            for (const auto &[from, to] : { std::pair{ ownedSteamCachePath(0), ownedSteamCachePath(sub) },
+                                            std::pair{ familySteamCachePath(0), familySteamCachePath(sub) } }) {
+                if (!fs::exists(to, ec))
+                    fs::rename(from, to, ec);
+                else
+                    fs::remove(from, ec);
             }
-            for (const auto &member : family.members)
-                familyMembers.insert(QString::number(member.first),
-                                     QString::fromStdString(member.second));
-        }
-
-        QMetaObject::invokeMethod(this, [this, familyApps, familyMembers, familyError,
-                                         familyFetched, familyGroup]() {
-            if (familyFetched) {
-                m_familySteamAll = familyApps;
-                m_familyMembers  = familyMembers;
-                saveFamilySteamCache();
-                emit familyChanged();
-                if (familyGroup == 0) {
-                    vlog::line("Steam", "Family: not in a family group");
-                } else {
-                    int named = 0;
-                    for (const QVariant &name : familyMembers)
-                        named += name.toString().isEmpty() ? 0 : 1;
-                    vlog::line("Steam", "Family: group present, " + std::to_string(familyApps.size()) +
-                                            " shared apps from " + std::to_string(familyMembers.size()) +
-                                            " other members (" + std::to_string(named) + " named)");
-                }
-            } else if (!familyError.isEmpty()) {
-                // The cached family list stays; the owned list's status is unaffected.
-                vlog::line("Steam", "Family: " + familyError.toStdString() + " -- keeping the cached list");
-            }
-        }, Qt::QueuedConnection);
-
-        QMetaObject::invokeMethod(this, [this, list, errorText, expired]() {
-            m_ownedFetchInFlight = false;
-            if (expired) {
-                m_steamSignedIn = false;
-                m_ownedFetchError.clear();
-                saveSettings();
-                vlog::line("Steam", "Owned games: session expired, sign-in needed");
-            } else if (!errorText.isEmpty()) {
-                // Keep showing the cached list; the status line says it is stale.
-                m_ownedFetchError = errorText;
-                vlog::line("Steam", "Owned games: " + errorText.toStdString());
-            } else {
-                m_ownedFetchError.clear();
-                m_ownedFetchClock.start();
-                m_ownedSteamAll = list;
-                saveOwnedSteamCache();
-                vlog::line("Steam", "Owned games: " + std::to_string(list.size()));
+            vlog::line("Steam", std::string("Matched the earlier sign-in to its Steam account (")
+                                + (sub == m_steamActiveId ? "the client's" : "not the client's")
+                                + ")");
+            if (sub == m_steamActiveId) {
+                loadSteamCachesFor(sub);
                 rebuildOwnedSteamGames();
+                emit familyChanged();
             }
+        } else if (webProfile) {
+            webProfile->cookieStore()->deleteAllCookies();   // a second copy of a kept one
+        }
+        saveSettings();
+    } else if (owner.isEmpty()) {
+        // A fresh sign-in. Only the account Steam is on is kept: one signed
+        // in by mistake would otherwise sit unseen until Steam switched to it.
+        if (m_steamActiveId != 0 && sub != m_steamActiveId) {
+            if (webProfile)
+                webProfile->cookieStore()->deleteAllCookies();
+            m_steamWrongAccount = true;
+            vlog::line("Steam", "Signed in to a different account than the Steam client's -- not kept");
             emit steamAccountChanged();
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-    thread->start();
+            return;
+        }
+        QJsonObject session;
+        session["profile"] = profileName;
+        session["state"]   = QStringLiteral("ok");
+        m_steamSessions[key] = session;
+        saveSettings();
+        vlog::line("Steam", "Signed in to the Steam client's account");
+    } else if (owner != key) {
+        // Signed in again in this account's profile, but as someone else.
+        if (webProfile)
+            webProfile->cookieStore()->deleteAllCookies();
+        markEnded(owner);
+        saveSettings();
+        m_steamWrongAccount = true;
+        vlog::line("Steam", "Signed in to a different account than the Steam client's -- not kept");
+        emit steamAccountChanged();
+        return;
+    } else {
+        QJsonObject session = m_steamSessions.value(key).toObject();
+        if (session.value("state").toString() != QLatin1String("ok")) {
+            session["state"] = QStringLiteral("ok");
+            m_steamSessions[key] = session;
+            saveSettings();
+            vlog::line("Steam", "Store session is live again");
+        }
+    }
+
+    m_steamWrongAccount = false;
+    emit steamAccountChanged();
+    // A session for another account (the old profile matched while Steam is
+    // elsewhere) has nothing to show now; its list is fetched when Steam
+    // switches to it.
+    if (sub != m_steamActiveId)
+        return;
+    const unsigned long long accountId = sub;
+
+    // What the page read through the store's API proxy (SteamLogin.qml).
+    // Each list is replaced only when Steam answered it; otherwise the cached
+    // one stays, and the status line says the owned list is stale.
+    const QVariantMap owned = data.value("owned").toMap();
+    if (owned.value("ok").toBool()) {
+        QVariantList list;
+        for (const QVariant &entry : owned.value("games").toList()) {
+            const QVariantMap game = entry.toMap();
+            const QString name = game.value("name").toString();
+            const QString lower = name.toLower();
+            if (game.value("appid").toInt() <= 0 || name.isEmpty()
+                || lower.contains("proton") || lower.contains("runtime")
+                || lower.contains("steamworks"))
+                continue;   // the tools fetch_steam_owned_games() always left out
+            QVariantMap row;
+            row["appid"]           = game.value("appid").toInt();
+            row["name"]            = name;
+            row["playtimeMinutes"] = game.value("playtimeMinutes").toLongLong();
+            row["lastPlayed"]      = game.value("lastPlayed").toLongLong();
+            list << row;
+        }
+        saveOwnedSteamCache(accountId, list);
+        vlog::line("Steam", "Owned games: " + std::to_string(list.size()));
+        m_ownedFetchError.clear();
+        m_ownedFetchClock.start();
+        m_ownedSteamAll = list;
+    } else {
+        m_ownedFetchError = owned.value("error").toString();
+        if (m_ownedFetchError.isEmpty())
+            m_ownedFetchError = QStringLiteral("Steam did not answer");
+        vlog::line("Steam", "Owned games: " + m_ownedFetchError.toStdString());
+    }
+
+    const QVariantMap family = data.value("family").toMap();
+    if (family.value("ok").toBool()) {
+        QVariantList apps;
+        QVariantMap members;
+        for (const QVariant &entry : family.value("apps").toList()) {
+            const QVariantMap app = entry.toMap();
+            const QVariantList owners = app.value("ownerIds").toList();
+            QVariantMap row;
+            row["appid"]           = app.value("appid").toInt();
+            row["name"]            = app.value("name").toString();
+            row["ownerIds"]        = owners;
+            row["playtimeMinutes"] = app.value("playtimeMinutes").toLongLong();
+            row["lastPlayed"]      = app.value("lastPlayed").toLongLong();
+            apps << row;
+            for (const QVariant &owner : owners)
+                members.insert(owner.toString(), QString());   // names: none to be had
+        }
+        saveFamilySteamCache(accountId, apps, members);
+        m_familySteamAll = apps;
+        m_familyMembers  = members;
+        emit familyChanged();
+        if (!family.value("inGroup").toBool())
+            vlog::line("Steam", "Family: not in a family group");
+        else
+            vlog::line("Steam", "Family: group present, " + std::to_string(apps.size()) +
+                                    " shared apps from " + std::to_string(members.size()) +
+                                    " lending members");
+    } else if (family.contains("error")) {
+        vlog::line("Steam", "Family: " + family.value("error").toString().toStdString()
+                            + " -- keeping the cached list");
+    }
+
+    rebuildOwnedSteamGames();
+    emit steamAccountChanged();
 }
 
 void VortexBridge::signOutSteam(QObject *profile) {
-    // Local sign-out: the session's cookies go, so nothing on this machine can
-    // act as the account any more.
+    // Local sign-out of the client's account: its session's cookies go, so
+    // nothing on this machine can act as it any more. Other accounts' stay.
     if (auto *webProfile = qobject_cast<QQuickWebEngineProfile *>(profile))
         webProfile->cookieStore()->deleteAllCookies();
 
-    m_steamSignedIn = false;
+    if (m_steamActiveId != 0)
+        m_steamSessions.remove(steamKey(m_steamActiveId));
+    m_steamWrongAccount = false;
     m_ownedFetchError.clear();
     m_ownedFetchClock.invalidate();
+    m_steamAskClock.invalidate();
     m_ownedSteamAll.clear();
-    saveOwnedSteamCache();
+    saveOwnedSteamCache(m_steamActiveId, {});
     m_familySteamAll.clear();
     m_familyMembers.clear();
-    saveFamilySteamCache();
+    saveFamilySteamCache(m_steamActiveId, {}, {});
     emit familyChanged();
     saveSettings();
     rebuildOwnedSteamGames();
     emit steamAccountChanged();
 }
 
+void VortexBridge::logSteam(QString message) {
+    vlog::line("Steam", "(ui) " + message.toStdString());
+}
+
 // fromLocalFile, not a hand-built "file:///" string, so a '#' or '%' in the
 // path is escaped instead of being read as a fragment or an escape.
 bool VortexBridge::openInstallFolder(QString path) {
+    // A Switch game's ROM, shown selected in its folder.
+    if (!path.isEmpty() && QFileInfo(path).isFile())
+        return QProcess::startDetached(QStringLiteral("explorer.exe"),
+                                       { QStringLiteral("/select,") + QDir::toNativeSeparators(path) });
     if (path.isEmpty() || !QFileInfo(path).isDir())
         return false;
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
@@ -7444,7 +8189,12 @@ double VortexBridge::requestInstallSize(QString installDir) {
         const fs::path root(installDir.toStdWString());
         std::error_code ec;
         qint64 total = -1;
-        if (fs::is_directory(root, ec)) {
+        // A Switch game's ROM.
+        if (fs::is_regular_file(root, ec)) {
+            const auto size = fs::file_size(root, ec);
+            if (!ec)
+                total = static_cast<qint64>(size);
+        } else if (fs::is_directory(root, ec)) {
             total = 0;
             fs::recursive_directory_iterator it(
                 root, fs::directory_options::skip_permission_denied, ec);
@@ -7519,6 +8269,7 @@ QString VortexBridge::setGameExecutable(QString installDir, QString exeUrl) {
             invalidateGameIndex();
         }
         vlog::line("Library", bg.name + " now launches " + exePath.string());
+        updateWatchlist();
         return newPath;
     }
     return QString();
@@ -7580,6 +8331,7 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
     if (index < m_gameList.size())
         m_gameList[index] = buildGameMap(bg);
     invalidateGameIndex();
+    updateWatchRunning();
     scheduleArtNotify();
     emit favoritesChanged();
     emit gameRowChanged(installDir);
@@ -7623,6 +8375,7 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
                 moveFavorite(shownName, live.name);
 
                 const std::string newKey = makePtKey(live);
+                m_watch->rekey(live.installDir, newKey, live.name);
                 rekey_play_stats(oldKey, newKey, live.name);
                 if (newKey != oldKey)
                     dropPlayedKey(QString::fromStdString(oldKey));
@@ -7631,11 +8384,13 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
                     m_gameList[at] = buildGameMap(live);
                 invalidateGameIndex();
                 syncPlayedLedger();
+                updateWatchRunning();
                 scheduleArtNotify();
                 emit favoritesChanged();
                 emit gameRowChanged(installDir);
                 loadRecommendations();
             }
+            updateWatchlist();
 
             if (m_renamesInFlight == 0 && m_rescanQueued) {
                 m_rescanQueued = false;
@@ -7677,13 +8432,16 @@ bool VortexBridge::setPlaytime(QString installDir, int hours, int minutes) {
 
     const BridgeGame &bg = m_internalGames[index];
     const QString name = QString::fromStdString(bg.name);
-    // A running game records its session on exit; the edit would be computed
-    // against a total about to change.
-    if (m_launchingGames.contains(name) || m_runningGames.contains(name))
+    // A PLAY records its run on exit; the edit would be computed against a
+    // total about to change.
+    if (launchingGames().contains(name) || playRunningGames().contains(name))
         return false;
     // The page is showing Steam's live figure, which nothing here can change.
     if (use_steam_playtime() && bg.source == "Steam")
         return false;
+    // One started outside may never close (Wallpaper Engine), so it is saved
+    // up to now instead, and timing carries on from here.
+    m_watch->split(makePtKey(bg));
 
     const long long target = static_cast<long long>(hours) * 3600
                              + static_cast<long long>(minutes) * 60;
@@ -7763,8 +8521,10 @@ void VortexBridge::removeFromLibrary(QString name, QString installDir) {
         return;
     }
 
-    if (index >= 0)
+    if (index >= 0) {
         m_internalGames.erase(m_internalGames.begin() + index);
+        updateWatchlist();
+    }
 
     // Rebuilds m_gameList from the (now shorter) vector, keeping the two
     // index-parallel, and emits gameListChanged + favoritesChanged.
@@ -7873,6 +8633,147 @@ void VortexBridge::refreshLocalDirectories() {
     emit localDirectoriesChanged();
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Switch emulators -- the Settings > Emulators page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::switchEmulators() const {
+    QVariantList list;
+    const SwitchEmulator *def = m_switch.emulator_for(std::string());
+    for (const SwitchEmulator &e : m_switch.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::switchRomFolders() const {
+    QVariantList list;
+    for (const SwitchRomDir &dir : switch_rom_dirs(m_switch)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveSwitchSettings() {
+    if (!save_switch_settings(m_switch))
+        vlog::line("Switch", "could not save switch_emulators.txt");
+    emit switchEmulatorsChanged();
+}
+
+void VortexBridge::scanSwitchEmulators(QString folderUrl) {
+    if (m_switchScanning)
+        return;
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    m_switchScanning = true;
+    emit switchEmulatorsChanged();
+
+    QThread *thread = QThread::create([this, folder]() {
+        const fs::path root(folder.toStdWString());
+        const std::vector<SwitchEmulator> found = scan_for_switch_emulators(root);
+        QMetaObject::invokeMethod(this, [this, found, folder]() {
+            m_switchScanning = false;
+            QStringList names;
+            for (const SwitchEmulator &e : found) {
+                add_switch_emulator(m_switch, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Switch", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                         e.exe.u8string());
+            }
+            saveSwitchSettings();
+            emit switchScanFinished(found.empty()
+                                        ? QStringLiteral("No Switch emulators found in ") +
+                                              QDir::toNativeSeparators(folder) + "."
+                                        : QStringLiteral("Found ") + names.join(", ") +
+                                              " — rescanning library…");
+            // A portable emulator's config lists its own game folders.
+            if (!found.empty())
+                loadGames();
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+QString VortexBridge::addSwitchEmulator(QString exeUrl) {
+    const QUrl url(exeUrl);
+    const QString exe = url.isLocalFile() ? url.toLocalFile() : exeUrl;
+    SwitchEmulator e;
+    if (exe.isEmpty() || !identify_switch_emulator(fs::path(exe.toStdWString()), e))
+        return QStringLiteral("Not a Switch emulator Vortex knows: pick eden.exe, yuzu.exe, "
+                              "suyu.exe, sudachi.exe, citron.exe or Ryujinx.exe.");
+    add_switch_emulator(m_switch, e);
+    vlog::line("Switch", "emulator added: " + e.brand + " " + e.version + " -- " + e.exe.u8string());
+    saveSwitchSettings();
+    loadGames();
+    return QString();
+}
+
+void VortexBridge::removeSwitchEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_switch.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const SwitchEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_switch.perGame.begin(); it != m_switch.perGame.end();)
+        it = it->second == key ? m_switch.perGame.erase(it) : std::next(it);
+    if (m_switch.defaultId == key)
+        m_switch.defaultId = list.empty() ? std::string() : list.front().id;
+    saveSwitchSettings();
+}
+
+void VortexBridge::setDefaultSwitchEmulator(QString id) {
+    if (!m_switch.find(id.toStdString()))
+        return;
+    m_switch.defaultId = id.toStdString();
+    saveSwitchSettings();
+}
+
+static const BridgeGame *findSwitchGame(const std::vector<BridgeGame> &games,
+                                        const QString &installDir) {
+    for (const BridgeGame &bg : games)
+        if (bg.source == "Switch"
+            && QString::fromStdString(bg.installDir.u8string())
+                       .compare(installDir, Qt::CaseInsensitive) == 0)
+            return &bg;
+    return nullptr;
+}
+
+void VortexBridge::setGameSwitchEmulator(QString installDir, QString id) {
+    const BridgeGame *bg = findSwitchGame(m_internalGames, installDir);
+    if (!bg)
+        return;
+    const std::string key = switch_game_key(bg->switchTitleId, bg->gamePath);
+    if (id.isEmpty() || !m_switch.find(id.toStdString()))
+        m_switch.perGame.erase(key);
+    else
+        m_switch.perGame[key] = id.toStdString();
+    saveSwitchSettings();
+}
+
+QString VortexBridge::gameSwitchEmulator(QString installDir) const {
+    const BridgeGame *bg = findSwitchGame(m_internalGames, installDir);
+    if (!bg)
+        return QString();
+    const auto it = m_switch.perGame.find(switch_game_key(bg->switchTitleId, bg->gamePath));
+    return it == m_switch.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
 // The config write happens immediately so the settings list updates at once;
 // scanning and artwork cleanup run on a background thread because they walk
 // every remaining folder and read the Steam library.
@@ -7917,6 +8818,9 @@ void VortexBridge::removeLocalGameDirectory(QString folderPath) {
             keepNames.push_back(g.title);
             keepNames.push_back(igdb_resolve_game(g.title, false).name);
         }
+        // Epic's too, listed from Epic's own manifests.
+        for (const EpicGame &g : collectEpicInstalls())
+            keepNames.push_back(g.displayName);
 
         std::vector<std::string> removedNames;
         removedNames.reserve(removedGames.size());

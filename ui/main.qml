@@ -26,6 +26,27 @@ Window {
         root.activeTab === "Library" || root.activeTab === "Favorites"
         || root.activeTab === "Wishlist" || root.activeTab === "Played"
 
+    // True while the launcher is minimised, or a game it launched has had the
+    // screen for a while (background_trim.h). Every cover lets go of its image
+    // then, so the game gets the memory; they come back from their thumbnails
+    // the moment the launcher is in front again.
+    readonly property bool backgrounded:
+        typeof backgroundTrim !== "undefined" && backgroundTrim ? backgroundTrim.backgrounded : false
+
+    // A grid cover, read through the thumbnail provider (cover_thumb_provider.h):
+    // a small pre-scaled copy on disk instead of decoding the full PNG, or
+    // downloading the remote one, every time a card scrolls in. Anything that
+    // is not a file or web URL is returned as is.
+    function coverThumb(url) {
+        if (root.backgrounded)
+            return ""
+        const text = String(url || "")
+        if (typeof coverThumbs === "undefined" || !coverThumbs
+                || !/^(file|https?):/i.test(text))
+            return text
+        return "image://coverthumb/" + encodeURIComponent(text)
+    }
+
     // Same rule as make_canonical() in game_manager.cpp: lowercase
     // alphanumerics only, so "stick fight the" finds "Stick Fight: The Game".
     function canonical(text) {
@@ -106,7 +127,10 @@ Window {
     // `(focusedMood + step) % 4` would land on ids that are not where the user
     // sees them. Adding a mood means adding it here and nowhere else.
     readonly property var moodOrder: [3, 0, 1, 2]
-    readonly property var filters: ["All", "Steam", "Local"]
+    readonly property var filters: ["All", "Steam", "Epic", "Switch", "Local"]
+    // NOT INSTALLED adds owned Steam and Epic games, so it belongs only on the
+    // filters those can show on.
+    readonly property bool filterHasStores: root.activeFilter !== "Local" && root.activeFilter !== "Switch"
 
     // Exactly one input owns the highlights at a time. A cursor parked on a
     // card keeps reporting containsMouse forever, so without this the mouse
@@ -115,14 +139,34 @@ Window {
     // moves — the same flag that hides and restores the pointer.
     readonly property bool padInControl: root.pad ? root.pad.padInControl : false
     readonly property bool mouseInControl: !root.padInControl
+    readonly property bool padConnected: root.pad ? root.pad.connected : false
+
+    // The controller hints (the bottom strip and the top bar's button marks)
+    // stay out of the way until Start is held for three seconds (a tap is
+    // still the settings panel), then show for a few seconds. Holding it
+    // again while they show starts the time over. The search box's Y and the
+    // cards' X are always on with a pad.
+    property bool hintsRevealed: false
+    readonly property bool padHintsShown: root.hintsRevealed && root.padInControl
+    Timer {
+        id: hintsTimer
+        interval: 5000
+        onTriggered: root.hintsRevealed = false
+    }
+    function revealHints() {
+        root.padActive = true
+        root.hintsRevealed = true
+        hintsTimer.restart()
+    }
 
     // The library card under the mouse, whose title cursorTitle draws under
     // the pointer. Set and cleared by the card itself; a card destroyed while
     // hovered (scrolled out, filtered away) drops back to null on its own.
     property Item hoveredCard: null
 
-    // The settings panel is mouse-only, so the pad ignores everything but B
-    // there.
+    // The settings panel walks its own controls (SettingsWindow.qml's pad*
+    // functions), so while it is up the pad's input goes there and nowhere
+    // else.
     //
     // isLoading used to gate this too, back when a modal overlay covered the
     // whole window during a scan. The scan now publishes the library before it
@@ -169,19 +213,71 @@ Window {
     readonly property bool hideCardTitles: !root.api || root.api.hideCardTitles
     readonly property bool coverOnlyCards: root.hideCardTitles && root.activeTab === "Library"
 
+    // The Recommendations, Wishlist and Browse pages are built the first time
+    // their tab is opened (see their Loaders in the StackLayout), so each of
+    // these is null until then.
+    readonly property var recFlick: recLoader.item ? recLoader.item.flick : null
+    readonly property var wishlistView: wishlistLoader.item ? wishlistLoader.item.grid : null
+    readonly property var browseView: browseLoader.item
+
+    // Builds the page behind a tab if it has not been built yet. Synchronous,
+    // so the page exists by the time anything below asks for it.
+    function ensurePage(tab) {
+        if (tab === "Recommendations") recLoader.visited = true
+        else if (tab === "Wishlist") wishlistLoader.visited = true
+        else if (tab === "Browse") browseLoader.visited = true
+    }
+
     function currentGrid() {
         if (root.activeTab === "Recommendations") {
             const grid = root.recGrid(root.recFocus)
             return grid ? grid : gameGrid
         }
-        if (root.activeTab === "Wishlist")
-            return wishlistGrid
-        if (root.activeTab === "Browse")
-            return browsePage.grid
+        if (root.activeTab === "Wishlist" && root.wishlistView)
+            return root.wishlistView
+        if (root.activeTab === "Browse" && root.browseView)
+            return root.browseView.grid
         // Library, Favorites and Played are the same grid with a different
         // model. Played reuses it rather than declaring its own so the cards
         // cannot drift out of step with the library's size.
         return gameGrid
+    }
+
+    // The Recommendations sections are grids sized to their content inside
+    // one outer Flickable, so their own positionViewAtIndex has nothing to
+    // scroll: the outer page has to be moved to the card instead. A card in a
+    // section's first row brings the section's heading along with it.
+    NumberAnimation {
+        id: recScroll
+        property: "contentY"
+        duration: 240
+        easing.type: Easing.OutCubic
+    }
+    function revealRecCard(grid, index) {
+        const flick = root.recFlick
+        if (!flick || !grid || index < 0)
+            return
+        const columns = Math.max(1, grid.columns)
+        const row = Math.floor(index / columns)
+        const firstRow = row === 0
+        // The section's column (heading included) for the first row.
+        const anchor = firstRow && grid.parent ? grid.parent : grid
+        const top = anchor.mapToItem(flick.contentItem, 0, firstRow ? 0 : row * grid.cellHeight).y
+        const bottom = grid.mapToItem(flick.contentItem, 0, (row + 1) * grid.cellHeight).y
+        const current = recScroll.running ? recScroll.to : flick.contentY
+        const limit = Math.max(0, flick.contentHeight + flick.bottomMargin - flick.height)
+        let target = current
+        if (top < current)
+            target = top
+        else if (bottom > current + flick.height)
+            target = bottom - flick.height
+        target = Math.max(0, Math.min(limit, target))
+        if (Math.abs(target - current) < 1)
+            return
+        recScroll.stop()
+        recScroll.target = flick
+        recScroll.to = target
+        recScroll.start()
     }
 
     // Index maths rather than GridView's own moveCurrentIndex* calls: those
@@ -193,6 +289,8 @@ Window {
             return
         if (grid.currentIndex < 0) {   // first press only wakes the highlight
             grid.currentIndex = 0
+            if (root.activeTab === "Recommendations")
+                root.revealRecCard(grid, 0)
             return
         }
         // Browse's rails are one row each: up and down cross to the other
@@ -200,7 +298,8 @@ Window {
         // grids never stop here.
         if (grid.orientation === ListView.Horizontal
             && (direction === "up" || direction === "down")) {
-            browsePage.stepRail(direction)
+            if (root.browseView)
+                root.browseView.stepRail(direction)
             return
         }
 
@@ -239,7 +338,7 @@ Window {
                 root.recFocus = root.recSections[i]
                 const land = step > 0 ? 0 : next.count - 1
                 next.currentIndex = land
-                next.positionViewAtIndex(land, GridView.Contain)
+                root.revealRecCard(next, land)
                 return
             }
         }
@@ -247,11 +346,18 @@ Window {
         if (target < 0 || target >= grid.count)
             return
         grid.currentIndex = target
-        grid.positionViewAtIndex(target, GridView.Contain)
+        if (root.activeTab === "Recommendations")
+            root.revealRecCard(grid, target)
+        else
+            grid.positionViewAtIndex(target, GridView.Contain)
     }
 
     function controllerNavigate(direction) {
         root.padActive = true
+        if (settingsWindow.visible) {
+            settingsWindow.padNavigate(direction)
+            return
+        }
         if (root.padBlocked)
             return
         if (moodOverlay.visible) {
@@ -291,6 +397,10 @@ Window {
 
     function controllerAccept() {
         root.padActive = true
+        if (settingsWindow.visible) {
+            settingsWindow.padAccept()
+            return
+        }
         if (root.padBlocked)
             return
         if (moodOverlay.visible) {
@@ -375,6 +485,11 @@ Window {
     // both. Guarded like the others: whatever is open on top owns the input.
     function controllerPlay() {
         root.padActive = true
+        // X in Settings is its own shortcut (add a folder on Directories).
+        if (settingsWindow.visible) {
+            settingsWindow.padX()
+            return
+        }
         if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
             || detailPopup.visible || tileMenu.visible || browseDetails.visible)
             return
@@ -411,7 +526,19 @@ Window {
     function controllerBack() {
         root.padActive = true
         if (settingsWindow.visible) {
-            settingsWindow.close()
+            // One level at a time: an open dropdown, then the page back to
+            // the section list, and only from there the panel itself.
+            if (!settingsWindow.padBack())
+                settingsWindow.close()
+            return
+        }
+        // A search box the pad put the caret in lets go of it first.
+        if (librarySearch.editing) {
+            librarySearch.release()
+            return
+        }
+        if (root.activeTab === "Browse" && root.browseView && root.browseView.searchEditing) {
+            root.browseView.releaseSearch()
             return
         }
         if (root.padBlocked || moodOverlay.visible)
@@ -444,11 +571,12 @@ Window {
             root.activeTab = "Library"
     }
 
-    // LT / RT — step through ALL / STEAM / OTHERS.
+    // LB / RB — step through ALL / STEAM / EPIC / OTHERS.
     function cycleFilter(step) {
         root.padActive = true
         if (root.activeTab !== "Library" || root.padBlocked
-                || detailPopup.visible || moodOverlay.visible)
+                || detailPopup.visible || moodOverlay.visible
+                || browseDetails.visible || tileMenu.visible || installPicker.visibleNow)
             return
         const i = root.filters.indexOf(root.activeFilter)
         root.activeFilter = root.filters[(i + step + root.filters.length) % root.filters.length]
@@ -459,14 +587,15 @@ Window {
     // the rest unreachable from the pad entirely.
     readonly property var tabs: ["Library", "Recommendations", "Browse", "Favorites", "Wishlist", "Played"]
 
-    function toggleRecommendations() {
+    // LT / RT — the previous or next tab, wrapping round.
+    function cycleTab(step) {
         root.padActive = true
         if (root.padBlocked || detailPopup.visible || moodOverlay.visible
-            || browseDetails.visible)
+            || browseDetails.visible || tileMenu.visible || installPicker.visibleNow)
             return
 
         const i = root.tabs.indexOf(root.activeTab)
-        root.activeTab = root.tabs[(i + 1) % root.tabs.length]
+        root.activeTab = root.tabs[(i + step + root.tabs.length) % root.tabs.length]
 
         // Deliberately does NOT reload. Merely looking at the tab is not a
         // reason to reshuffle what is on it; the list changes when you ask
@@ -476,15 +605,95 @@ Window {
             root.recFocus = "library"
     }
 
+    // Y — into the tab's search box (Browse's own on Browse), or out of it
+    // again. Typing is the keyboard's job; the pad keeps steering the grid
+    // underneath while the box holds the query. Recommendations has no search
+    // box; there Y is its REFRESH button.
+    function controllerSearch() {
+        root.padActive = true
+        if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
+            || detailPopup.visible || browseDetails.visible || tileMenu.visible)
+            return
+        if (root.activeTab === "Recommendations") {
+            refreshButton.refresh()
+            return
+        }
+        if (root.activeTab === "Browse") {
+            if (!root.browseView)
+                return
+            if (root.browseView.searchEditing) root.browseView.releaseSearch()
+            else root.browseView.focusSearch()
+            return
+        }
+        if (!root.searchable)
+            return
+        if (librarySearch.editing) librarySearch.release()
+        else librarySearch.focusField()
+    }
+
+    // LB + Y — on the library details page, the folder button beside the
+    // game's path. Nothing on the grid: a card's menu is R3.
+    function controllerQuickMenu() {
+        root.padActive = true
+        if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
+            || browseDetails.visible)
+            return
+        if (detailPopup.visible)
+            detailPopup.openFolder()
+    }
+
+    // LB + X — the Library's NOT INSTALLED switch. Not on OTHERS, which
+    // hides the switch: nothing it adds is an OTHERS game.
+    function controllerToggleNotInstalled() {
+        root.padActive = true
+        if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
+            || detailPopup.visible || browseDetails.visible || tileMenu.visible)
+            return
+        if (root.activeTab !== "Library" || !root.filterHasStores || !root.api)
+            return
+        root.api.setShowUninstalled(!root.api.showUninstalled)
+    }
+
+    // Start — the settings panel, or shut it again.
+    function controllerSettings() {
+        root.padActive = true
+        if (settingsWindow.visible) {
+            settingsWindow.close()
+            return
+        }
+        if (moodOverlay.visible || installPicker.visibleNow || firstRunWizard.opened)
+            return
+        if (tileMenu.visible)
+            tileMenu.close()
+        settingsWindow.open()
+        settingsWindow.padReset()
+    }
+
+    // Right stick — the settings sliders, or scrolling a details page.
+    function controllerAdjust(direction) {
+        root.padActive = true
+        if (settingsWindow.visible) {
+            settingsWindow.padAdjust(direction)
+            return
+        }
+        if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow || tileMenu.visible)
+            return
+        if (browseDetails.visible)
+            browseDetails.scrollStep(direction)
+        else if (detailPopup.visible)
+            detailPopup.scrollStep(direction)
+    }
+
     onActiveFilterChanged: gameGrid.currentIndex = root.padActive ? 0 : -1
     onActiveTabChanged: {
+        root.ensurePage(root.activeTab)
         root.popStamp = Date.now()
         root.searchText = ""
         // Typing is the only thing to do on an empty Browse tab, so the box
         // takes the keyboard straight away. The pad never reads keys, so this
         // costs a controller user nothing.
-        if (root.activeTab === "Browse" && !root.padActive)
-            browsePage.focusSearch()
+        if (root.activeTab === "Browse" && !root.padActive && root.browseView)
+            root.browseView.focusSearch()
         const grid = root.currentGrid()
         if (root.padActive && grid.currentIndex < 0 && grid.count > 0)
             grid.currentIndex = 0
@@ -497,9 +706,16 @@ Window {
         function onCancel()                 { root.controllerBack() }
         function onFilterPrevious()         { root.cycleFilter(-1) }
         function onFilterNext()             { root.cycleFilter(1) }
-        function onToggleRecommendations()  { root.toggleRecommendations() }
+        function onTabPrevious()            { root.cycleTab(-1) }
+        function onTabNext()                { root.cycleTab(1) }
+        function onShowHints()              { root.revealHints() }
         function onOptions()                { root.controllerOptions() }
         function onPlay()                   { root.controllerPlay() }
+        function onSearch()                 { root.controllerSearch() }
+        function onQuickMenu()              { root.controllerQuickMenu() }
+        function onToggleNotInstalled()     { root.controllerToggleNotInstalled() }
+        function onSettings()               { root.controllerSettings() }
+        function onAdjust(direction)        { root.controllerAdjust(direction) }
     }
 
     // The tile overflow menu. One instance for the whole grid -- see TileMenu.qml.
@@ -591,13 +807,15 @@ Window {
         // pending simply never restores.
         onOpened: {
             gameGrid.restoreY = gameGrid.contentY
-            wishlistGrid.restoreY = wishlistGrid.contentY
+            if (root.wishlistView)
+                root.wishlistView.restoreY = root.wishlistView.contentY
         }
 
         onClosed: {
             detailPopup.focusedAction = -1
             gameGrid.restoreY = -1
-            wishlistGrid.restoreY = -1
+            if (root.wishlistView)
+                root.wishlistView.restoreY = -1
         }
     }
 
@@ -605,6 +823,8 @@ Window {
         id: browseDetails
 
         onInstallRequested: (appid, name, cover) => installPicker.openFor(appid, name, cover)
+        onEpicInstallRequested: (appName, name, cover, thirdParty) =>
+                                installPicker.openForEpic(appName, name, cover, thirdParty)
 
         // Same entrance as detailPopup above.
         enterDelay: launcherStage.revealAt
@@ -616,23 +836,78 @@ Window {
         // detailPopup takes, for the same reason.
         onOpened: {
             gameGrid.restoreY = gameGrid.contentY
-            wishlistGrid.restoreY = wishlistGrid.contentY
+            if (root.wishlistView)
+                root.wishlistView.restoreY = root.wishlistView.contentY
         }
 
         onClosed: {
             gameGrid.restoreY = -1
-            wishlistGrid.restoreY = -1
+            if (root.wishlistView)
+                root.wishlistView.restoreY = -1
         }
     }
 
-    SettingsWindow {
+    // ── Built on demand ──────────────────────────────────────────────────
+    //
+    // Settings, the first-run wizard and the install picker are opened now
+    // and then, and between them are a few thousand lines of QML that used to
+    // live -- objects, bindings and all -- for the whole session. Each is now
+    // made when it is opened and let go once it has been closed for
+    // kPopupKeepMs, so reopening straight away costs nothing. The ids the rest
+    // of the window uses (settingsWindow, firstRunWizard, installPicker) are
+    // stand-ins with the same members, which answer sensibly while nothing is
+    // loaded.
+    readonly property int kPopupKeepMs: 30000
+
+    QtObject {
         id: settingsWindow
-        onRequestAddDirectory: {
-            localFolderDialog.fromSettings = true
-            localFolderDialog.open()
+        readonly property bool visible: settingsLoader.item ? settingsLoader.item.visible : false
+        // -1 is "no preview", which root.cardScale already reads as such.
+        readonly property real cardScalePreview:
+            settingsLoader.item ? settingsLoader.item.cardScalePreview : -1
+        function open() {
+            settingsRelease.stop()
+            settingsLoader.active = true
+            settingsLoader.item.open()
         }
-        onRequestSteamSignIn: steamLogin.signIn()
-        onRequestSteamSignOut: steamLogin.signOut()
+        function close() { if (settingsLoader.item) settingsLoader.item.close() }
+        // What the controller hint bar reads.
+        readonly property string padLevel: settingsLoader.item ? settingsLoader.item.padLevel : "sidebar"
+        readonly property string activeSection: settingsLoader.item ? settingsLoader.item.activeSection : ""
+        readonly property bool padMenuOpen: settingsLoader.item ? settingsLoader.item.padMenuOpen : false
+        readonly property bool padArmed: settingsLoader.item ? settingsLoader.item.padArmed : false
+        // The pad's input while the panel is up; see SettingsWindow.qml.
+        function padReset() { if (settingsLoader.item) settingsLoader.item.padReset() }
+        function padNavigate(direction) { if (settingsLoader.item) settingsLoader.item.padNavigate(direction) }
+        function padAccept() { if (settingsLoader.item) settingsLoader.item.padAccept() }
+        function padBack() { return settingsLoader.item ? settingsLoader.item.padBack() : false }
+        function padX() { if (settingsLoader.item) settingsLoader.item.padX() }
+        function padAdjust(direction) { if (settingsLoader.item) settingsLoader.item.padAdjust(direction) }
+        function reportAddResult(added) {
+            if (settingsLoader.item) settingsLoader.item.reportAddResult(added)
+        }
+    }
+    Loader {
+        id: settingsLoader
+        // Filled, since the popup centres itself on its parent.
+        anchors.fill: parent
+        active: false
+        sourceComponent: SettingsWindow {
+            onRequestAddDirectory: {
+                localFolderDialog.fromSettings = true
+                localFolderDialog.open()
+            }
+            onRequestSteamSignIn: steamLogin.signIn()
+            onRequestSteamSignOut: steamLogin.signOut()
+            onRequestEpicSignIn: epicLogin.signIn()
+            onRequestEpicSignOut: epicLogin.signOut()
+            onClosed: settingsRelease.restart()
+        }
+    }
+    Timer {
+        id: settingsRelease
+        interval: root.kPopupKeepMs
+        onTriggered: if (!settingsWindow.visible) settingsLoader.active = false
     }
 
     // Shown once on a fresh install, when no API keys have been entered yet.
@@ -640,8 +915,27 @@ Window {
     // started, and every pane of the wizard can be skipped. Opened from
     // Component.onCompleted rather than at construction so the window is up
     // first and the wizard animates over a populated UI, not a black screen.
-    FirstRunWizard {
+    QtObject {
         id: firstRunWizard
+        readonly property bool opened: wizardLoader.item ? wizardLoader.item.opened : false
+        function open() {
+            wizardRelease.stop()
+            wizardLoader.active = true
+            wizardLoader.item.open()
+        }
+    }
+    Loader {
+        id: wizardLoader
+        anchors.fill: parent
+        active: false
+        sourceComponent: FirstRunWizard {
+            onClosed: wizardRelease.restart()
+        }
+    }
+    Timer {
+        id: wizardRelease
+        interval: root.kPopupKeepMs
+        onTriggered: if (!firstRunWizard.opened) wizardLoader.active = false
     }
 
     // The Steam session behind the Library's NOT INSTALLED toggle.
@@ -649,10 +943,42 @@ Window {
         id: steamLogin
     }
 
+    // The Epic session behind the Epic NOT INSTALLED games and installs.
+    EpicLogin {
+        id: epicLogin
+    }
+
     // INSTALL on a not-installed card, or on its details page: the drive is
     // picked here and handed to the running Steam, which stays in the tray.
-    InstallPicker {
+    // Built on demand, like Settings above.
+    QtObject {
         id: installPicker
+        readonly property bool visibleNow: pickerLoader.item ? pickerLoader.item.visibleNow : false
+        function load() {
+            pickerRelease.stop()
+            pickerLoader.active = true
+            return pickerLoader.item
+        }
+        function openFor(appid, name, cover) { load().openFor(appid, name, cover) }
+        function openForEpic(appName, name, cover, thirdParty) {
+            load().openForEpic(appName, name, cover, thirdParty)
+        }
+        function navigate(direction) { if (pickerLoader.item) pickerLoader.item.navigate(direction) }
+        function accept() { if (pickerLoader.item) pickerLoader.item.accept() }
+        function close() { if (pickerLoader.item) pickerLoader.item.close() }
+    }
+    Loader {
+        id: pickerLoader
+        anchors.fill: parent
+        active: false
+        sourceComponent: InstallPicker {
+            onVisibleNowChanged: if (!visibleNow) pickerRelease.restart()
+        }
+    }
+    Timer {
+        id: pickerRelease
+        interval: root.kPopupKeepMs
+        onTriggered: if (!installPicker.visibleNow) pickerLoader.active = false
     }
 
     // The "Launching <game>" notice, bottom right (LaunchToast.qml).
@@ -688,10 +1014,54 @@ Window {
         }
     }
 
+    // Thumbnails the library's covers in the background (see
+    // CoverThumbProvider::prewarm), so even the first scroll after a scan reads
+    // thumbnails rather than full-size art. Built here, not as a binding, and
+    // debounced: a scan changes these lists and the art many times over.
+    // The size is the library cover's sourceSize in device pixels, which is
+    // what the provider is asked for; owned games not on disk only while the
+    // toggle shows them, so nothing is downloaded that is never displayed.
+    Timer {
+        id: coverPrewarm
+        interval: 2000
+        onTriggered: {
+            if (!root.api || typeof coverThumbs === "undefined" || !coverThumbs)
+                return
+            const urls = []
+            const installed = root.api.gameList || []
+            for (let i = 0; i < installed.length; ++i) {
+                const game = installed[i]
+                const live = game.installDir
+                    ? root.api.gameDetailsForInstallDir(game.installDir) : null
+                urls.push(live && live.coverPath ? live.coverPath : (game.coverPath || ""))
+            }
+            if (root.api.showUninstalled) {
+                const steam = root.api.ownedSteamGames || []
+                for (let i = 0; i < steam.length; ++i)
+                    urls.push(root.api.ownedSteamCover(steam[i].appid || 0)
+                              || steam[i].coverPath || "")
+                const epic = root.api.ownedEpicGames || []
+                for (let i = 0; i < epic.length; ++i)
+                    urls.push(epic[i].coverPath || "")
+            }
+            const dpr = Screen.devicePixelRatio
+            coverThumbs.prewarm(urls, Math.round(288 * dpr), Math.round(432 * dpr))
+        }
+    }
+    Connections {
+        target: root.api
+        function onGameListChanged() { coverPrewarm.restart() }
+        function onOwnedSteamGamesChanged() { coverPrewarm.restart() }
+        function onOwnedEpicGamesChanged() { coverPrewarm.restart() }
+        function onArtRevisionChanged() { coverPrewarm.restart() }
+        function onShowUninstalledChanged() { coverPrewarm.restart() }
+    }
+
     Component.onCompleted: {
         root.refreshCredentialState()
         if (!root.api.hasCredentials())
             firstRunWizard.open()
+        coverPrewarm.restart()
     }
 
     // Opened from the settings panel's Directories section, which is now the
@@ -720,12 +1090,99 @@ Window {
     // Browse's grid is typed Item over there; it is a GridView or the
     // horizontal rail, and the rail never leaves the top.
     readonly property Item scrollingView:
-        root.activeTab === "Recommendations" ? recommendationFlick
-        : root.activeTab === "Wishlist" ? wishlistGrid
-        : root.activeTab === "Browse" ? browsePage.grid
+        root.activeTab === "Recommendations" ? root.recFlick
+        : root.activeTab === "Wishlist" ? root.wishlistView
+        : root.activeTab === "Browse" ? (root.browseView ? root.browseView.grid : null)
         : gameGrid
     readonly property bool contentScrolled:
         root.scrollingView !== null && !root.scrollingView.atYBeginning
+
+    // ── Controller hints ────────────────────────────────────────────────────
+    // What the pad's buttons do on whatever is in front right now, for the
+    // strip along the bottom. The top bar's own buttons (LT/RT, LB/RB, LB+X,
+    // Y, Start) wear their hints beside them instead, so they are not here.
+    function padHint(buttons, label) { return { buttons: buttons, label: label } }
+
+    readonly property var padHints: {
+        const h = root.padHint
+        if (moodOverlay.visible)
+            return [h(["A"], "CHOOSE MOOD")]
+
+        if (settingsWindow.visible) {
+            if (settingsWindow.padMenuOpen)
+                return [h(["A"], "CHOOSE"), h(["B"], "CLOSE")]
+            if (settingsWindow.padLevel !== "page")
+                return [h(["A"], "OPEN"), h(["B"], "CLOSE SETTINGS")]
+            switch (settingsWindow.activeSection) {
+            case "Directories":
+                return settingsWindow.padArmed
+                    ? [h(["A"], "CONFIRM"), h(["B"], "CANCEL")]
+                    : [h(["A"], "SELECT"), h(["X"], "ADD FOLDER"), h(["B"], "BACK")]
+            case "Removed games":
+                return [h(["A"], "RESTORE"), h(["B"], "BACK")]
+            case "UI":
+                return [h(["A"], "TOGGLE"), h(["RS"], "CARD SIZE"), h(["B"], "BACK")]
+            }
+            return [h(["A"], "SELECT"), h(["B"], "BACK")]
+        }
+
+        if (installPicker.visibleNow)
+            return [h(["A"], "SELECT"), h(["B"], "CANCEL")]
+        if (tileMenu.visible)
+            return [h(["A"], "SELECT"), h(["B"], "CLOSE")]
+
+        const page = browseDetails.visible ? browseDetails
+                   : detailPopup.visible ? detailPopup : null
+        if (page) {
+            if (page.uninstallArmed)
+                return [h(["A"], "CONFIRM"), h(["B"], "CANCEL")]
+            if (page.trailerOpen)
+                return [h(["A"], "PLAY / PAUSE"), h(["B"], "CLOSE")]
+            if (page.lightboxOpen)
+                return [h(["A"], "NEXT"), h(["B"], "CLOSE")]
+            const items = []
+            switch (page.padZone) {
+            case "actions":     items.push(h(["A"], "SELECT")); break
+            case "about":       if (page.hasStoryline) items.push(h(["A"], "STORYLINE")); break
+            case "trailers":    items.push(h(["A"], "PLAY TRAILER")); break
+            case "screenshots": items.push(h(["A"], "VIEW")); break
+            case "reviews":     items.push(h(["A"], "READ MORE")); break
+            }
+            if (page.hasFolder)
+                items.push(h(["LB", "Y"], "OPEN FOLDER"))
+            items.push(h(["RS"], "SCROLL"))
+            items.push(h(["B"], "CLOSE"))
+            return items
+        }
+
+        const gameTab = root.activeTab === "Library" || root.activeTab === "Favorites"
+                        || root.activeTab === "Played"
+        const items = [h(["A"], "DETAILS")]
+        if (gameTab) {
+            items.push(h(["X"], "PLAY"))
+            items.push(h(["RS"], "MENU"))
+        }
+        const editing = librarySearch.editing
+                        || (root.activeTab === "Browse" && !!root.browseView && root.browseView.searchEditing)
+        if (editing)
+            items.push(h(["B"], "LEAVE SEARCH"))
+        else if (root.activeTab !== "Library")
+            items.push(h(["B"], "LIBRARY"))
+        return items
+    }
+
+    // Over every page and panel, popups included, so it is the one place
+    // the hints live wherever the pad is.
+    PadHintBar {
+        parent: Overlay.overlay
+        z: 100000
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 }
+        hints: root.padHints
+        // Not over a trailer playing full screen.
+        shown: root.padHintsShown
+               && !(detailPopup.visible && detailPopup.trailerFullscreen)
+               && !(browseDetails.visible && browseDetails.trailerFullscreen)
+    }
 
     // Everything that makes up the launcher, in one item so a details page
     // can push it in, blur it and dip it to black as it opens. The pages and
@@ -808,6 +1265,22 @@ Window {
                         delegate: Rectangle {
                             id: tabButton
                             required property string modelData
+                            required property int index
+
+                            // LT and RT step through the tabs: their hints
+                            // sit either side of the row, outside the layout.
+                            PadGlyph {
+                                visible: tabButton.index === 0 && root.padHintsShown
+                                anchors { right: parent.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                button: "LT"
+                                size: 22
+                            }
+                            PadGlyph {
+                                visible: tabButton.index === root.tabs.length - 1 && root.padHintsShown
+                                anchors { left: parent.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                                button: "RT"
+                                size: 22
+                            }
 
                             readonly property bool active: root.activeTab === tabButton.modelData
                             // Hover stops short of the active look, so the two stay
@@ -840,7 +1313,7 @@ Window {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     root.activeTab = tabButton.modelData
-                                    // No reload here — see toggleRecommendations().
+                                    // No reload here — see cycleTab().
                                     if (tabButton.modelData === "Recommendations")
                                         root.recFocus = "library"
                                 }
@@ -860,6 +1333,8 @@ Window {
                     id: librarySearch
                     Layout.alignment: Qt.AlignVCenter
                     visible: root.searchable
+                    padButton: "Y"
+                    padShown: root.padConnected
                     placeholderText: root.activeTab === "Library"
                                      ? "Search installed games"
                                      : "Search " + root.activeTab.toLowerCase()
@@ -881,8 +1356,9 @@ Window {
                     enabled: (root.searchable || root.activeTab === "Browse")
                              && !detailPopup.visible && !browseDetails.visible
                              && !moodOverlay.visible
-                    onActivated: root.activeTab === "Browse" ? browsePage.focusSearch()
-                                                             : librarySearch.focusField()
+                    onActivated: root.activeTab === "Browse"
+                                 ? (root.browseView && root.browseView.focusSearch())
+                                 : librarySearch.focusField()
                 }
 
                 // Sits after the search field rather than beside the tabs.
@@ -944,6 +1420,16 @@ Window {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: filterMenu.open()
+                        }
+
+                        // Under the pill, in the gap above the grid, so the
+                        // bar's layout does not move when the pad takes over.
+                        PadHint {
+                            visible: root.padHintsShown
+                            anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
+                            buttons: ["LB", "RB"]
+                            joiner: "/"
+                            size: 18
                         }
 
                         Popup {
@@ -1043,7 +1529,7 @@ Window {
                         readonly property bool hovered:
                             notInstalledArea.containsMouse && root.mouseInControl
 
-                        visible: root.activeFilter !== "Local"
+                        visible: root.filterHasStores
                         width: notInstalledRow.implicitWidth + 40
                         height: 35; radius: 17
                         color: notInstalledToggle.on ? Theme.steamBg
@@ -1072,6 +1558,13 @@ Window {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.api.setShowUninstalled(!notInstalledToggle.on)
+                        }
+
+                        PadHint {
+                            visible: root.padHintsShown
+                            anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
+                            buttons: ["LB", "X"]
+                            size: 18
                         }
                     }
                 }
@@ -1201,6 +1694,13 @@ Window {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: settingsWindow.open()
                     }
+
+                    PadGlyph {
+                        visible: root.padHintsShown
+                        anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
+                        button: "Start"
+                        size: 20
+                    }
                 }
 
                 Rectangle {
@@ -1247,14 +1747,27 @@ Window {
 
                     // The label leaves at once, before the edges reach it, and
                     // only returns once the capsule has grown back round it.
-                    Text {
+                    // With a pad connected, Y (which presses it) leads the label,
+                    // as it marks the search box on the other tabs.
+                    Row {
                         anchors.centerIn: parent
+                        spacing: 8
                         opacity: !refreshButton.busy && refreshButton.width > refreshButton.fullWidth - 8 ? 1 : 0
                         visible: opacity > 0
-                        text: "REFRESH"
-                        font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                        color: refreshButton.hovered ? Theme.textInverse : Theme.textMuted
                         Behavior on opacity { NumberAnimation { duration: 120 } }
+
+                        PadGlyph {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: root.padConnected
+                            button: "Y"
+                            size: 20
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "REFRESH"
+                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                            color: refreshButton.hovered ? Theme.textInverse : Theme.textMuted
+                        }
                     }
 
                     // Fades in as the circle closes and out before it opens.
@@ -1277,12 +1790,15 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: refreshButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
-                        onClicked: {
-                            if (!root.api || refreshButton.busy) return
-                            refreshButton.runStarted = false
-                            refreshButton.busy = true
-                            root.api.loadRecommendations()
-                        }
+                        onClicked: refreshButton.refresh()
+                    }
+
+                    // The click, and the pad's Y on this tab.
+                    function refresh() {
+                        if (!root.api || refreshButton.busy) return
+                        refreshButton.runStarted = false
+                        refreshButton.busy = true
+                        root.api.loadRecommendations()
                     }
                 }
                 }
@@ -1396,11 +1912,17 @@ Window {
                     // Why the NOT INSTALLED games are missing or stale, with the
                     // sign-in that fixes it. Library only, and only while the
                     // toggle is on -- the bridge has a status line otherwise too.
-                    header: Item {
+                    header: Column {
+                        id: libraryNotes
+                        width: gameGrid.width
+                        readonly property bool showing:
+                            !!root.api && root.api.showUninstalled && root.activeTab === "Library"
+                            && root.filterHasStores
+
+                    Item {
                         id: steamNote
                         readonly property string status:
-                            (root.api && root.api.showUninstalled && root.activeTab === "Library"
-                             && root.activeFilter !== "Local")
+                            (libraryNotes.showing && root.activeFilter !== "Epic")
                                 ? (root.api.steamOwnedStatus || "") : ""
                         width: gameGrid.width
                         height: status !== "" ? 64 : 0
@@ -1452,6 +1974,134 @@ Window {
                                 }
                             }
                         }
+                    }
+
+                    // Epic's counterpart: why the owned Epic games are missing,
+                    // with the sign-in, and the offer to take over games the
+                    // Epic Games Launcher installed.
+                    Item {
+                        id: epicNote
+                        readonly property string status:
+                            (libraryNotes.showing && root.activeFilter !== "Steam")
+                                ? (root.api.epicOwnedStatus || "") : ""
+                        width: gameGrid.width
+                        height: status !== "" ? 64 : 0
+                        visible: status !== ""
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 32, epicNoteRow.implicitWidth + 40)
+                            height: 46; radius: 10
+                            color: Theme.epicBg
+                            border.color: Theme.epicBgPressed
+
+                            Row {
+                                id: epicNoteRow
+                                anchors.centerIn: parent
+                                spacing: 16
+
+                                Image {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    source: "assets/epic.png"
+                                    sourceSize.width: 20; sourceSize.height: 20
+                                    width: 20; height: 20
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: epicNote.status
+                                    color: Theme.textBody
+                                    font.pixelSize: 13
+                                }
+
+                                Rectangle {
+                                    visible: !!root.api && !root.api.epicSignedIn && root.api.legendaryAvailable
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: epicSignInLabel.implicitWidth + 28
+                                    height: 30; radius: 15
+                                    color: epicSignInArea.containsMouse ? Theme.epicAccent : Theme.epicBgPressed
+                                    border.color: Theme.epicAccent
+                                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                                    Text {
+                                        id: epicSignInLabel
+                                        anchors.centerIn: parent
+                                        text: "SIGN IN TO EPIC"
+                                        color: epicSignInArea.containsMouse ? Theme.epicBg : Theme.epicAccent
+                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
+                                    }
+                                    MouseArea {
+                                        id: epicSignInArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: epicLogin.signIn()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Signed in, with games the Epic Games Launcher installed:
+                    // one click hands them to Legendary, so they update and
+                    // uninstall from here too.
+                    Item {
+                        id: epicImportNote
+                        readonly property int count:
+                            (root.api && root.activeTab === "Library"
+                             && (root.activeFilter === "Epic" || root.activeFilter === "All")
+                             && root.api.epicSignedIn)
+                                ? (root.api.epicImportable || []).length : 0
+                        width: gameGrid.width
+                        height: count > 0 ? 64 : 0
+                        visible: count > 0
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 32, epicImportRow.implicitWidth + 40)
+                            height: 46; radius: 10
+                            color: Theme.epicBg
+                            border.color: Theme.epicBgPressed
+
+                            Row {
+                                id: epicImportRow
+                                anchors.centerIn: parent
+                                spacing: 16
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: epicImportNote.count === 1
+                                          ? "1 game from the Epic Games Launcher can be managed by Vortex"
+                                          : epicImportNote.count + " games from the Epic Games Launcher can be managed by Vortex"
+                                    color: Theme.textBody
+                                    font.pixelSize: 13
+                                }
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: epicImportLabel.implicitWidth + 28
+                                    height: 30; radius: 15
+                                    color: epicImportArea.containsMouse ? Theme.epicAccent : Theme.epicBgPressed
+                                    border.color: Theme.epicAccent
+                                    Text {
+                                        id: epicImportLabel
+                                        anchors.centerIn: parent
+                                        text: "LET VORTEX MANAGE THEM"
+                                        color: epicImportArea.containsMouse ? Theme.epicBg : Theme.epicAccent
+                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
+                                    }
+                                    MouseArea {
+                                        id: epicImportArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.api.logEpic("EpicImport", "LET VORTEX MANAGE THEM pressed")
+                                            root.api.importEpicLauncherGames()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     }
 
                     Text {
@@ -1545,8 +2195,9 @@ Window {
                             // NOT INSTALLED appends the owned Steam games that are
                             // not on the disk. Never on OTHERS: all of them are
                             // Steam games.
-                            const all = (root.api.showUninstalled && root.activeFilter !== "Local")
-                                ? root.api.gameList.concat(root.api.ownedSteamGames || [])
+                            const all = (root.api.showUninstalled && root.filterHasStores)
+                                ? root.api.gameList.concat(root.api.ownedSteamGames || [],
+                                                           root.api.ownedEpicGames || [])
                                 : root.api.gameList;
                             list = root.activeFilter === "All" ? all
                                 : all.filter(function(game) {
@@ -1681,6 +2332,17 @@ Window {
                         readonly property bool fromSteam:
                             gameDelegate.sourceLabel === "Steam"
 
+                        // An Epic Games Store row, installed or owned. Its
+                        // installs are keyed by Epic's app name, not an appid.
+                        readonly property bool fromEpic:
+                            gameDelegate.sourceLabel === "Epic"
+
+                        // A Switch ROM, played through an emulator.
+                        readonly property bool fromSwitch:
+                            gameDelegate.sourceLabel === "Switch"
+                        readonly property string epicAppName:
+                            gameDelegate.modelData.epicAppName || ""
+
                         // Lent by a Steam Family member: an installed row whose
                         // manifest names another owner, or a NOT INSTALLED row
                         // from the family's shared library.
@@ -1742,6 +2404,10 @@ Window {
                         // as a string, which is how QML sees a QVariantMap's keys.
                         readonly property var installStatus: {
                             if (!root.api) return null
+                            if (gameDelegate.fromEpic)
+                                return gameDelegate.epicAppName !== ""
+                                       ? (root.api.epicInstalls[gameDelegate.epicAppName] || null)
+                                       : null
                             const id = gameDelegate.modelData.appid || 0
                             if (id <= 0) return null
                             return root.api.steamInstalls[String(id)] || null
@@ -1753,7 +2419,11 @@ Window {
                             gameDelegate.installing && gameDelegate.installStatus.state !== "done"
 
                         function cancelInstall() {
-                            if (gameDelegate.canCancel && root.api)
+                            if (!gameDelegate.canCancel || !root.api)
+                                return
+                            if (gameDelegate.fromEpic)
+                                root.api.cancelEpicInstall(gameDelegate.epicAppName)
+                            else
                                 root.api.cancelSteamInstall(gameDelegate.modelData.appid)
                         }
 
@@ -1764,7 +2434,12 @@ Window {
                         function togglePause() {
                             if (!gameDelegate.canCancel || !root.api)
                                 return
-                            if (gameDelegate.isPaused)
+                            if (gameDelegate.fromEpic) {
+                                if (gameDelegate.isPaused)
+                                    root.api.resumeEpicInstall(gameDelegate.epicAppName)
+                                else
+                                    root.api.pauseEpicInstall(gameDelegate.epicAppName)
+                            } else if (gameDelegate.isPaused)
                                 root.api.resumeSteamInstall(gameDelegate.modelData.appid)
                             else
                                 root.api.pauseSteamInstall(gameDelegate.modelData.appid)
@@ -1774,8 +2449,16 @@ Window {
                         function install() {
                             if (!gameDelegate.notInstalled || gameDelegate.installing || !root.api)
                                 return
+                            if (gameDelegate.fromEpic) {
+                                root.api.logEpic("EpicInstall", "INSTALL pressed on the card for "
+                                                 + gameDelegate.liveName)
+                                installPicker.openForEpic(gameDelegate.epicAppName,
+                                                          gameDelegate.liveName, String(gameCover.rawSource),
+                                                          gameDelegate.modelData.epicThirdParty || "")
+                                return
+                            }
                             installPicker.openFor(gameDelegate.modelData.appid,
-                                                  gameDelegate.liveName, String(gameCover.source))
+                                                  gameDelegate.liveName, String(gameCover.rawSource))
                         }
 
                         // The art plus 71 for the caption, which is four rows of
@@ -1893,8 +2576,14 @@ Window {
                                 return
                             tileMenu.openFor(overflowButton, gameDelegate.liveName,
                                              gameDelegate.modelData.installDir || "",
-                                             gameDelegate.launchable,
-                                             gameDelegate.sourceLabel === "Local",
+                                             // A ROM is not Vortex's to delete.
+                                             gameDelegate.launchable && !gameDelegate.fromSwitch,
+                                             // Confirmed first when Vortex deletes the
+                                             // files itself: local games, and Epic
+                                             // games Legendary installed.
+                                             gameDelegate.sourceLabel === "Local"
+                                             || (gameDelegate.fromEpic
+                                                 && gameDelegate.modelData.epicViaLegendary === true),
                                              // Not on an uninstalled Favorites row.
                                              !(root.activeTab === "Favorites"
                                                && gameDelegate.modelData.installed !== true))
@@ -1936,7 +2625,9 @@ Window {
                                 layer.smooth: true
                                 layer.effect: RoundedCorners { radius: capsuleContainer.radius }
 
-                                Image {
+                                // See CoverImage.qml: fades in on a cover's
+                                // first appearance, shows at once after that.
+                                CoverImage {
                                     id: gameCover
                                     anchors.fill: parent
 
@@ -1949,7 +2640,17 @@ Window {
                                     // A not-installed card has no live row; its
                                     // replacement for a cover Steam does not have
                                     // comes from ownedSteamCover() instead.
-                                    source: {
+                                    //
+                                    // rawSource is the art's own URL; source is
+                                    // that through the thumbnail provider. The
+                                    // checks below go by rawSource.
+                                    //
+                                    // Let go while Recommendations, Wishlist or
+                                    // Browse shows instead.
+                                    source: root.activeTab === "Library" || root.activeTab === "Favorites"
+                                            || root.activeTab === "Played"
+                                            ? root.coverThumb(rawSource) : ""
+                                    property url rawSource: {
                                         if (gameDelegate.notInstalled && root.api) {
                                             const _ = root.api.artRevision   // dependency, deliberate
                                             const swapped = root.api.ownedSteamCover(
@@ -1963,7 +2664,7 @@ Window {
                                     // Steam's header.jpg, the last stand-in, is a
                                     // wide banner: cropped to the card it loses
                                     // the title, so it is shown whole instead.
-                                    fillMode: String(source).endsWith("/header.jpg")
+                                    fillMode: String(rawSource).endsWith("/header.jpg")
                                               ? Image.PreserveAspectFit : Image.PreserveAspectCrop
 
                                     // Steps a not-installed card down to the next
@@ -1974,11 +2675,11 @@ Window {
                                     onStatusChanged: {
                                         if (status !== Image.Error || !root.api)
                                             return
-                                        if (gameDelegate.notInstalled)
+                                        if (gameDelegate.notInstalled && !gameDelegate.fromEpic)
                                             root.api.ownedSteamCoverFailed(
-                                                gameDelegate.modelData.appid || 0, String(source))
+                                                gameDelegate.modelData.appid || 0, String(rawSource))
                                         root.api.liveArtFailed(gameDelegate.modelData.name || "",
-                                                               String(source))
+                                                               String(rawSource))
                                     }
 
                                     // Decoded off the UI thread, and at a fixed size.
@@ -1992,12 +2693,8 @@ Window {
                                     // slider in Settings allows. Tracking the card
                                     // instead reloaded every cover -- and blanked it --
                                     // on each step of the slider.
-                                    asynchronous: true
                                     sourceSize.width: 288
                                     sourceSize.height: 432
-
-                                    opacity: status === Image.Ready ? 1.0 : 0.0
-                                    Behavior on opacity { NumberAnimation { duration: 250 } }
                                 }
 
                                 // Only for a card with no art at all. Not merely
@@ -2132,9 +2829,30 @@ Window {
                                             // Decoded at twice the drawn size so they
                                             // stay sharp on a scaled display. None
                                             // while launching: the label says it all.
+                                            // X starts the game from the pad, so
+                                            // with one connected its button takes
+                                            // the triangle's place on PLAY.
+                                            // Centred on the capitals of PLAY rather
+                                            // than on the label's line box, which
+                                            // carries the descender space below.
+                                            PadGlyph {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.verticalCenterOffset:
+                                                    playLabel.baselineOffset - playLabelMetrics.capHeight / 2
+                                                    - playLabel.height / 2
+                                                visible: root.padConnected && !playButton.launching
+                                                         && !playButton.running
+                                                button: "X"
+                                                size: 26
+                                            }
+                                            FontMetrics {
+                                                id: playLabelMetrics
+                                                font: playLabel.font
+                                            }
                                             Image {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 visible: !playButton.launching
+                                                         && (playButton.running || !root.padConnected)
                                                 source: playButton.running ? "assets/quit_hover.png"
                                                       : playButton.hovered ? "assets/play_hover.png" : "assets/play.png"
                                                 sourceSize.width: 20
@@ -2145,6 +2863,7 @@ Window {
                                             }
 
                                             Text {
+                                                id: playLabel
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: playButton.launching ? "LAUNCHING"
                                                     : playButton.running ? "QUIT" : "PLAY"
@@ -2448,6 +3167,30 @@ Window {
                                             visible: gameDelegate.fromRiot
                                         }
 
+                                        // Epic's mark. The asset is 512x512.
+                                        Image {
+                                            anchors.fill: parent
+                                            source: "assets/epic.png"
+                                            sourceSize.width: 16
+                                            sourceSize.height: 16
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            visible: gameDelegate.fromEpic
+                                        }
+
+                                        // A handheld, white on transparent like
+                                        // local.png. The asset is 96x96.
+                                        Image {
+                                            anchors.fill: parent
+                                            source: "assets/switch.png"
+                                            sourceSize.width: 16
+                                            sourceSize.height: 16
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            opacity: 0.8
+                                            visible: gameDelegate.fromSwitch
+                                        }
+
                                         // White on transparent, baked at build time.
                                         Image {
                                             anchors.fill: parent
@@ -2458,7 +3201,8 @@ Window {
                                             smooth: true
                                             opacity: 0.7
                                             visible: !gameDelegate.fromSteam && !gameDelegate.fromEa
-                                                     && !gameDelegate.fromRiot
+                                                     && !gameDelegate.fromRiot && !gameDelegate.fromEpic
+                                                     && !gameDelegate.fromSwitch
                                         }
                                     }
 
@@ -2580,902 +3324,931 @@ Window {
                     }
                 }
 
-                Item {
-                    id: recommendationPage
+                // Built on first visit; see ensurePage().
+                Loader {
+                    id: recLoader
+                    property bool visited: false
+                    active: visited
+                    sourceComponent: recommendationPageComponent
+                }
+                Component {
+                    id: recommendationPageComponent
+                    Item {
+                        id: recommendationPage
+                        property alias flick: recommendationFlick
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 18
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 18
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 12
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Text {
+                                    text: "RECOMMENDATIONS"
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 22
+                                    font.bold: true
+                                    font.letterSpacing: 2
+                                }
+
+                                // The one line in this tab that is always on screen.
+                                //
+                                // The sections below scroll, and with enough library
+                                // picks the DISCOVER heading — and every explanation
+                                // attached to it — sits past the fold, so a user with
+                                // rejected credentials saw a working-looking library
+                                // and no hint that anything was wrong. Whatever is
+                                // actually blocking gets said here instead.
+                                Text {
+                                    readonly property string blocker:
+                                        root.api ? root.api.authBlocker : ""
+                                    readonly property bool downloadingCatalog:
+                                        root.api ? root.api.catalogRefreshing : false
+
+                                    text: {
+                                        if (!root.api) return "Recommendations not loaded"
+                                        if (downloadingCatalog) {
+                                            const n = root.api.catalogFetched
+                                            // Discover already has picks: this is the
+                                            // periodic refresh, not first-time setup,
+                                            // and the current picks stay until it ends.
+                                            const list = root.api.recommendationList || []
+                                            const refreshing = list.some(function (item) {
+                                                return item.section === "discover"
+                                            })
+                                            return (refreshing ? "Updating catalog in the background"
+                                                               : root.api.catalogPhase)
+                                                 + (n > 0 ? " — " + n + " games downloaded"
+                                                          : refreshing ? ""
+                                                                       : " — this runs once, a few minutes")
+                                        }
+                                        if (blocker !== "") return blocker
+                                        return root.api.recommendationStatus
+                                    }
+
+                                    // Amber for a real blocker, so it reads as
+                                    // something to act on rather than as status noise.
+                                    color: (blocker !== "" && !downloadingCatalog) ? Theme.caution : Theme.textMuted
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Two independently ranked lists. Ranked together, discovery
+                            // wins every slot on numbers alone — the IGDB catalog is
+                            // ~200x larger than the unplayed library — and games the
+                            // user could actually launch right now disappear.
+                            Flickable {
+                                id: recommendationFlick
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                contentHeight: recommendationSections.height
+                                // pageContent's bottom margin, as on the library grid.
+                                bottomMargin: 40
+                                ScrollBar.vertical: VortexScrollBar { }
+                                WheelScroller { view: recommendationFlick }
+
+                                Column {
+                                    id: recommendationSections
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Repeater {
+                                        model: [
+                                            { key: "library",  title: "FROM YOUR LIBRARY" },
+                                            { key: "discover", title: "DISCOVER" },
+                                            // The Settings platform picker's row. Absent
+                                            // (no picks, so hidden) until a platform is
+                                            // ticked and its games are downloaded.
+                                            { key: "console",  title: "OTHER THAN PC" }
+                                        ]
+
+                                        delegate: Column {
+                                            id: sectionColumn
+                                            required property var modelData
+                                            width: recommendationSections.width
+                                            spacing: 6
+
+                                            readonly property var picks: {
+                                                if (!root.api || !root.api.recommendationList) return []
+                                                return root.api.recommendationList.filter(function (item) {
+                                                    // Fallback output carries no section; treat it as library.
+                                                    return (item.section || "library") === sectionColumn.modelData.key
+                                                })
+                                            }
+
+                                            // Discover keeps its heading when empty and
+                                            // explains itself instead. Hiding it made
+                                            // "the catalog was never downloaded" look
+                                            // identical to "this feature does not
+                                            // exist", which is how it went unnoticed.
+                                            readonly property bool isDiscover:
+                                                sectionColumn.modelData.key === "discover"
+                                            readonly property bool igdbUsable: root.igdbWorking
+
+                                            visible: sectionColumn.picks.length > 0
+                                                     || (sectionColumn.isDiscover
+                                                         && root.api
+                                                         && !root.api.isRecommendationLoading)
+
+                                            Text {
+                                                text: sectionColumn.modelData.title
+                                                color: Theme.textSecondary
+                                                font.pixelSize: 14
+                                                font.bold: true
+                                                font.letterSpacing: 2
+                                            }
+
+                                            // ── Discover empty / downloading state ──
+                                            Item {
+                                                id: discoverEmptyState
+                                                width: parent.width
+                                                height: visible ? 92 : 0
+                                                visible: sectionColumn.isDiscover
+                                                         && sectionColumn.picks.length === 0
+
+                                                readonly property bool downloading:
+                                                    root.api ? root.api.catalogRefreshing : false
+
+                                                Column {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    spacing: 8
+
+                                                    Row {
+                                                        spacing: 12
+                                                        visible: discoverEmptyState.downloading
+
+                                                        BusyIndicator {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            running: parent.visible
+                                                            implicitWidth: 22
+                                                            implicitHeight: 22
+                                                        }
+
+                                                        Column {
+                                                            spacing: 3
+                                                            Text {
+                                                                text: root.api ? root.api.catalogPhase : ""
+                                                                color: Theme.textSecondary
+                                                                font.pixelSize: 13
+                                                            }
+                                                            Text {
+                                                                // A running count, not a
+                                                                // percentage: IGDB is paged
+                                                                // by keyset until the pages
+                                                                // run out, so the total is
+                                                                // genuinely unknown until
+                                                                // the end.
+                                                                text: (root.api && root.api.catalogFetched > 0)
+                                                                      ? (root.api.catalogFetched
+                                                                         + " games downloaded so far")
+                                                                      : "This runs once and takes a few minutes."
+                                                                color: Theme.textFaint
+                                                                font.pixelSize: 11
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        visible: !discoverEmptyState.downloading
+                                                                 && !sectionColumn.igdbUsable
+                                                        width: 620
+                                                        wrapMode: Text.WordWrap
+                                                        color: Theme.textFaint
+                                                        font.pixelSize: 12
+                                                        // Says which of the two it is
+                                                        // rather than guessing: keys
+                                                        // absent and keys refused need
+                                                        // different actions.
+                                                        text: root.api && root.api.authBlocker !== ""
+                                                              ? root.api.authBlocker
+                                                              : ("Discover suggests games you don't own yet. "
+                                                                 + "It needs free IGDB credentials — add them in "
+                                                                 + "Settings and the catalogue downloads itself.")
+                                                    }
+
+                                                    Text {
+                                                        visible: !discoverEmptyState.downloading
+                                                                 && sectionColumn.igdbUsable
+                                                        width: 620
+                                                        wrapMode: Text.WordWrap
+                                                        color: Theme.textFaint
+                                                        font.pixelSize: 12
+                                                        text: "Nothing to suggest yet. Play a few games so Vortex "
+                                                            + "learns what you like, or refresh the catalogue "
+                                                            + "from Settings."
+                                                    }
+                                                }
+                                            }
+
+                                            GridView {
+                                                id: sectionGrid
+                                                objectName: sectionColumn.modelData.key
+                                                width: parent.width
+                                                // Sized to content: the outer Flickable
+                                                // scrolls, so an inner scroll area would
+                                                // fight it.
+                                                height: Math.ceil(sectionColumn.picks.length
+                                                                  / sectionGrid.columns) * sectionGrid.cellHeight
+                                                interactive: false
+                                                // Same art size and column pitch as the
+                                                // library grid -- including its elastic
+                                                // gutters, so the two tabs line up at
+                                                // any width. The card is the art plus an 88
+                                                // caption, in a cell 128 taller than the
+                                                // art: the library's card-in-cell with the
+                                                // two extra caption lines added to both.
+                                                readonly property int minCellWidth: root.cardMinCellWidth
+                                                readonly property int columns:
+                                                    Math.max(1, Math.floor(sectionGrid.width
+                                                                           / sectionGrid.minCellWidth))
+
+                                                cellWidth: sectionGrid.width > 0
+                                                           ? Math.floor(sectionGrid.width / sectionGrid.columns)
+                                                           : sectionGrid.minCellWidth
+                                                cellHeight: root.cardCoverHeight + 128
+                                                model: sectionColumn.picks
+
+                                                Component.onCompleted: {
+                                                    if (sectionColumn.modelData.key === "library")
+                                                        root.libraryPickGridRef = sectionGrid
+                                                    else if (sectionColumn.modelData.key === "console")
+                                                        root.consoleGridRef = sectionGrid
+                                                    else
+                                                        root.discoverGridRef = sectionGrid
+                                                }
+
+                                                currentIndex: -1
+                                                onCountChanged: {
+                                                    if (!root.padActive || sectionGrid.count === 0)
+                                                        sectionGrid.currentIndex = -1
+                                                    else if (sectionGrid.currentIndex < 0)
+                                                        sectionGrid.currentIndex = 0
+                                                }
+
+                                                delegate: Item {
+                                                    id: recommendationDelegate
+                                                    required property var modelData
+                                                    required property int index
+
+                                                    readonly property bool isFocusedSection:
+                                                        root.recFocus === sectionColumn.modelData.key
+                                                    readonly property bool highlighted:
+                                                        (recommendationArea.containsMouse && root.mouseInControl)
+                                                        || (recommendationDelegate.GridView.isCurrentItem
+                                                            && recommendationDelegate.isFocusedSection
+                                                            && root.padInControl)
+
+                                                    // 256 for the hover scale's
+                                                    // overhang, as in the library grid
+                                                    // -- which also keeps the two tabs'
+                                                    // columns lined up.
+                                                    width: root.cardCoverWidth + 16
+                                                    height: root.cardCoverHeight + 88
+
+                                                    // The tab pop-in, as on the library
+                                                    // grid. Both sections sit in one
+                                                    // Flickable and their grids never
+                                                    // scroll, so the beat is counted
+                                                    // from where the card is on screen
+                                                    // rather than from its index.
+                                                    transform: Translate { id: recommendationEnterShift }
+                                                    function popIn() {
+                                                        const shownY = sectionColumn.y + sectionGrid.y
+                                                                       + recommendationDelegate.y
+                                                                       - recommendationFlick.contentY
+                                                        const slot = Math.floor(shownY / sectionGrid.cellHeight)
+                                                                     * sectionGrid.columns
+                                                                     + recommendationDelegate.index % sectionGrid.columns
+                                                        recommendationEnterPause.duration =
+                                                            Math.max(0, Math.min(slot, 12)) * 40
+                                                        recommendationEnterAnim.stop()
+                                                        recommendationDelegate.opacity = 0
+                                                        recommendationEnterShift.y = 18
+                                                        recommendationEnterAnim.start()
+                                                    }
+                                                    Component.onCompleted: {
+                                                        if (Date.now() - root.popStamp <= 250)
+                                                            recommendationDelegate.popIn()
+                                                    }
+                                                    Connections {
+                                                        target: root
+                                                        function onPopStampChanged() {
+                                                            if (root.activeTab === "Recommendations")
+                                                                recommendationDelegate.popIn()
+                                                        }
+                                                    }
+                                                    SequentialAnimation {
+                                                        id: recommendationEnterAnim
+                                                        PauseAnimation { id: recommendationEnterPause }
+                                                        ParallelAnimation {
+                                                            NumberAnimation {
+                                                                target: recommendationDelegate; property: "opacity"
+                                                                to: 1.0; duration: 380; easing.type: Easing.OutCubic
+                                                            }
+                                                            NumberAnimation {
+                                                                target: recommendationEnterShift; property: "y"
+                                                                to: 0; duration: 380; easing.type: Easing.OutCubic
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Top-anchored, not centred: the
+                                                    // reason line is one or two lines
+                                                    // depending on the title, and
+                                                    // centring pushed the art of the
+                                                    // two-line cards up out of line
+                                                    // with its neighbours.
+                                                    CoverGlow {
+                                                        target: recommendationCard
+                                                        stage: glowStage
+                                                        source: recommendationCover
+                                                        lit: recommendationDelegate.highlighted
+                                                    }
+
+                                                    Column {
+                                                        anchors.top: parent.top
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        spacing: 0
+
+                                                        Rectangle {
+                                                            id: recommendationCard
+                                                            width: root.cardCoverWidth
+                                                            height: root.cardCoverHeight
+                                                            radius: 8
+                                                            color: Theme.bgSurface
+                                                            border.width: 2
+                                                            border.color: Theme.borderMuted
+                                                            clip: true
+                                                            // See RoundedCorners.qml.
+                                                            layer.enabled: true
+                                                            layer.smooth: true
+                                                            layer.effect: RoundedCorners { radius: recommendationCard.radius }
+
+                                                            CoverImage {
+                                                                id: recommendationCover
+                                                                anchors.fill: parent
+                                                                property string rawSource: recommendationDelegate.modelData.coverPath || ""
+                                                                // Let go while another tab shows.
+                                                                source: root.activeTab === "Recommendations"
+                                                                        ? root.coverThumb(rawSource) : ""
+                                                                fillMode: Image.PreserveAspectCrop
+                                                                // At the card's size, as the library
+                                                                // grid does. The thumbnail provider
+                                                                // never upscales, so IGDB's 264x374
+                                                                // remote covers stay as they are and
+                                                                // local 600x900 art shrinks.
+                                                                sourceSize: Qt.size(recommendationCard.width,
+                                                                                    recommendationCard.height)
+                                                                // A dead cached URL is asked again.
+                                                                onStatusChanged: if (status === Image.Error && root.api)
+                                                                    root.api.liveArtFailed(recommendationDelegate.modelData.name || "",
+                                                                                           rawSource)
+                                                            }
+
+                                                            // Already-saved marker. The wishlist never affects
+                                                            // ranking, so a saved game keeps appearing here —
+                                                            // this just shows you already have it.
+                                                            Rectangle {
+                                                                visible: root.api
+                                                                         && !recommendationDelegate.modelData.matched
+                                                                         && root.api.isWishlisted(recommendationDelegate.modelData.name)
+                                                                anchors.right: parent.right
+                                                                anchors.top: parent.top
+                                                                anchors.margins: 10
+                                                                width: 30; height: 30; radius: 15
+                                                                color: Theme.overlayStrong
+                                                                border.color: Theme.borderControl
+                                                                HeartBoxIcon {
+                                                                    anchors.centerIn: parent
+                                                                    size: 24
+                                                                    active: true
+                                                                    animateChanges: false
+                                                                }
+                                                            }
+
+                                                            // Steam's verdict on a game IGDB has
+                                                            // too few ratings for -- the reason
+                                                            // it is in the catalog at all, e.g.
+                                                            // "Steam · Very Positive (950)".
+                                                            // Every other card carries none.
+                                                            Rectangle {
+                                                                readonly property string label:
+                                                                    recommendationDelegate.modelData.steamLabel || ""
+                                                                visible: label !== ""
+                                                                anchors.left: parent.left
+                                                                anchors.bottom: parent.bottom
+                                                                anchors.margins: 10
+                                                                width: Math.min(steamLabelText.implicitWidth + 16,
+                                                                                parent.width - 20)
+                                                                height: 24; radius: 12
+                                                                color: Theme.steamBg
+                                                                border.color: Theme.steamAccent
+                                                                Text {
+                                                                    id: steamLabelText
+                                                                    anchors.fill: parent
+                                                                    anchors.leftMargin: 8
+                                                                    anchors.rightMargin: 8
+                                                                    verticalAlignment: Text.AlignVCenter
+                                                                    text: parent.label
+                                                                    color: Theme.textPrimary
+                                                                    font.pixelSize: 11
+                                                                    font.bold: true
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                            }
+
+                                                            // Where a non-PC pick can be played.
+                                                            // Only the Settings platform picker
+                                                            // lets one through, and PC picks
+                                                            // carry an empty string, so their
+                                                            // cards are unchanged.
+                                                            Rectangle {
+                                                                readonly property string label:
+                                                                    recommendationDelegate.modelData.platforms || ""
+                                                                visible: label !== ""
+                                                                anchors.left: parent.left
+                                                                anchors.top: parent.top
+                                                                anchors.margins: 10
+                                                                // Leaves room for the wishlist marker on the right.
+                                                                width: Math.min(platformText.implicitWidth + 16,
+                                                                                parent.width - 60)
+                                                                height: 24; radius: 12
+                                                                color: Theme.overlayStrong
+                                                                border.color: Theme.borderControl
+                                                                Text {
+                                                                    id: platformText
+                                                                    anchors.fill: parent
+                                                                    anchors.leftMargin: 8
+                                                                    anchors.rightMargin: 8
+                                                                    verticalAlignment: Text.AlignVCenter
+                                                                    text: parent.label
+                                                                    color: Theme.textBody
+                                                                    font.pixelSize: 11
+                                                                    font.bold: true
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                            }
+
+                                                            Column {
+                                                                anchors.centerIn: parent
+                                                                spacing: 8
+                                                                visible: recommendationCover.status === Image.Null || recommendationCover.status === Image.Error
+
+                                                                Text {
+                                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                                    text: "ML PICK"
+                                                                    color: Theme.textGhost
+                                                                    font.pixelSize: 18
+                                                                    font.bold: true
+                                                                    font.letterSpacing: 2
+                                                                }
+
+                                                                Text {
+                                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                                    width: root.cardCoverWidth - 20
+                                                                    text: recommendationDelegate.modelData.matched ? "NO ART" : "NOT IN LIBRARY"
+                                                                    color: Theme.textFaint
+                                                                    font.pixelSize: 12
+                                                                    horizontalAlignment: Text.AlignHCenter
+                                                                }
+                                                            }
+
+                                                            scale: recommendationDelegate.highlighted ? 1.04 : 1.0
+                                                            Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
+                                                        }
+
+                                                        // ── Caption ──
+                                                        //
+                                                        // One fixed-height block with a
+                                                        // reserved slot per line, so a
+                                                        // card's geometry never depends
+                                                        // on how long its title is or
+                                                        // whether it has a match figure.
+                                                        // Letting the text size itself
+                                                        // is what made the grid ragged:
+                                                        // a two-line reason pushed the
+                                                        // lines below it down, and a
+                                                        // missing match line collapsed
+                                                        // the slot altogether, so no two
+                                                        // captions shared a baseline.
+                                                        Item {
+                                                            width: root.cardCoverWidth
+                                                            height: 88
+
+                                                            Text {
+                                                                id: recommendationTitle
+                                                                anchors.top: parent.top
+                                                                anchors.topMargin: 12
+                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                width: root.cardCoverWidth - 20
+                                                                height: 20
+                                                                text: recommendationDelegate.modelData.name
+                                                                color: recommendationDelegate.highlighted ? Theme.textPrimary : Theme.textBody
+                                                                font.pixelSize: 15
+                                                                font.weight: Font.DemiBold
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            // Replaces the score badge. MMR reorders picks for
+                                                            // variety, so the numbers were not monotonically
+                                                            // descending and read as a bug; the reason is what
+                                                            // the player can actually act on.
+                                                            //
+                                                            // Two lines are always reserved, at a fixed line
+                                                            // height so the box is exactly 2 × 15 whatever the
+                                                            // font metrics do, and the text is centred inside
+                                                            // them — a one-line reason then sits optically
+                                                            // centred instead of hugging the top of a visibly
+                                                            // empty box.
+                                                            Text {
+                                                                id: recommendationReason
+                                                                anchors.top: recommendationTitle.bottom
+                                                                anchors.topMargin: 6
+                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                width: root.cardCoverWidth - 20
+                                                                height: 30
+                                                                text: recommendationDelegate.modelData.reason || ""
+                                                                color: Theme.textFaint
+                                                                font.pixelSize: 11
+                                                                lineHeight: 15
+                                                                lineHeightMode: Text.FixedHeight
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                wrapMode: Text.WordWrap
+                                                                maximumLineCount: 2
+                                                                elide: Text.ElideRight
+                                                            }
+
+                                                            // How strong the link above
+                                                            // actually is.
+                                                            //
+                                                            // The reason line names one of
+                                                            // your games; on its own that
+                                                            // is an assertion. recommend.py
+                                                            // already computes the cosine
+                                                            // behind it (inspiredBy, from
+                                                            // scoring.inspiration_sources)
+                                                            // and used to throw it away, so
+                                                            // showing the top match costs
+                                                            // nothing and turns the claim
+                                                            // into something checkable.
+                                                            // Click the card for the full
+                                                            // per-mood breakdown in the
+                                                            // console.
+                                                            //
+                                                            // Fades out rather than hiding:
+                                                            // visible:false would give the
+                                                            // cards without one a shorter
+                                                            // caption than their neighbours.
+                                                            Text {
+                                                                readonly property var topMatch: {
+                                                                    const list = recommendationDelegate.modelData.inspiredBy
+                                                                    return (list && list.length > 0) ? list[0] : null
+                                                                }
+
+                                                                anchors.top: recommendationReason.bottom
+                                                                anchors.topMargin: 6
+                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                height: 14
+                                                                opacity: (topMatch !== null
+                                                                          && recommendationDelegate.modelData.reason
+                                                                          && String(recommendationDelegate.modelData.reason).indexOf("Because you") === 0)
+                                                                         ? 1.0 : 0.0
+                                                                text: topMatch
+                                                                      ? (Math.round(topMatch.similarity * 100) + "% match")
+                                                                      : ""
+                                                                color: Theme.textGhost
+                                                                font.pixelSize: 10
+                                                                font.letterSpacing: 0.5
+                                                                verticalAlignment: Text.AlignVCenter
+                                                            }
+                                                        }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: recommendationArea
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8; anchors.rightMargin: 8
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        // Opens the Browse-style page, owned or
+                                                        // not: it resolves the pick by name.
+                                                        onClicked: {
+                                                            if (root.padActive) {
+                                                                root.recFocus = sectionColumn.modelData.key
+                                                                sectionGrid.currentIndex = recommendationDelegate.index
+                                                            }
+                                                            if (root.api)
+                                                                root.api.logRecommendationClick(
+                                                                    recommendationDelegate.modelData.name,
+                                                                    recommendationDelegate.index + 1)
+                                                            launcherStage.aimAt(recommendationDelegate)
+                                                            browseDetails.openForGame(
+                                                                recommendationDelegate.modelData.name,
+                                                                "Recommendations")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             Text {
-                                text: "RECOMMENDATIONS"
-                                color: Theme.textPrimary
-                                font.pixelSize: 22
+                                Layout.alignment: Qt.AlignHCenter
+                                visible: root.api && !root.api.isRecommendationLoading
+                                         && root.api.recommendationList
+                                         && root.api.recommendationList.length === 0
+                                text: "NO RECOMMENDATIONS YET"
+                                color: Theme.textGhost
+                                font.pixelSize: 18
+                                font.bold: true
+                                font.letterSpacing: 2
+                            }
+                        }
+                    }
+
+                    // ── Wishlist ────────────────────────────────────────────────────
+                    // Renders entirely from wishlist.json, which stores a metadata
+                    // snapshot per entry. Wishlisted games are unowned, so there is no
+                    // library row to read — and this way the tab still works with
+                    // Postgres stopped and no network.
+                }
+
+                Loader {
+                    id: wishlistLoader
+                    property bool visited: false
+                    active: visited
+                    sourceComponent: wishlistPageComponent
+                }
+                Component {
+                    id: wishlistPageComponent
+                    Item {
+                        property alias grid: wishlistGrid
+                        GridView {
+                            id: wishlistGrid
+                            anchors.fill: parent
+                            clip: true
+                            // Elastic gutters, as on the library grid above.
+                            readonly property int minCellWidth: root.cardMinCellWidth
+                            readonly property int columns:
+                                Math.max(1, Math.floor(wishlistGrid.width / wishlistGrid.minCellWidth))
+
+                            cellWidth: wishlistGrid.width > 0
+                                       ? Math.floor(wishlistGrid.width / wishlistGrid.columns)
+                                       : wishlistGrid.minCellWidth
+                            cellHeight: root.cardCoverHeight + 80
+                            // pageContent's bottom margin, as on the library grid.
+                            bottomMargin: 40
+                            model: {
+                                const list = root.api && root.api.wishlistGames ? root.api.wishlistGames : []
+                                if (root.searchText.trim() === "")
+                                    return list
+                                return list.filter(function(game) {
+                                    return root.matchesSearch([game.name])
+                                })
+                            }
+
+                            ScrollBar.vertical: VortexScrollBar { }
+                            WheelScroller { view: wishlistGrid }
+
+                            currentIndex: -1
+
+                            // Same as gameGrid.restoreY, for the same reason: removing
+                            // a game from the wishlist rebuilds wishlistGames.
+                            property real restoreY: -1
+
+                            function restoreScroll() {
+                                if (wishlistGrid.restoreY < 0)
+                                    return
+                                wishlistGrid.contentY = Math.max(0, Math.min(
+                                    wishlistGrid.restoreY,
+                                    wishlistGrid.contentHeight + wishlistGrid.bottomMargin - wishlistGrid.height))
+                            }
+
+                            onContentHeightChanged: wishlistGrid.restoreScroll()
+
+                            onCountChanged: {
+                                wishlistGrid.restoreScroll()
+
+                                if (!root.padActive || wishlistGrid.count === 0)
+                                    wishlistGrid.currentIndex = -1
+                                else if (wishlistGrid.currentIndex < 0)
+                                    wishlistGrid.currentIndex = 0
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: wishlistGrid.count === 0 && root.searchText.trim() !== ""
+                                text: "NO MATCHES FOR \u201C" + root.searchText.trim() + "\u201D"
+                                width: wishlistGrid.width - 80
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideMiddle
+                                color: Theme.textGhost
+                                font.pixelSize: 16
                                 font.bold: true
                                 font.letterSpacing: 2
                             }
 
-                            // The one line in this tab that is always on screen.
-                            //
-                            // The sections below scroll, and with enough library
-                            // picks the DISCOVER heading — and every explanation
-                            // attached to it — sits past the fold, so a user with
-                            // rejected credentials saw a working-looking library
-                            // and no hint that anything was wrong. Whatever is
-                            // actually blocking gets said here instead.
                             Text {
-                                readonly property string blocker:
-                                    root.api ? root.api.authBlocker : ""
-                                readonly property bool downloadingCatalog:
-                                    root.api ? root.api.catalogRefreshing : false
+                                anchors.centerIn: parent
+                                visible: wishlistGrid.count === 0 && root.searchText.trim() === ""
+                                text: "NOTHING WISHLISTED YET\nOpen a Discover pick and tap Add to Wishlist"
+                                horizontalAlignment: Text.AlignHCenter
+                                color: Theme.textGhost
+                                font.pixelSize: 16
+                                font.bold: true
+                                font.letterSpacing: 2
+                            }
 
-                                text: {
-                                    if (!root.api) return "Recommendations not loaded"
-                                    if (downloadingCatalog) {
-                                        const n = root.api.catalogFetched
-                                        // Discover already has picks: this is the
-                                        // periodic refresh, not first-time setup,
-                                        // and the current picks stay until it ends.
-                                        const list = root.api.recommendationList || []
-                                        const refreshing = list.some(function (item) {
-                                            return item.section === "discover"
-                                        })
-                                        return (refreshing ? "Updating catalog in the background"
-                                                           : root.api.catalogPhase)
-                                             + (n > 0 ? " — " + n + " games downloaded"
-                                                      : refreshing ? ""
-                                                                   : " — this runs once, a few minutes")
-                                    }
-                                    if (blocker !== "") return blocker
-                                    return root.api.recommendationStatus
+                            delegate: Item {
+                                id: wishlistDelegate
+                                required property var modelData
+                                required property int index
+
+                                readonly property bool highlighted:
+                                    (wishlistArea.containsMouse && root.mouseInControl)
+                                    || (wishlistDelegate.GridView.isCurrentItem && root.padInControl)
+
+                                // Same card as the library grid: 240x360 art in a
+                                // 240x415 cell, so switching tabs doesn't resize them.
+                                // Padded to 256x431 for the hover scale, as there.
+                                width: root.cardCoverWidth + 16
+                                height: root.cardCoverHeight + 71
+
+                                // The search and tab pop-in, as on the library grid above.
+                                transform: Translate { id: wishlistEnterShift }
+                                function popIn() {
+                                    const firstShown = Math.floor(wishlistGrid.contentY / wishlistGrid.cellHeight)
+                                                       * wishlistGrid.columns
+                                    wishlistEnterPause.duration =
+                                        Math.max(0, Math.min(wishlistDelegate.index - firstShown, 12)) * 40
+                                    wishlistEnterAnim.stop()
+                                    wishlistDelegate.opacity = 0
+                                    wishlistEnterShift.y = 18
+                                    wishlistEnterAnim.start()
                                 }
-
-                                // Amber for a real blocker, so it reads as
-                                // something to act on rather than as status noise.
-                                color: (blocker !== "" && !downloadingCatalog) ? Theme.caution : Theme.textMuted
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                        }
-
-                        // Two independently ranked lists. Ranked together, discovery
-                        // wins every slot on numbers alone — the IGDB catalog is
-                        // ~200x larger than the unplayed library — and games the
-                        // user could actually launch right now disappear.
-                        Flickable {
-                            id: recommendationFlick
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            contentHeight: recommendationSections.height
-                            // pageContent's bottom margin, as on the library grid.
-                            bottomMargin: 40
-                            ScrollBar.vertical: VortexScrollBar { }
-                            WheelScroller { view: recommendationFlick }
-
-                            Column {
-                                id: recommendationSections
-                                width: parent.width
-                                spacing: 8
-
-                                Repeater {
-                                    model: [
-                                        { key: "library",  title: "FROM YOUR LIBRARY" },
-                                        { key: "discover", title: "DISCOVER" },
-                                        // The Settings platform picker's row. Absent
-                                        // (no picks, so hidden) until a platform is
-                                        // ticked and its games are downloaded.
-                                        { key: "console",  title: "OTHER THAN PC" }
-                                    ]
-
-                                    delegate: Column {
-                                        id: sectionColumn
-                                        required property var modelData
-                                        width: recommendationSections.width
-                                        spacing: 6
-
-                                        readonly property var picks: {
-                                            if (!root.api || !root.api.recommendationList) return []
-                                            return root.api.recommendationList.filter(function (item) {
-                                                // Fallback output carries no section; treat it as library.
-                                                return (item.section || "library") === sectionColumn.modelData.key
-                                            })
-                                        }
-
-                                        // Discover keeps its heading when empty and
-                                        // explains itself instead. Hiding it made
-                                        // "the catalog was never downloaded" look
-                                        // identical to "this feature does not
-                                        // exist", which is how it went unnoticed.
-                                        readonly property bool isDiscover:
-                                            sectionColumn.modelData.key === "discover"
-                                        readonly property bool igdbUsable: root.igdbWorking
-
-                                        visible: sectionColumn.picks.length > 0
-                                                 || (sectionColumn.isDiscover
-                                                     && root.api
-                                                     && !root.api.isRecommendationLoading)
-
-                                        Text {
-                                            text: sectionColumn.modelData.title
-                                            color: Theme.textSecondary
-                                            font.pixelSize: 14
-                                            font.bold: true
-                                            font.letterSpacing: 2
-                                        }
-
-                                        // ── Discover empty / downloading state ──
-                                        Item {
-                                            id: discoverEmptyState
-                                            width: parent.width
-                                            height: visible ? 92 : 0
-                                            visible: sectionColumn.isDiscover
-                                                     && sectionColumn.picks.length === 0
-
-                                            readonly property bool downloading:
-                                                root.api ? root.api.catalogRefreshing : false
-
-                                            Column {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                spacing: 8
-
-                                                Row {
-                                                    spacing: 12
-                                                    visible: discoverEmptyState.downloading
-
-                                                    BusyIndicator {
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        running: parent.visible
-                                                        implicitWidth: 22
-                                                        implicitHeight: 22
-                                                    }
-
-                                                    Column {
-                                                        spacing: 3
-                                                        Text {
-                                                            text: root.api ? root.api.catalogPhase : ""
-                                                            color: Theme.textSecondary
-                                                            font.pixelSize: 13
-                                                        }
-                                                        Text {
-                                                            // A running count, not a
-                                                            // percentage: IGDB is paged
-                                                            // by keyset until the pages
-                                                            // run out, so the total is
-                                                            // genuinely unknown until
-                                                            // the end.
-                                                            text: (root.api && root.api.catalogFetched > 0)
-                                                                  ? (root.api.catalogFetched
-                                                                     + " games downloaded so far")
-                                                                  : "This runs once and takes a few minutes."
-                                                            color: Theme.textFaint
-                                                            font.pixelSize: 11
-                                                        }
-                                                    }
-                                                }
-
-                                                Text {
-                                                    visible: !discoverEmptyState.downloading
-                                                             && !sectionColumn.igdbUsable
-                                                    width: 620
-                                                    wrapMode: Text.WordWrap
-                                                    color: Theme.textFaint
-                                                    font.pixelSize: 12
-                                                    // Says which of the two it is
-                                                    // rather than guessing: keys
-                                                    // absent and keys refused need
-                                                    // different actions.
-                                                    text: root.api && root.api.authBlocker !== ""
-                                                          ? root.api.authBlocker
-                                                          : ("Discover suggests games you don't own yet. "
-                                                             + "It needs free IGDB credentials — add them in "
-                                                             + "Settings and the catalogue downloads itself.")
-                                                }
-
-                                                Text {
-                                                    visible: !discoverEmptyState.downloading
-                                                             && sectionColumn.igdbUsable
-                                                    width: 620
-                                                    wrapMode: Text.WordWrap
-                                                    color: Theme.textFaint
-                                                    font.pixelSize: 12
-                                                    text: "Nothing to suggest yet. Play a few games so Vortex "
-                                                        + "learns what you like, or refresh the catalogue "
-                                                        + "from Settings."
-                                                }
-                                            }
-                                        }
-
-                                        GridView {
-                                            id: sectionGrid
-                                            objectName: sectionColumn.modelData.key
-                                            width: parent.width
-                                            // Sized to content: the outer Flickable
-                                            // scrolls, so an inner scroll area would
-                                            // fight it.
-                                            height: Math.ceil(sectionColumn.picks.length
-                                                              / sectionGrid.columns) * sectionGrid.cellHeight
-                                            interactive: false
-                                            // Same art size and column pitch as the
-                                            // library grid -- including its elastic
-                                            // gutters, so the two tabs line up at
-                                            // any width. The card is the art plus an 88
-                                            // caption, in a cell 128 taller than the
-                                            // art: the library's card-in-cell with the
-                                            // two extra caption lines added to both.
-                                            readonly property int minCellWidth: root.cardMinCellWidth
-                                            readonly property int columns:
-                                                Math.max(1, Math.floor(sectionGrid.width
-                                                                       / sectionGrid.minCellWidth))
-
-                                            cellWidth: sectionGrid.width > 0
-                                                       ? Math.floor(sectionGrid.width / sectionGrid.columns)
-                                                       : sectionGrid.minCellWidth
-                                            cellHeight: root.cardCoverHeight + 128
-                                            model: sectionColumn.picks
-
-                                            Component.onCompleted: {
-                                                if (sectionColumn.modelData.key === "library")
-                                                    root.libraryPickGridRef = sectionGrid
-                                                else if (sectionColumn.modelData.key === "console")
-                                                    root.consoleGridRef = sectionGrid
-                                                else
-                                                    root.discoverGridRef = sectionGrid
-                                            }
-
-                                            currentIndex: -1
-                                            onCountChanged: {
-                                                if (!root.padActive || sectionGrid.count === 0)
-                                                    sectionGrid.currentIndex = -1
-                                                else if (sectionGrid.currentIndex < 0)
-                                                    sectionGrid.currentIndex = 0
-                                            }
-
-                                            delegate: Item {
-                                                id: recommendationDelegate
-                                                required property var modelData
-                                                required property int index
-
-                                                readonly property bool isFocusedSection:
-                                                    root.recFocus === sectionColumn.modelData.key
-                                                readonly property bool highlighted:
-                                                    (recommendationArea.containsMouse && root.mouseInControl)
-                                                    || (recommendationDelegate.GridView.isCurrentItem
-                                                        && recommendationDelegate.isFocusedSection
-                                                        && root.padInControl)
-
-                                                // 256 for the hover scale's
-                                                // overhang, as in the library grid
-                                                // -- which also keeps the two tabs'
-                                                // columns lined up.
-                                                width: root.cardCoverWidth + 16
-                                                height: root.cardCoverHeight + 88
-
-                                                // The tab pop-in, as on the library
-                                                // grid. Both sections sit in one
-                                                // Flickable and their grids never
-                                                // scroll, so the beat is counted
-                                                // from where the card is on screen
-                                                // rather than from its index.
-                                                transform: Translate { id: recommendationEnterShift }
-                                                function popIn() {
-                                                    const shownY = sectionColumn.y + sectionGrid.y
-                                                                   + recommendationDelegate.y
-                                                                   - recommendationFlick.contentY
-                                                    const slot = Math.floor(shownY / sectionGrid.cellHeight)
-                                                                 * sectionGrid.columns
-                                                                 + recommendationDelegate.index % sectionGrid.columns
-                                                    recommendationEnterPause.duration =
-                                                        Math.max(0, Math.min(slot, 12)) * 40
-                                                    recommendationEnterAnim.stop()
-                                                    recommendationDelegate.opacity = 0
-                                                    recommendationEnterShift.y = 18
-                                                    recommendationEnterAnim.start()
-                                                }
-                                                Component.onCompleted: {
-                                                    if (Date.now() - root.popStamp <= 250)
-                                                        recommendationDelegate.popIn()
-                                                }
-                                                Connections {
-                                                    target: root
-                                                    function onPopStampChanged() {
-                                                        if (root.activeTab === "Recommendations")
-                                                            recommendationDelegate.popIn()
-                                                    }
-                                                }
-                                                SequentialAnimation {
-                                                    id: recommendationEnterAnim
-                                                    PauseAnimation { id: recommendationEnterPause }
-                                                    ParallelAnimation {
-                                                        NumberAnimation {
-                                                            target: recommendationDelegate; property: "opacity"
-                                                            to: 1.0; duration: 380; easing.type: Easing.OutCubic
-                                                        }
-                                                        NumberAnimation {
-                                                            target: recommendationEnterShift; property: "y"
-                                                            to: 0; duration: 380; easing.type: Easing.OutCubic
-                                                        }
-                                                    }
-                                                }
-
-                                                // Top-anchored, not centred: the
-                                                // reason line is one or two lines
-                                                // depending on the title, and
-                                                // centring pushed the art of the
-                                                // two-line cards up out of line
-                                                // with its neighbours.
-                                                CoverGlow {
-                                                    target: recommendationCard
-                                                    stage: glowStage
-                                                    source: recommendationCover
-                                                    lit: recommendationDelegate.highlighted
-                                                }
-
-                                                Column {
-                                                    anchors.top: parent.top
-                                                    anchors.horizontalCenter: parent.horizontalCenter
-                                                    spacing: 0
-
-                                                    Rectangle {
-                                                        id: recommendationCard
-                                                        width: root.cardCoverWidth
-                                                        height: root.cardCoverHeight
-                                                        radius: 8
-                                                        color: Theme.bgSurface
-                                                        border.width: 2
-                                                        border.color: Theme.borderMuted
-                                                        clip: true
-                                                        // See RoundedCorners.qml.
-                                                        layer.enabled: true
-                                                        layer.smooth: true
-                                                        layer.effect: RoundedCorners { radius: recommendationCard.radius }
-
-                                                        Image {
-                                                            id: recommendationCover
-                                                            anchors.fill: parent
-                                                            source: recommendationDelegate.modelData.coverPath || ""
-                                                            fillMode: Image.PreserveAspectCrop
-                                                            // At the card's size, as the library
-                                                            // grid does -- but through the bridge,
-                                                            // which leaves IGDB's 264x374 remote
-                                                            // covers alone rather than upscaling
-                                                            // them, and shrinks local 600x900 art.
-                                                            sourceSize: root.api
-                                                                ? root.api.decodeSize(recommendationCover.source.toString(),
-                                                                                      recommendationCard.width, recommendationCard.height,
-                                                                                      true, Screen.devicePixelRatio)
-                                                                : Qt.size(-1, -1)
-                                                            opacity: status === Image.Ready ? 1.0 : 0.0
-                                                            Behavior on opacity { NumberAnimation { duration: 250 } }
-                                                            // A dead cached URL is asked again.
-                                                            onStatusChanged: if (status === Image.Error && root.api)
-                                                                root.api.liveArtFailed(recommendationDelegate.modelData.name || "",
-                                                                                       source.toString())
-                                                        }
-
-                                                        // Already-saved marker. The wishlist never affects
-                                                        // ranking, so a saved game keeps appearing here —
-                                                        // this just shows you already have it.
-                                                        Rectangle {
-                                                            visible: root.api
-                                                                     && !recommendationDelegate.modelData.matched
-                                                                     && root.api.isWishlisted(recommendationDelegate.modelData.name)
-                                                            anchors.right: parent.right
-                                                            anchors.top: parent.top
-                                                            anchors.margins: 10
-                                                            width: 30; height: 30; radius: 15
-                                                            color: Theme.overlayStrong
-                                                            border.color: Theme.borderControl
-                                                            HeartBoxIcon {
-                                                                anchors.centerIn: parent
-                                                                size: 24
-                                                                active: true
-                                                                animateChanges: false
-                                                            }
-                                                        }
-
-                                                        // Steam's verdict on a game IGDB has
-                                                        // too few ratings for -- the reason
-                                                        // it is in the catalog at all, e.g.
-                                                        // "Steam · Very Positive (950)".
-                                                        // Every other card carries none.
-                                                        Rectangle {
-                                                            readonly property string label:
-                                                                recommendationDelegate.modelData.steamLabel || ""
-                                                            visible: label !== ""
-                                                            anchors.left: parent.left
-                                                            anchors.bottom: parent.bottom
-                                                            anchors.margins: 10
-                                                            width: Math.min(steamLabelText.implicitWidth + 16,
-                                                                            parent.width - 20)
-                                                            height: 24; radius: 12
-                                                            color: Theme.steamBg
-                                                            border.color: Theme.steamAccent
-                                                            Text {
-                                                                id: steamLabelText
-                                                                anchors.fill: parent
-                                                                anchors.leftMargin: 8
-                                                                anchors.rightMargin: 8
-                                                                verticalAlignment: Text.AlignVCenter
-                                                                text: parent.label
-                                                                color: Theme.textPrimary
-                                                                font.pixelSize: 11
-                                                                font.bold: true
-                                                                elide: Text.ElideRight
-                                                            }
-                                                        }
-
-                                                        // Where a non-PC pick can be played.
-                                                        // Only the Settings platform picker
-                                                        // lets one through, and PC picks
-                                                        // carry an empty string, so their
-                                                        // cards are unchanged.
-                                                        Rectangle {
-                                                            readonly property string label:
-                                                                recommendationDelegate.modelData.platforms || ""
-                                                            visible: label !== ""
-                                                            anchors.left: parent.left
-                                                            anchors.top: parent.top
-                                                            anchors.margins: 10
-                                                            // Leaves room for the wishlist marker on the right.
-                                                            width: Math.min(platformText.implicitWidth + 16,
-                                                                            parent.width - 60)
-                                                            height: 24; radius: 12
-                                                            color: Theme.overlayStrong
-                                                            border.color: Theme.borderControl
-                                                            Text {
-                                                                id: platformText
-                                                                anchors.fill: parent
-                                                                anchors.leftMargin: 8
-                                                                anchors.rightMargin: 8
-                                                                verticalAlignment: Text.AlignVCenter
-                                                                text: parent.label
-                                                                color: Theme.textBody
-                                                                font.pixelSize: 11
-                                                                font.bold: true
-                                                                elide: Text.ElideRight
-                                                            }
-                                                        }
-
-                                                        Column {
-                                                            anchors.centerIn: parent
-                                                            spacing: 8
-                                                            visible: recommendationCover.status !== Image.Ready
-
-                                                            Text {
-                                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                                text: "ML PICK"
-                                                                color: Theme.textGhost
-                                                                font.pixelSize: 18
-                                                                font.bold: true
-                                                                font.letterSpacing: 2
-                                                            }
-
-                                                            Text {
-                                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                                width: root.cardCoverWidth - 20
-                                                                text: recommendationDelegate.modelData.matched ? "NO ART" : "NOT IN LIBRARY"
-                                                                color: Theme.textFaint
-                                                                font.pixelSize: 12
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                            }
-                                                        }
-
-                                                        scale: recommendationDelegate.highlighted ? 1.04 : 1.0
-                                                        Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
-                                                    }
-
-                                                    // ── Caption ──
-                                                    //
-                                                    // One fixed-height block with a
-                                                    // reserved slot per line, so a
-                                                    // card's geometry never depends
-                                                    // on how long its title is or
-                                                    // whether it has a match figure.
-                                                    // Letting the text size itself
-                                                    // is what made the grid ragged:
-                                                    // a two-line reason pushed the
-                                                    // lines below it down, and a
-                                                    // missing match line collapsed
-                                                    // the slot altogether, so no two
-                                                    // captions shared a baseline.
-                                                    Item {
-                                                        width: root.cardCoverWidth
-                                                        height: 88
-
-                                                        Text {
-                                                            id: recommendationTitle
-                                                            anchors.top: parent.top
-                                                            anchors.topMargin: 12
-                                                            anchors.horizontalCenter: parent.horizontalCenter
-                                                            width: root.cardCoverWidth - 20
-                                                            height: 20
-                                                            text: recommendationDelegate.modelData.name
-                                                            color: recommendationDelegate.highlighted ? Theme.textPrimary : Theme.textBody
-                                                            font.pixelSize: 15
-                                                            font.weight: Font.DemiBold
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        // Replaces the score badge. MMR reorders picks for
-                                                        // variety, so the numbers were not monotonically
-                                                        // descending and read as a bug; the reason is what
-                                                        // the player can actually act on.
-                                                        //
-                                                        // Two lines are always reserved, at a fixed line
-                                                        // height so the box is exactly 2 × 15 whatever the
-                                                        // font metrics do, and the text is centred inside
-                                                        // them — a one-line reason then sits optically
-                                                        // centred instead of hugging the top of a visibly
-                                                        // empty box.
-                                                        Text {
-                                                            id: recommendationReason
-                                                            anchors.top: recommendationTitle.bottom
-                                                            anchors.topMargin: 6
-                                                            anchors.horizontalCenter: parent.horizontalCenter
-                                                            width: root.cardCoverWidth - 20
-                                                            height: 30
-                                                            text: recommendationDelegate.modelData.reason || ""
-                                                            color: Theme.textFaint
-                                                            font.pixelSize: 11
-                                                            lineHeight: 15
-                                                            lineHeightMode: Text.FixedHeight
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            wrapMode: Text.WordWrap
-                                                            maximumLineCount: 2
-                                                            elide: Text.ElideRight
-                                                        }
-
-                                                        // How strong the link above
-                                                        // actually is.
-                                                        //
-                                                        // The reason line names one of
-                                                        // your games; on its own that
-                                                        // is an assertion. recommend.py
-                                                        // already computes the cosine
-                                                        // behind it (inspiredBy, from
-                                                        // scoring.inspiration_sources)
-                                                        // and used to throw it away, so
-                                                        // showing the top match costs
-                                                        // nothing and turns the claim
-                                                        // into something checkable.
-                                                        // Click the card for the full
-                                                        // per-mood breakdown in the
-                                                        // console.
-                                                        //
-                                                        // Fades out rather than hiding:
-                                                        // visible:false would give the
-                                                        // cards without one a shorter
-                                                        // caption than their neighbours.
-                                                        Text {
-                                                            readonly property var topMatch: {
-                                                                const list = recommendationDelegate.modelData.inspiredBy
-                                                                return (list && list.length > 0) ? list[0] : null
-                                                            }
-
-                                                            anchors.top: recommendationReason.bottom
-                                                            anchors.topMargin: 6
-                                                            anchors.horizontalCenter: parent.horizontalCenter
-                                                            height: 14
-                                                            opacity: (topMatch !== null
-                                                                      && recommendationDelegate.modelData.reason
-                                                                      && String(recommendationDelegate.modelData.reason).indexOf("Because you") === 0)
-                                                                     ? 1.0 : 0.0
-                                                            text: topMatch
-                                                                  ? (Math.round(topMatch.similarity * 100) + "% match")
-                                                                  : ""
-                                                            color: Theme.textGhost
-                                                            font.pixelSize: 10
-                                                            font.letterSpacing: 0.5
-                                                            verticalAlignment: Text.AlignVCenter
-                                                        }
-                                                    }
-                                                }
-
-                                                MouseArea {
-                                                    id: recommendationArea
-                                                    anchors.fill: parent
-                                                    anchors.leftMargin: 8; anchors.rightMargin: 8
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    // Opens the Browse-style page, owned or
-                                                    // not: it resolves the pick by name.
-                                                    onClicked: {
-                                                        if (root.padActive) {
-                                                            root.recFocus = sectionColumn.modelData.key
-                                                            sectionGrid.currentIndex = recommendationDelegate.index
-                                                        }
-                                                        if (root.api)
-                                                            root.api.logRecommendationClick(
-                                                                recommendationDelegate.modelData.name,
-                                                                recommendationDelegate.index + 1)
-                                                        launcherStage.aimAt(recommendationDelegate)
-                                                        browseDetails.openForGame(
-                                                            recommendationDelegate.modelData.name,
-                                                            "Recommendations")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            visible: root.api && !root.api.isRecommendationLoading
-                                     && root.api.recommendationList
-                                     && root.api.recommendationList.length === 0
-                            text: "NO RECOMMENDATIONS YET"
-                            color: Theme.textGhost
-                            font.pixelSize: 18
-                            font.bold: true
-                            font.letterSpacing: 2
-                        }
-                    }
-                }
-
-                // ── Wishlist ────────────────────────────────────────────────────
-                // Renders entirely from wishlist.json, which stores a metadata
-                // snapshot per entry. Wishlisted games are unowned, so there is no
-                // library row to read — and this way the tab still works with
-                // Postgres stopped and no network.
-                Item {
-                    GridView {
-                        id: wishlistGrid
-                        anchors.fill: parent
-                        clip: true
-                        // Elastic gutters, as on the library grid above.
-                        readonly property int minCellWidth: root.cardMinCellWidth
-                        readonly property int columns:
-                            Math.max(1, Math.floor(wishlistGrid.width / wishlistGrid.minCellWidth))
-
-                        cellWidth: wishlistGrid.width > 0
-                                   ? Math.floor(wishlistGrid.width / wishlistGrid.columns)
-                                   : wishlistGrid.minCellWidth
-                        cellHeight: root.cardCoverHeight + 80
-                        // pageContent's bottom margin, as on the library grid.
-                        bottomMargin: 40
-                        model: {
-                            const list = root.api && root.api.wishlistGames ? root.api.wishlistGames : []
-                            if (root.searchText.trim() === "")
-                                return list
-                            return list.filter(function(game) {
-                                return root.matchesSearch([game.name])
-                            })
-                        }
-
-                        ScrollBar.vertical: VortexScrollBar { }
-                        WheelScroller { view: wishlistGrid }
-
-                        currentIndex: -1
-
-                        // Same as gameGrid.restoreY, for the same reason: removing
-                        // a game from the wishlist rebuilds wishlistGames.
-                        property real restoreY: -1
-
-                        function restoreScroll() {
-                            if (wishlistGrid.restoreY < 0)
-                                return
-                            wishlistGrid.contentY = Math.max(0, Math.min(
-                                wishlistGrid.restoreY,
-                                wishlistGrid.contentHeight + wishlistGrid.bottomMargin - wishlistGrid.height))
-                        }
-
-                        onContentHeightChanged: wishlistGrid.restoreScroll()
-
-                        onCountChanged: {
-                            wishlistGrid.restoreScroll()
-
-                            if (!root.padActive || wishlistGrid.count === 0)
-                                wishlistGrid.currentIndex = -1
-                            else if (wishlistGrid.currentIndex < 0)
-                                wishlistGrid.currentIndex = 0
-                        }
-
-                        Text {
-                            anchors.centerIn: parent
-                            visible: wishlistGrid.count === 0 && root.searchText.trim() !== ""
-                            text: "NO MATCHES FOR \u201C" + root.searchText.trim() + "\u201D"
-                            width: wishlistGrid.width - 80
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideMiddle
-                            color: Theme.textGhost
-                            font.pixelSize: 16
-                            font.bold: true
-                            font.letterSpacing: 2
-                        }
-
-                        Text {
-                            anchors.centerIn: parent
-                            visible: wishlistGrid.count === 0 && root.searchText.trim() === ""
-                            text: "NOTHING WISHLISTED YET\nOpen a Discover pick and tap Add to Wishlist"
-                            horizontalAlignment: Text.AlignHCenter
-                            color: Theme.textGhost
-                            font.pixelSize: 16
-                            font.bold: true
-                            font.letterSpacing: 2
-                        }
-
-                        delegate: Item {
-                            id: wishlistDelegate
-                            required property var modelData
-                            required property int index
-
-                            readonly property bool highlighted:
-                                (wishlistArea.containsMouse && root.mouseInControl)
-                                || (wishlistDelegate.GridView.isCurrentItem && root.padInControl)
-
-                            // Same card as the library grid: 240x360 art in a
-                            // 240x415 cell, so switching tabs doesn't resize them.
-                            // Padded to 256x431 for the hover scale, as there.
-                            width: root.cardCoverWidth + 16
-                            height: root.cardCoverHeight + 71
-
-                            // The search and tab pop-in, as on the library grid above.
-                            transform: Translate { id: wishlistEnterShift }
-                            function popIn() {
-                                const firstShown = Math.floor(wishlistGrid.contentY / wishlistGrid.cellHeight)
-                                                   * wishlistGrid.columns
-                                wishlistEnterPause.duration =
-                                    Math.max(0, Math.min(wishlistDelegate.index - firstShown, 12)) * 40
-                                wishlistEnterAnim.stop()
-                                wishlistDelegate.opacity = 0
-                                wishlistEnterShift.y = 18
-                                wishlistEnterAnim.start()
-                            }
-                            Component.onCompleted: {
-                                if (Date.now() - root.popStamp <= 250)
-                                    wishlistDelegate.popIn()
-                            }
-                            Connections {
-                                target: root
-                                function onPopStampChanged() {
-                                    if (root.activeTab === "Wishlist")
+                                Component.onCompleted: {
+                                    if (Date.now() - root.popStamp <= 250)
                                         wishlistDelegate.popIn()
                                 }
-                            }
-                            SequentialAnimation {
-                                id: wishlistEnterAnim
-                                PauseAnimation { id: wishlistEnterPause }
-                                ParallelAnimation {
-                                    NumberAnimation {
-                                        target: wishlistDelegate; property: "opacity"
-                                        to: 1.0; duration: 380; easing.type: Easing.OutCubic
-                                    }
-                                    NumberAnimation {
-                                        target: wishlistEnterShift; property: "y"
-                                        to: 0; duration: 380; easing.type: Easing.OutCubic
+                                Connections {
+                                    target: root
+                                    function onPopStampChanged() {
+                                        if (root.activeTab === "Wishlist")
+                                            wishlistDelegate.popIn()
                                     }
                                 }
-                            }
-
-                            CoverGlow {
-                                target: wishlistCard
-                                stage: glowStage
-                                source: wishlistCover
-                                lit: wishlistDelegate.highlighted
-                            }
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 12
-
-                                Rectangle {
-                                    id: wishlistCard
-                                    width: root.cardCoverWidth
-                                    height: root.cardCoverHeight
-                                    radius: 8
-                                    color: Theme.bgSurface
-                                    border.width: 2
-                                    border.color: Theme.borderMuted
-                                    clip: true
-                                    // See RoundedCorners.qml.
-                                    layer.enabled: true
-                                    layer.smooth: true
-                                    layer.effect: RoundedCorners { radius: wishlistCard.radius }
-
-                                    Image {
-                                        id: wishlistCover
-                                        anchors.fill: parent
-                                        source: wishlistDelegate.modelData.coverPath || ""
-                                        fillMode: Image.PreserveAspectCrop
-                                        // Same as the recommendation cards.
-                                        sourceSize: root.api
-                                            ? root.api.decodeSize(wishlistCover.source.toString(),
-                                                                  wishlistCard.width, wishlistCard.height,
-                                                                  true, Screen.devicePixelRatio)
-                                            : Qt.size(-1, -1)
-                                        opacity: status === Image.Ready ? 1.0 : 0.0
-                                        Behavior on opacity { NumberAnimation { duration: 250 } }
-                                        // A dead cached URL is asked again.
-                                        onStatusChanged: if (status === Image.Error && root.api)
-                                            root.api.liveArtFailed(wishlistDelegate.modelData.name || "",
-                                                                   source.toString())
+                                SequentialAnimation {
+                                    id: wishlistEnterAnim
+                                    PauseAnimation { id: wishlistEnterPause }
+                                    ParallelAnimation {
+                                        NumberAnimation {
+                                            target: wishlistDelegate; property: "opacity"
+                                            to: 1.0; duration: 380; easing.type: Easing.OutCubic
+                                        }
+                                        NumberAnimation {
+                                            target: wishlistEnterShift; property: "y"
+                                            to: 0; duration: 380; easing.type: Easing.OutCubic
+                                        }
                                     }
+                                }
 
-                                    Text {
-                                        anchors.centerIn: parent
-                                        visible: wishlistCover.status !== Image.Ready
-                                        text: "NOT IN LIBRARY"
-                                        color: Theme.textFaint
-                                        font.pixelSize: 12
-                                    }
-
-                                    scale: wishlistDelegate.highlighted ? 1.04 : 1.0
-                                    Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
+                                CoverGlow {
+                                    target: wishlistCard
+                                    stage: glowStage
+                                    source: wishlistCover
+                                    lit: wishlistDelegate.highlighted
                                 }
 
                                 Column {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    spacing: 4
+                                    anchors.centerIn: parent
+                                    spacing: 12
 
-                                    Text {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        width: root.cardCoverWidth - 20
-                                        text: wishlistDelegate.modelData.name
-                                        color: wishlistDelegate.highlighted ? Theme.textPrimary : Theme.textBody
-                                        font.pixelSize: 15
-                                        font.weight: Font.DemiBold
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
+                                    Rectangle {
+                                        id: wishlistCard
+                                        width: root.cardCoverWidth
+                                        height: root.cardCoverHeight
+                                        radius: 8
+                                        color: Theme.bgSurface
+                                        border.width: 2
+                                        border.color: Theme.borderMuted
+                                        clip: true
+                                        // See RoundedCorners.qml.
+                                        layer.enabled: true
+                                        layer.smooth: true
+                                        layer.effect: RoundedCorners { radius: wishlistCard.radius }
+
+                                        CoverImage {
+                                            id: wishlistCover
+                                            anchors.fill: parent
+                                            property string rawSource: wishlistDelegate.modelData.coverPath || ""
+                                            // Let go while another tab shows.
+                                            source: root.activeTab === "Wishlist"
+                                                    ? root.coverThumb(rawSource) : ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            // Same as the recommendation cards.
+                                            sourceSize: Qt.size(wishlistCard.width, wishlistCard.height)
+                                            // A dead cached URL is asked again.
+                                            onStatusChanged: if (status === Image.Error && root.api)
+                                                root.api.liveArtFailed(wishlistDelegate.modelData.name || "",
+                                                                       rawSource)
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: wishlistCover.status === Image.Null || wishlistCover.status === Image.Error
+                                            text: "NOT IN LIBRARY"
+                                            color: Theme.textFaint
+                                            font.pixelSize: 12
+                                        }
+
+                                        scale: wishlistDelegate.highlighted ? 1.04 : 1.0
+                                        Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
                                     }
 
-                                    Text {
+                                    Column {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        width: root.cardCoverWidth - 20
-                                        text: wishlistDelegate.modelData.developer || ""
-                                        color: Theme.textFaint
-                                        font.pixelSize: 11
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
+                                        spacing: 4
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: root.cardCoverWidth - 20
+                                            text: wishlistDelegate.modelData.name
+                                            color: wishlistDelegate.highlighted ? Theme.textPrimary : Theme.textBody
+                                            font.pixelSize: 15
+                                            font.weight: Font.DemiBold
+                                            horizontalAlignment: Text.AlignHCenter
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            width: root.cardCoverWidth - 20
+                                            text: wishlistDelegate.modelData.developer || ""
+                                            color: Theme.textFaint
+                                            font.pixelSize: 11
+                                            horizontalAlignment: Text.AlignHCenter
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                 }
-                            }
 
-                            MouseArea {
-                                id: wishlistArea
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (root.padActive)
-                                        wishlistGrid.currentIndex = wishlistDelegate.index
-                                    launcherStage.aimAt(wishlistDelegate)
-                                    browseDetails.openForGame(wishlistDelegate.modelData.name, "Wishlist")
+                                MouseArea {
+                                    id: wishlistArea
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (root.padActive)
+                                            wishlistGrid.currentIndex = wishlistDelegate.index
+                                        launcherStage.aimAt(wishlistDelegate)
+                                        browseDetails.openForGame(wishlistDelegate.modelData.name, "Wishlist")
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // ── Browse ──────────────────────────────────────────────────────
+                    // The whole IGDB catalog rather than the user's own lists. See
+                    // BrowsePage.qml; results open BrowseDetails, not GameDetails.
                 }
 
-                // ── Browse ──────────────────────────────────────────────────────
-                // The whole IGDB catalog rather than the user's own lists. See
-                // BrowsePage.qml; results open BrowseDetails, not GameDetails.
-                BrowsePage {
-                    id: browsePage
-                    cardCoverWidth: root.cardCoverWidth
-                    cardCoverHeight: root.cardCoverHeight
-                    cardMinCellWidth: root.cardMinCellWidth
-                    igdbConfigured: root.igdbConfigured
-                    padActive: root.padActive
-                    padInControl: root.padInControl
-                    glowStage: glowStage
-                    onOpenRequested: (item, card) => {
-                        launcherStage.aimAt(card)
-                        browseDetails.openFor(item)
+                Loader {
+                    id: browseLoader
+                    property bool visited: false
+                    active: visited
+                    sourceComponent: Component {
+                        BrowsePage {
+                            id: browsePage
+                            // Lets go of its covers while another tab shows.
+                            current: root.activeTab === "Browse"
+                            backgrounded: root.backgrounded
+                            cardCoverWidth: root.cardCoverWidth
+                            cardCoverHeight: root.cardCoverHeight
+                            cardMinCellWidth: root.cardMinCellWidth
+                            igdbConfigured: root.igdbConfigured
+                            padActive: root.padActive
+                            padInControl: root.padInControl
+                            padConnected: root.padConnected
+                            glowStage: glowStage
+                            onOpenRequested: (item, card) => {
+                                launcherStage.aimAt(card)
+                                browseDetails.openFor(item)
+                            }
+                            onSettingsRequested: settingsWindow.open()
+                        }
                     }
-                    onSettingsRequested: settingsWindow.open()
                 }
             }
         }

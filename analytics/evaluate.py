@@ -433,7 +433,7 @@ def report(sweeps=False):
         print(f"     library={LIBRARY_N} discover={DISCOVER_N}; quality = mean score")
         print(f"     kept vs that section's deterministic top picks)")
         base = _scores_for(corpus, 1)
-        owned = (corpus.games["source"].isin(["Local", "Steam"]).to_numpy()
+        owned = (corpus.games["source"].isin(["Local", "Steam", "Epic"]).to_numpy()
                  if "source" in corpus.games.columns else np.ones(len(corpus.games), bool))
         pools = {
             "library": [i for i in range(len(corpus.games))
