@@ -9,6 +9,9 @@ Popup {
     id: detailsRoot
 
     property string selectedGameName: ""
+    // The install folder of the card that was opened. One game can be installed
+    // in two folders, and both cards then carry the same title.
+    property string selectedInstallDir: ""
     // Which surface opened this page, so a launch can be attributed to it.
     property string launchOrigin: "Library"
     property var api: vortexApi
@@ -120,16 +123,17 @@ Popup {
     // -1 means "mouse only", so nothing is outlined until the pad opens this
     // page. Uninstall is the last stop on the same left/right run as everything
     // else — parking it off-axis only made it look like the selection vanished.
-    // Owned games get Play / Favourite / Uninstall; unowned discovery picks get
-    // Check on Steam / Favourite / Wishlist, the first slot skipped for a game
+    // Owned games get Play / Favourite / Finished / Uninstall; unowned discovery picks get
+    // Check on Steam / Favourite / Finished / Wishlist, the first slot skipped for a game
     // that is not on Steam (see hasPlaySlot).
     readonly property bool isOwned:
         !!detailsRoot.gameData && detailsRoot.gameData.matched !== false
 
     readonly property int actionPlay: 0        // doubles as "Check on Steam" when unowned
     readonly property int actionFavorite: 1
-    readonly property int actionUninstall: 2   // doubles as "Add to Wishlist" when unowned
-    readonly property int actionCount: 3
+    readonly property int actionFinished: 2
+    readonly property int actionUninstall: 3   // doubles as "Add to Wishlist" when unowned
+    readonly property int actionCount: 4
     property int focusedAction: -1
 
     // isWishlisted() is a plain method, not a bindable property, so bumping
@@ -197,13 +201,15 @@ Popup {
         "https://store.steampowered.com/app/" + detailsRoot.steamAppId + "/"
 
     // ── Uninstall confirm step ───────────────────────────────────────────────
-    // Steam games hand off to Steam, which prompts on its own. A local game is
-    // deleted off the disk by us, with nothing to undo it, so that one gets a
-    // confirm row first. armedChoice follows the same -1 = "mouse only" rule as
+    // Steam games hand off to Steam, which prompts on its own. A local or an
+    // emulated game is deleted off the disk by us, with nothing to undo it, so
+    // those get a confirm row first. armedChoice follows the same -1 = "mouse only" rule as
     // focusedAction, and starts on CANCEL so a stray pad press deletes nothing.
     readonly property int armedDelete: 0
     readonly property int armedCancel: 1
     property bool uninstallArmed: false
+    // What the confirm asks, naming the files that go.
+    property string uninstallQuestion: ""
     property int armedChoice: -1
     readonly property bool isLocalGame:
         !!detailsRoot.gameData && detailsRoot.gameData.source === "Local"
@@ -214,12 +220,98 @@ Popup {
         !!detailsRoot.gameData && detailsRoot.gameData.source === "Epic"
     readonly property string epicAppName:
         detailsRoot.isEpicGame ? (detailsRoot.gameData.epicAppName || "") : ""
-    // A Switch ROM. Nothing to uninstall: the file is the user's, and Remove
-    // from library hides it.
+    // Any game an emulator plays, whichever console it is for. Uninstalling one
+    // deletes its files and keeps its saves (source/rom_uninstall.h).
+    readonly property bool isEmulated:
+        !!detailsRoot.gameData && !!detailsRoot.gameData.source
+        && detailsRoot.gameData.source !== "Steam" && !detailsRoot.isEpicGame
+        && !detailsRoot.isLocalGame
+    // A Switch ROM.
     readonly property bool isSwitchGame:
         !!detailsRoot.gameData && detailsRoot.gameData.source === "Switch"
+    // A 3DS ROM, played through Azahar.
+    readonly property bool isN3dsGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "3DS"
+    // A DS ROM, played through melonDS, DeSmuME or RetroArch.
+    readonly property bool isDsGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "DS"
+    // A PS2 disc image, played through PCSX2 or RetroArch.
+    readonly property bool isPs2Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PS2"
+    // A PS1 disc image, played through DuckStation or RetroArch.
+    readonly property bool isPs1Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PS1"
+    // An N64 ROM, played through Gopher64 or RetroArch.
+    readonly property bool isN64Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "N64"
+    // An NES or Famicom Disk System ROM, played through Mesen or RetroArch.
+    readonly property bool isNesGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "NES"
+    // An SNES or Super Famicom ROM, played through Snes9x, bsnes, Mesen or
+    // RetroArch.
+    readonly property bool isSnesGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "SNES"
+    // An Atari 2600 ROM, played through Stella or RetroArch.
+    readonly property bool isA2600Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Atari 2600"
+    // An Atari 5200 ROM, played through Altirra or RetroArch.
+    readonly property bool isA5200Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Atari 5200"
+    // An Atari 7800 ROM, played through A7800 or RetroArch.
+    readonly property bool isA7800Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Atari 7800"
+    // An Atari Jaguar cartridge or disc, played through BigPEmu or RetroArch.
+    readonly property bool isJaguarGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Atari Jaguar"
+    // A Genesis, Sega 32X or Sega CD game, played through BlastEm, ares, Kega
+    // Fusion or RetroArch.
+    readonly property bool isSegaGame:
+        !!detailsRoot.gameData && (detailsRoot.gameData.source === "Genesis"
+                                   || detailsRoot.gameData.source === "Sega 32X"
+                                   || detailsRoot.gameData.source === "Sega CD")
+    // A Saturn game, played through Ymir, YabaSanshiro, Mednafen or RetroArch.
+    readonly property bool isSaturnGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Saturn"
+    // A Dreamcast game, played through Flycast or RetroArch.
+    readonly property bool isDreamcastGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Dreamcast"
+    // A Philips CD-i game, played through openCDi or RetroArch.
+    readonly property bool isCdiGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "CD-i"
+    // A Game Boy, Game Boy Color or Game Boy Advance ROM, played through mGBA,
+    // SameBoy (not the GBA), Mesen or RetroArch.
+    readonly property bool isGameBoyGame:
+        !!detailsRoot.gameData && (detailsRoot.gameData.source === "Game Boy"
+                                   || detailsRoot.gameData.source === "GBA")
+    // A GameCube disc, played through Dolphin or RetroArch.
+    readonly property bool isGameCubeGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "GameCube"
+    // A Wii disc, played through Dolphin.
+    readonly property bool isWiiGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Wii"
+    // A Wii U game folder, archive or image, played through Cemu.
+    readonly property bool isWiiUGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Wii U"
+    // An original Xbox disc, played through xemu.
+    readonly property bool isXboxGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Xbox"
+    // An Xbox 360 game, played through Xenia (Xenia Manager).
+    readonly property bool isXbox360Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "Xbox 360"
+    // A PS3 disc folder, image or installed game, played through RPCS3.
+    readonly property bool isPs3Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PS3"
+    // A PS4 game's folder, played through shadPS4.
+    readonly property bool isPs4Game:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PS4"
+    // A PSP image, .pbp or installed game, played through PPSSPP or RetroArch.
+    readonly property bool isPspGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PSP"
+    // A game installed in Vita3K, which plays it.
+    readonly property bool isVitaGame:
+        !!detailsRoot.gameData && detailsRoot.gameData.source === "PS Vita"
     readonly property bool deletesFiles:
-        detailsRoot.isLocalGame
+        detailsRoot.isLocalGame || detailsRoot.isEmulated
         || (detailsRoot.isEpicGame && detailsRoot.gameData.epicViaLegendary === true)
     // The version an installed Epic game can update to, "" when none.
     readonly property string epicUpdate:
@@ -242,7 +334,8 @@ Popup {
         if (detailsRoot.gameRunning)
             detailsRoot.api.quitGame(detailsRoot.playName)
         else if (!detailsRoot.gameLaunching)
-            detailsRoot.api.launchGameFrom(detailsRoot.playName, detailsRoot.launchOrigin)
+            detailsRoot.api.launchGameFrom(detailsRoot.playName, detailsRoot.launchOrigin,
+                                           detailsRoot.gameData.installDir || "")
     }
 
     // Click and pad both come through here, so adding plays the heart-box
@@ -258,16 +351,22 @@ Popup {
     }
 
     function requestUninstall() {
-        if (!detailsRoot.gameData || !detailsRoot.api || detailsRoot.isSwitchGame)
+        if (!detailsRoot.gameData || !detailsRoot.api)
             return
         if (!detailsRoot.deletesFiles) {
             if (detailsRoot.isEpicGame)
                 detailsRoot.api.logEpic("EpicUninstall", "UNINSTALL pressed for "
                                         + detailsRoot.gameData.name + " (Epic launcher install)")
-            detailsRoot.api.uninstallGame(detailsRoot.gameData.name)
+            detailsRoot.api.uninstallGame(detailsRoot.gameData.name,
+                                          detailsRoot.gameData.installDir || "")
             detailsRoot.close()
             return
         }
+        // "" when it cannot go: the bridge has said why (uninstallBlocked).
+        detailsRoot.uninstallQuestion = detailsRoot.api.uninstallQuestion(
+            detailsRoot.gameData.name, detailsRoot.gameData.installDir || "")
+        if (detailsRoot.uninstallQuestion === "")
+            return
         detailsRoot.armedChoice =
             detailsRoot.focusedAction >= 0 ? detailsRoot.armedCancel : -1
         detailsRoot.uninstallArmed = true
@@ -280,7 +379,8 @@ Popup {
         if (detailsRoot.isEpicGame)
             detailsRoot.api.logEpic("EpicUninstall", "DELETE confirmed for "
                                     + detailsRoot.gameData.name)
-        detailsRoot.api.uninstallGame(detailsRoot.gameData.name)
+        detailsRoot.api.uninstallGame(detailsRoot.gameData.name,
+                                      detailsRoot.gameData.installDir || "")
         detailsRoot.close()
     }
 
@@ -478,6 +578,9 @@ Popup {
         case detailsRoot.actionFavorite:
             detailsRoot.api.updatePreference(detailsRoot.gameData.name, 1.0)
             break
+        case detailsRoot.actionFinished:
+            detailsRoot.api.toggleFinished(detailsRoot.gameData.name)
+            break
         case detailsRoot.actionUninstall:
             if (detailsRoot.isOwned)
                 detailsRoot.requestUninstall()
@@ -487,6 +590,35 @@ Popup {
         default:
             detailsRoot.focusedAction = detailsRoot.firstAction
         }
+    }
+
+    // Opens the page on one card's game: its title and its own folder.
+    function showGame(name, installDir) {
+        const dir = installDir || ""
+        const otherCopy = dir !== detailsRoot.selectedInstallDir
+        detailsRoot.selectedInstallDir = dir
+        if (name !== detailsRoot.selectedGameName)
+            detailsRoot.selectedGameName = name
+        else if (otherCopy)
+            detailsRoot.gameChosen()
+    }
+
+    // The library row of the card that was opened, by title alone only when
+    // its folder has no row.
+    function findOwned() {
+        const list = detailsRoot.api.gameList
+        const dir = detailsRoot.selectedInstallDir
+        for (let i = 0; dir !== "" && i < list.length; i++) {
+            if (list[i].installDir === dir
+                && list[i].name === detailsRoot.selectedGameName) return list[i]
+        }
+        return detailsRoot.findIn(list)
+    }
+
+    // True for a row that is the same game installed in another folder.
+    function isOtherCopy(row) {
+        return detailsRoot.selectedInstallDir !== "" && !!row.installDir
+            && row.installDir !== detailsRoot.selectedInstallDir
     }
 
     function findIn(list) {
@@ -502,7 +634,7 @@ Popup {
 
         // The library first — an owned game always wins, so a title that is
         // both installed and present in the catalog opens as the owned copy.
-        const owned = detailsRoot.findIn(detailsRoot.api.gameList);
+        const owned = detailsRoot.findOwned();
         if (owned) return owned;
 
         // Then discovery picks and saved wishlist entries. Without these an
@@ -527,7 +659,9 @@ Popup {
     // where a genuinely unresolvable name still has to end up null.
     function refreshGameData() {
         const found = detailsRoot.findGameData();
-        if (found) {
+        // A rescan lists a folder under a provisional title for a while, and
+        // the title then finds only the other copy: keep the page as it is.
+        if (found && !(detailsRoot.gameData && detailsRoot.isOtherCopy(found))) {
             detailsRoot.gameData = found;
             return;
         }
@@ -561,6 +695,7 @@ Popup {
             detailsRoot.wishlistRevision++;
         }
         function onPlayedGamesChanged() { detailsRoot.refreshGameData(); }
+        function onFinishedChanged() { detailsRoot.finishedRevision++; }
         // A rename rewrites the row in place, then again once its new art and
         // metadata land; neither notifies gameList.
         function onGameRowChanged(installDir) {
@@ -579,6 +714,13 @@ Popup {
         if (detailsRoot.gameData.status === 1.0) return true
         return !!detailsRoot.api && !!detailsRoot.findIn(detailsRoot.api.favoriteGames)
     }
+
+    // isFinished() is a plain method too; finishedChanged bumps this.
+    property int finishedRevision: 0
+    readonly property bool isFinished:
+        !!detailsRoot.api && !!detailsRoot.gameData
+        && detailsRoot.finishedRevision >= 0
+        && detailsRoot.api.isFinished(detailsRoot.gameData.name)
 
     readonly property bool isWishlisted:
         !!detailsRoot.api && !!detailsRoot.gameData
@@ -633,6 +775,10 @@ Popup {
     onSelectedGameNameChanged: {
         if (detailsRoot.renaming)
             return;   // same game, new title -- followRename() sets gameData
+        detailsRoot.gameChosen();
+    }
+
+    function gameChosen() {
         detailsRoot.cancelUninstall();
         detailsRoot.cancelRename();
         detailsRoot.exeOverride = "";
@@ -1122,6 +1268,18 @@ Popup {
                                     }
                                 }
                             }
+
+                            // Played through. Marking an unplayed game also
+                            // marks it played, for the Played tab's filter.
+                            FinishedToggle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: detailsRoot.isFinished
+                                mouseInControl: detailsRoot.mouseInControl
+                                focused: detailsRoot.focusedAction === detailsRoot.actionFinished
+                                         && detailsRoot.padInControl && detailsRoot.actionsFocused
+                                onToggled: if (detailsRoot.gameData)
+                                    detailsRoot.api.toggleFinished(detailsRoot.gameData.name)
+                            }
                         }
 
                         // Where the game lives, beside the button that takes it
@@ -1136,7 +1294,8 @@ Popup {
                                 verticalCenter: parent.verticalCenter
                             }
                             visible: detailsRoot.isOwned && !detailsRoot.uninstallArmed
-                            width: 28; height: 28
+                            // The Xbox 360's badge spells out "XBOX 360".
+                            width: detailsRoot.isXbox360Game ? 68 : detailsRoot.isWiiUGame ? 40 : 28; height: 28
 
                             readonly property bool fromSteam:
                                 !!detailsRoot.gameData && detailsRoot.gameData.source === "Steam"
@@ -1146,6 +1305,31 @@ Popup {
                                 !!detailsRoot.gameData && detailsRoot.gameData.isRiot === true
                             readonly property bool fromEpic: detailsRoot.isEpicGame
                             readonly property bool fromSwitch: detailsRoot.isSwitchGame
+                            readonly property bool from3ds: detailsRoot.isN3dsGame
+                            readonly property bool fromDs: detailsRoot.isDsGame
+                            readonly property bool fromPs2: detailsRoot.isPs2Game
+                            readonly property bool fromPs1: detailsRoot.isPs1Game
+                            readonly property bool fromN64: detailsRoot.isN64Game
+                            readonly property bool fromNes: detailsRoot.isNesGame
+                            readonly property bool fromSnes: detailsRoot.isSnesGame
+                            readonly property bool fromA2600: detailsRoot.isA2600Game
+                            readonly property bool fromA5200: detailsRoot.isA5200Game
+                            readonly property bool fromA7800: detailsRoot.isA7800Game
+                            readonly property bool fromJaguar: detailsRoot.isJaguarGame
+                            readonly property bool fromSega: detailsRoot.isSegaGame
+                            readonly property bool fromSaturn: detailsRoot.isSaturnGame
+                            readonly property bool fromDreamcast: detailsRoot.isDreamcastGame
+                            readonly property bool fromCdi: detailsRoot.isCdiGame
+                            readonly property bool fromGameBoy: detailsRoot.isGameBoyGame
+                            readonly property bool fromGameCube: detailsRoot.isGameCubeGame
+                            readonly property bool fromWii: detailsRoot.isWiiGame
+                            readonly property bool fromWiiU: detailsRoot.isWiiUGame
+                            readonly property bool fromXbox: detailsRoot.isXboxGame
+                            readonly property bool fromXbox360: detailsRoot.isXbox360Game
+                            readonly property bool fromPs3: detailsRoot.isPs3Game
+                            readonly property bool fromPs4: detailsRoot.isPs4Game
+                            readonly property bool fromPsp: detailsRoot.isPspGame
+                            readonly property bool fromVita: detailsRoot.isVitaGame
 
                             // Decoded at the drawn size, as on the card: the
                             // assets are 256-1000px and alias badly handed over whole.
@@ -1156,14 +1340,364 @@ Popup {
                                       : sourceMark.fromEa ? "assets/ea.png"
                                       : sourceMark.fromRiot ? "assets/riot.png"
                                       : sourceMark.fromSwitch ? "assets/switch.png"
+                                      : sourceMark.from3ds ? "assets/3ds.png"
+                                      : sourceMark.fromDs ? "assets/ds.png"
+                                      : sourceMark.fromPs2 ? "assets/ps2.png"
                                       : "assets/local.png"
                                 sourceSize.width: 28
                                 sourceSize.height: 28
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
+                                visible: !sourceMark.fromPs1 && !sourceMark.fromN64 && !sourceMark.fromNes
+                                         && !sourceMark.fromSnes && !sourceMark.fromGameCube
+                                         && !sourceMark.fromA2600
+                                         && !sourceMark.fromA5200
+                                         && !sourceMark.fromA7800
+                                         && !sourceMark.fromJaguar
+                                         && !sourceMark.fromSega
+                                         && !sourceMark.fromSaturn
+                                         && !sourceMark.fromDreamcast
+                                         && !sourceMark.fromCdi
+                                         && !sourceMark.fromGameBoy
+                                         && !sourceMark.fromWii && !sourceMark.fromWiiU
+                                         && !sourceMark.fromXbox && !sourceMark.fromXbox360
+                                         && !sourceMark.fromPs3 && !sourceMark.fromPs4
+                                         && !sourceMark.fromPsp
+                                         && !sourceMark.fromVita
                                 // local.png is white on transparent; dimmed like the card's.
                                 opacity: sourceMark.fromSteam || sourceMark.fromEa
-                                         || sourceMark.fromRiot || sourceMark.fromEpic ? 1.0 : 0.7
+                                         || sourceMark.fromRiot || sourceMark.fromEpic
+                                         || sourceMark.fromSwitch || sourceMark.from3ds
+                                         || sourceMark.fromDs || sourceMark.fromPs2 ? 1.0 : 0.7
+                            }
+
+                            // The PS1's mark: a text badge until it has an
+                            // asset of its own, as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromPs1
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "PS1"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The N64's mark: a text badge, as the PS1's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromN64
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "N64"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The NES's mark: a text badge, as the N64's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromNes
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "NES"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The SNES's mark: a text badge, a little wider for
+                            // its four letters.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromSnes
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "SNES"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The Atari 2600's mark: the same badge, "2600".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromA2600
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "2600"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Atari 5200's mark: the same badge, "5200".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromA5200
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "5200"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Atari 7800's mark: the same badge, "7800".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromA7800
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "7800"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Atari Jaguar's mark: the same badge, "JAG".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromJaguar
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "JAG"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Sega consoles' mark: the same badge, as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 32; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromSega
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: !detailsRoot.gameData ? ""
+                                          : detailsRoot.gameData.source === "Sega CD" ? "SCD"
+                                          : detailsRoot.gameData.source === "Sega 32X" ? "32X" : "GEN"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Saturn's mark: the same badge, "SAT".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 32; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromSaturn
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "SAT"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The Dreamcast's mark: the same badge, "DC".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 32; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromDreamcast
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "DC"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+                            // The CD-i's mark: the same badge, "CDi".
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 32; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromCdi
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "CDi"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The Game Boy's mark: "GB", "GBC" or "GBA", as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: gbMarkText.text.length > 2 ? 32 : 26; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromGameBoy
+                                Text {
+                                    id: gbMarkText
+                                    anchors.centerIn: parent
+                                    text: (detailsRoot.gameData && detailsRoot.gameData.gbModel)
+                                          ? detailsRoot.gameData.gbModel : "GB"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The GameCube's mark: a text badge, as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromGameCube
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "GC"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The Wii's mark: a text badge, as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromWii
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Wii"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The Wii U's mark: the Wii's badge, a little wider.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 40; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromWiiU
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Wii U"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The original Xbox's mark: a text badge, as on the card.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromXbox
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "XBOX"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The PS3's mark: a text badge, as the PS1's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromPs3
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "PS3"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The PS4's mark: a text badge, as the PS1's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromPs4
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "PS4"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The PSP's mark: a text badge, as the PS1's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 28; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromPsp
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "PSP"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The PS Vita's mark: a text badge, as the PS1's.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromVita
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "VITA"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
+                            }
+
+                            // The Xbox 360's mark: the same badge, spelled out.
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 68; height: 17
+                                radius: 3
+                                color: Theme.textBody
+                                visible: sourceMark.fromXbox360
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "XBOX 360"
+                                    color: Theme.textInverse
+                                    font.pixelSize: 11; font.bold: true
+                                }
                             }
 
                             // Epic's mark opens the game's store page.
@@ -1197,12 +1731,11 @@ Popup {
                             }
                         }
 
-                        // Steam games hand off to Steam; a local one arms the confirm.
+                        // Steam games hand off to Steam; a local or emulated one arms the confirm.
                         ActionButton {
                             id: uninstallButton
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             visible: detailsRoot.isOwned && !detailsRoot.uninstallArmed
-                                     && !detailsRoot.isSwitchGame
                             // The lid lifts on hover or pad focus. The two PNGs
                             // carry dangerRest and dangerIcon baked in.
                             iconSource: emphasized ? "assets/trash_open.png" : "assets/trash.png"
@@ -1227,20 +1760,26 @@ Popup {
                         }
                     }
 
-                    // Confirm step — a local uninstall deletes the game's folder
-                    // off the disk, so it is never one click. Steam games skip this.
+                    // Confirm step — a local or emulated uninstall deletes the game's
+                    // files off the disk, so it is never one click. Steam games skip this.
                     Row {
+                        id: uninstallConfirm
+                        width: parent.width
                         spacing: 14
                         visible: detailsRoot.uninstallArmed
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Delete this game's files from disk?"
+                            width: Math.min(implicitWidth, uninstallConfirm.width
+                                            - deleteButton.width - keepButton.width - 28)
+                            wrapMode: Text.Wrap
+                            text: detailsRoot.uninstallQuestion
                             color: Theme.dangerText
                             font.pixelSize: 16
                         }
 
                         ActionButton {
+                            id: deleteButton
                             label: "DELETE"
                             restColor: Theme.dangerRest
                             hoverColor: Theme.danger
@@ -1249,6 +1788,7 @@ Popup {
                         }
 
                         ActionButton {
+                            id: keepButton
                             label: "CANCEL"
                             hoverColor: Theme.bgInert
                             labelColor: Theme.textBody
@@ -1697,10 +2237,13 @@ Popup {
                             }
                         }
 
-                        // ── Switch: the emulator PLAY starts it in ──────────────
+                        // ── Switch, DS, PS1, PS2, PSP, N64, NES, SNES, Atari 2600, Atari 5200, Atari 7800, Atari Jaguar, Genesis, Sega 32X, Sega CD, Saturn, Dreamcast, CD-i, Game Boy, GBA or GameCube: the emulator PLAY starts it in
                         // Mouse only, like the store mark and UPDATE.
                         SectionTitle {
-                            visible: switchPick.visible
+                            visible: switchPick.visible || dsPick.visible || ps1Pick.visible || pspPick.visible
+                                     || ps2Pick.visible || n64Pick.visible || nesPick.visible
+                                     || snesPick.visible || a2600Pick.visible || a5200Pick.visible || a7800Pick.visible || jaguarPick.visible || genesisPick.visible || saturnPick.visible || dreamcastPick.visible || cdiPick.visible || gbPick.visible || gcPick.visible || wiiHint.visible
+                                     || wiiuHint.visible
                             text: "EMULATOR"
                         }
 
@@ -1780,6 +2323,1431 @@ Popup {
                         Text {
                             visible: switchPick.visible && switchPick.choices.length <= 1
                             text: "No Switch emulator set up yet. Add one in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── 3DS: Azahar starts it, so there is nothing to pick ──
+                        Text {
+                            visible: detailsRoot.isN3dsGame && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.n3dsEmulators.length === 0)
+                            text: "No 3DS emulator set up yet. Add Azahar in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── Xbox: xemu starts it, so there is nothing to pick ──
+                        Text {
+                            visible: detailsRoot.isXboxGame && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.xboxEmulators.length === 0)
+                            text: "No Xbox emulator set up yet. Add xemu in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── Xbox 360: Xenia Manager (or Xenia) starts it ──
+                        Text {
+                            visible: detailsRoot.isXbox360Game && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.xbox360Emulators.length === 0)
+                            text: "No Xbox 360 emulator set up yet. Add Xenia or Xenia Manager in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── PS Vita: Vita3K starts it ──
+                        Text {
+                            visible: detailsRoot.isVitaGame && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.vitaEmulators.length === 0)
+                            text: "No PS Vita emulator set up yet. Add Vita3K in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── PS4: shadPS4 starts it ──
+                        Text {
+                            visible: detailsRoot.isPs4Game && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.ps4Emulators.length === 0)
+                            text: "No PS4 emulator set up yet. Add shadPS4 in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // ── PS3: RPCS3 starts it ──
+                        Text {
+                            visible: detailsRoot.isPs3Game && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.ps3Emulators.length === 0)
+                            text: "No PS3 emulator set up yet. Add RPCS3 in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // DS: the same picker over the DS emulators, a RetroArch
+                        // row per DS core.
+                        Flow {
+                            id: dsPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isDsGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                dsPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "DS")
+                                    ? detailsRoot.api.gameDsEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { dsPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onDsEmulatorsChanged() { dsPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.dsEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: dsPick.choices
+                                delegate: Rectangle {
+                                    id: dsChip
+                                    required property var modelData
+                                    readonly property bool selected: dsPick.chosen === dsChip.modelData.id
+                                    width: dsChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: dsChip.selected ? Theme.accent
+                                         : (dsChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: dsChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: dsChipText
+                                        anchors.centerIn: parent
+                                        text: dsChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: dsChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: dsChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameDsEmulator(pathBox.installDir,
+                                                                              dsChip.modelData.id)
+                                            dsPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: dsPick.visible && dsPick.choices.length <= 1
+                            text: "No DS emulator set up yet. Add melonDS, DeSmuME or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // PS1: the same picker over DuckStation and RetroArch's PS1 cores.
+                        Flow {
+                            id: ps1Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isPs1Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                ps1Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "PS1")
+                                    ? detailsRoot.api.gamePs1Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { ps1Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onPs1EmulatorsChanged() { ps1Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.ps1Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: ps1Pick.choices
+                                delegate: Rectangle {
+                                    id: ps1Chip
+                                    required property var modelData
+                                    readonly property bool selected: ps1Pick.chosen === ps1Chip.modelData.id
+                                    width: ps1ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: ps1Chip.selected ? Theme.accent
+                                         : (ps1ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: ps1Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: ps1ChipText
+                                        anchors.centerIn: parent
+                                        text: ps1Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: ps1Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: ps1ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGamePs1Emulator(pathBox.installDir,
+                                                                              ps1Chip.modelData.id)
+                                            ps1Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: ps1Pick.visible && ps1Pick.choices.length <= 1
+                            text: "No PS1 emulator set up yet. Add DuckStation or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // PSP: the same picker over PPSSPP and RetroArch's PPSSPP core.
+                        Flow {
+                            id: pspPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isPspGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                pspPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "PSP")
+                                    ? detailsRoot.api.gamePspEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { pspPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onPspEmulatorsChanged() { pspPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.pspEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: pspPick.choices
+                                delegate: Rectangle {
+                                    id: pspChip
+                                    required property var modelData
+                                    readonly property bool selected: pspPick.chosen === pspChip.modelData.id
+                                    width: pspChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: pspChip.selected ? Theme.accent
+                                         : (pspChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: pspChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: pspChipText
+                                        anchors.centerIn: parent
+                                        text: pspChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: pspChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: pspChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGamePspEmulator(pathBox.installDir,
+                                                                              pspChip.modelData.id)
+                                            pspPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: pspPick.visible && pspPick.choices.length <= 1
+                            text: "No PSP emulator set up yet. Add PPSSPP or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // N64: the same picker over Gopher64 and RetroArch's N64 cores.
+                        Flow {
+                            id: n64Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isN64Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                n64Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "N64")
+                                    ? detailsRoot.api.gameN64Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { n64Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onN64EmulatorsChanged() { n64Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.n64Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: n64Pick.choices
+                                delegate: Rectangle {
+                                    id: n64Chip
+                                    required property var modelData
+                                    readonly property bool selected: n64Pick.chosen === n64Chip.modelData.id
+                                    width: n64ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: n64Chip.selected ? Theme.accent
+                                         : (n64ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: n64Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: n64ChipText
+                                        anchors.centerIn: parent
+                                        text: n64Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: n64Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: n64ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameN64Emulator(pathBox.installDir,
+                                                                              n64Chip.modelData.id)
+                                            n64Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: n64Pick.visible && n64Pick.choices.length <= 1
+                            text: "No N64 emulator set up yet. Add Gopher64 or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // NES: the same picker over Mesen and RetroArch's NES cores.
+                        Flow {
+                            id: nesPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isNesGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                nesPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "NES")
+                                    ? detailsRoot.api.gameNesEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { nesPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onNesEmulatorsChanged() { nesPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.nesEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: nesPick.choices
+                                delegate: Rectangle {
+                                    id: nesChip
+                                    required property var modelData
+                                    readonly property bool selected: nesPick.chosen === nesChip.modelData.id
+                                    width: nesChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: nesChip.selected ? Theme.accent
+                                         : (nesChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: nesChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: nesChipText
+                                        anchors.centerIn: parent
+                                        text: nesChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: nesChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: nesChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameNesEmulator(pathBox.installDir,
+                                                                              nesChip.modelData.id)
+                                            nesPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: nesPick.visible && nesPick.choices.length <= 1
+                            text: "No NES emulator set up yet. Add Mesen or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // SNES: the same picker over Snes9x, bsnes, Mesen and RetroArch's SNES cores.
+                        Flow {
+                            id: snesPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isSnesGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                snesPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "SNES")
+                                    ? detailsRoot.api.gameSnesEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { snesPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onSnesEmulatorsChanged() { snesPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.snesEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: snesPick.choices
+                                delegate: Rectangle {
+                                    id: snesChip
+                                    required property var modelData
+                                    readonly property bool selected: snesPick.chosen === snesChip.modelData.id
+                                    width: snesChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: snesChip.selected ? Theme.accent
+                                         : (snesChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: snesChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: snesChipText
+                                        anchors.centerIn: parent
+                                        text: snesChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: snesChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: snesChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameSnesEmulator(pathBox.installDir,
+                                                                               snesChip.modelData.id)
+                                            snesPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: snesPick.visible && snesPick.choices.length <= 1
+                            text: "No SNES emulator set up yet. Add Snes9x, bsnes, Mesen or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Atari 2600: the same picker over Stella and RetroArch's Stella core.
+                        Flow {
+                            id: a2600Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isA2600Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                a2600Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Atari 2600")
+                                    ? detailsRoot.api.gameA2600Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { a2600Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onA2600EmulatorsChanged() { a2600Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.a2600Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: a2600Pick.choices
+                                delegate: Rectangle {
+                                    id: a2600Chip
+                                    required property var modelData
+                                    readonly property bool selected: a2600Pick.chosen === a2600Chip.modelData.id
+                                    width: a2600ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: a2600Chip.selected ? Theme.accent
+                                         : (a2600ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: a2600Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: a2600ChipText
+                                        anchors.centerIn: parent
+                                        text: a2600Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: a2600Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: a2600ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameA2600Emulator(pathBox.installDir,
+                                                                               a2600Chip.modelData.id)
+                                            a2600Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: a2600Pick.visible && a2600Pick.choices.length <= 1
+                            text: "No Atari 2600 emulator set up yet. Add Stella or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Atari 5200: the same picker over Altirra and RetroArch's a5200 core.
+                        Flow {
+                            id: a5200Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isA5200Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                a5200Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Atari 5200")
+                                    ? detailsRoot.api.gameA5200Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { a5200Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onA5200EmulatorsChanged() { a5200Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.a5200Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: a5200Pick.choices
+                                delegate: Rectangle {
+                                    id: a5200Chip
+                                    required property var modelData
+                                    readonly property bool selected: a5200Pick.chosen === a5200Chip.modelData.id
+                                    width: a5200ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: a5200Chip.selected ? Theme.accent
+                                         : (a5200ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: a5200Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: a5200ChipText
+                                        anchors.centerIn: parent
+                                        text: a5200Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: a5200Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: a5200ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameA5200Emulator(pathBox.installDir,
+                                                                               a5200Chip.modelData.id)
+                                            a5200Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: a5200Pick.visible && a5200Pick.choices.length <= 1
+                            text: "No Atari 5200 emulator set up yet. Add Altirra or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Atari 7800: the same picker over A7800 and RetroArch's ProSystem core.
+                        Flow {
+                            id: a7800Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isA7800Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                a7800Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Atari 7800")
+                                    ? detailsRoot.api.gameA7800Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { a7800Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onA7800EmulatorsChanged() { a7800Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.a7800Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: a7800Pick.choices
+                                delegate: Rectangle {
+                                    id: a7800Chip
+                                    required property var modelData
+                                    readonly property bool selected: a7800Pick.chosen === a7800Chip.modelData.id
+                                    width: a7800ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: a7800Chip.selected ? Theme.accent
+                                         : (a7800ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: a7800Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: a7800ChipText
+                                        anchors.centerIn: parent
+                                        text: a7800Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: a7800Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: a7800ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameA7800Emulator(pathBox.installDir,
+                                                                               a7800Chip.modelData.id)
+                                            a7800Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: a7800Pick.visible && a7800Pick.choices.length <= 1
+                            text: "No Atari 7800 emulator set up yet. Add A7800 or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Atari Jaguar: the same picker over BigPEmu and RetroArch's Virtual Jaguar
+                        // core -- only the ones that play this game: a Jaguar CD is BigPEmu's alone
+                        // unless the core's build plays them.
+                        Flow {
+                            id: jaguarPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isJaguarGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                jaguarPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Atari Jaguar")
+                                    ? detailsRoot.api.gameJaguarEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { jaguarPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onJaguarEmulatorsChanged() { jaguarPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const all = detailsRoot.api ? detailsRoot.api.jaguarEmulators : []
+                                const g = detailsRoot.gameData
+                                const plays = detailsRoot.api && g
+                                    ? detailsRoot.api.jaguarEmulatorsFor(g.installDir || "") : []
+                                const list = all.filter(e => plays.indexOf(e.id) >= 0)
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: jaguarPick.choices
+                                delegate: Rectangle {
+                                    id: jaguarChip
+                                    required property var modelData
+                                    readonly property bool selected: jaguarPick.chosen === jaguarChip.modelData.id
+                                    width: jaguarChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: jaguarChip.selected ? Theme.accent
+                                         : (jaguarChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: jaguarChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: jaguarChipText
+                                        anchors.centerIn: parent
+                                        text: jaguarChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: jaguarChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: jaguarChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameJaguarEmulator(pathBox.installDir,
+                                                                               jaguarChip.modelData.id)
+                                            jaguarPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: jaguarPick.visible && jaguarPick.choices.length <= 1
+                            text: "No emulator set up yet that plays this game. Add BigPEmu or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Genesis, 32X and Sega CD: the same picker over BlastEm, ares, Kega
+                        // Fusion and RetroArch's cores -- only the ones that play this
+                        // game's console.
+                        Flow {
+                            id: genesisPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isSegaGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                genesisPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && detailsRoot.isSegaGame)
+                                    ? detailsRoot.api.gameGenesisEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { genesisPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onGenesisEmulatorsChanged() { genesisPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                genesisPick.revision
+                                const list = (detailsRoot.api && detailsRoot.isSegaGame)
+                                    ? detailsRoot.api.genesisEmulatorsFor(detailsRoot.gameData.source) : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: genesisPick.choices
+                                delegate: Rectangle {
+                                    id: genesisChip
+                                    required property var modelData
+                                    readonly property bool selected: genesisPick.chosen === genesisChip.modelData.id
+                                    width: genesisChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: genesisChip.selected ? Theme.accent
+                                         : (genesisChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: genesisChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: genesisChipText
+                                        anchors.centerIn: parent
+                                        text: genesisChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: genesisChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: genesisChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameGenesisEmulator(pathBox.installDir,
+                                                                                 genesisChip.modelData.id,
+                                                                                 detailsRoot.gameData.source)
+                                            genesisPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: genesisPick.visible && genesisPick.choices.length <= 1
+                            text: "No emulator set up yet that plays this. Add BlastEm, ares, Kega Fusion "
+                                  + "or RetroArch in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Saturn: the same picker over Ymir, YabaSanshiro, Mednafen and
+                        // RetroArch's four Saturn cores.
+                        Flow {
+                            id: saturnPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isSaturnGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                saturnPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Saturn")
+                                    ? detailsRoot.api.gameSaturnEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { saturnPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onSaturnEmulatorsChanged() { saturnPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.saturnEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: saturnPick.choices
+                                delegate: Rectangle {
+                                    id: saturnChip
+                                    required property var modelData
+                                    readonly property bool selected: saturnPick.chosen === saturnChip.modelData.id
+                                    width: saturnChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: saturnChip.selected ? Theme.accent
+                                         : (saturnChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: saturnChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: saturnChipText
+                                        anchors.centerIn: parent
+                                        text: saturnChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: saturnChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: saturnChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameSaturnEmulator(pathBox.installDir,
+                                                                               saturnChip.modelData.id)
+                                            saturnPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: saturnPick.visible && saturnPick.choices.length <= 1
+                            text: "No Saturn emulator set up yet. Add Ymir, YabaSanshiro, Mednafen or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Dreamcast: the same picker over Flycast and RetroArch's Flycast
+                        // core.
+                        Flow {
+                            id: dreamcastPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isDreamcastGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                dreamcastPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "Dreamcast")
+                                    ? detailsRoot.api.gameDreamcastEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { dreamcastPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onDreamcastEmulatorsChanged() { dreamcastPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.dreamcastEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: dreamcastPick.choices
+                                delegate: Rectangle {
+                                    id: dreamcastChip
+                                    required property var modelData
+                                    readonly property bool selected: dreamcastPick.chosen === dreamcastChip.modelData.id
+                                    width: dreamcastChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: dreamcastChip.selected ? Theme.accent
+                                         : (dreamcastChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: dreamcastChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: dreamcastChipText
+                                        anchors.centerIn: parent
+                                        text: dreamcastChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: dreamcastChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: dreamcastChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameDreamcastEmulator(pathBox.installDir,
+                                                                               dreamcastChip.modelData.id)
+                                            dreamcastPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: dreamcastPick.visible && dreamcastPick.choices.length <= 1
+                            text: "No Dreamcast emulator set up yet. Add Flycast or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Philips CD-i: the same picker over openCDi and RetroArch's
+                        // SAME CDi and CDi 2015 cores.
+                        Flow {
+                            id: cdiPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isCdiGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                cdiPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "CD-i")
+                                    ? detailsRoot.api.gameCdiEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { cdiPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onCdiEmulatorsChanged() { cdiPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.cdiEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: cdiPick.choices
+                                delegate: Rectangle {
+                                    id: cdiChip
+                                    required property var modelData
+                                    readonly property bool selected: cdiPick.chosen === cdiChip.modelData.id
+                                    width: cdiChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: cdiChip.selected ? Theme.accent
+                                         : (cdiChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: cdiChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: cdiChipText
+                                        anchors.centerIn: parent
+                                        text: cdiChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: cdiChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: cdiChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameCdiEmulator(pathBox.installDir,
+                                                                               cdiChip.modelData.id)
+                                            cdiPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: cdiPick.visible && cdiPick.choices.length <= 1
+                            text: "No CD-i emulator set up yet. Add openCDi or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Game Boy, GBC and GBA: the same picker over mGBA, SameBoy, Mesen
+                        // and RetroArch's Game Boy cores -- only the ones that play this
+                        // ROM's model, so never SameBoy for a GBA game.
+                        Flow {
+                            id: gbPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isGameBoyGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property bool gba: !!detailsRoot.gameData && detailsRoot.gameData.source === "GBA"
+                            readonly property string chosen: {
+                                gbPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && detailsRoot.isGameBoyGame)
+                                    ? detailsRoot.api.gameGbEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { gbPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onGbEmulatorsChanged() { gbPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                gbPick.revision
+                                const g = detailsRoot.gameData
+                                const list = (detailsRoot.api && detailsRoot.isGameBoyGame)
+                                    ? detailsRoot.api.gbEmulatorsFor(g.installDir || "") : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (gbPick.gba ? list[i].isDefaultGba : list[i].isDefaultGb) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: gbPick.choices
+                                delegate: Rectangle {
+                                    id: gbChip
+                                    required property var modelData
+                                    readonly property bool selected: gbPick.chosen === gbChip.modelData.id
+                                    width: gbChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: gbChip.selected ? Theme.accent
+                                         : (gbChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: gbChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: gbChipText
+                                        anchors.centerIn: parent
+                                        text: gbChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: gbChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: gbChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameGbEmulator(pathBox.installDir,
+                                                                             gbChip.modelData.id)
+                                            gbPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: gbPick.visible && gbPick.choices.length <= 1
+                            text: gbPick.gba
+                                  ? "No GBA emulator set up yet. Add mGBA, Mesen or RetroArch (mGBA core) in "
+                                    + "Settings, under Emulators."
+                                  : "No Game Boy emulator set up yet. Add mGBA, SameBoy, Mesen or RetroArch in "
+                                    + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // PS2: the same picker over PCSX2 and RetroArch's PS2 core.
+                        Flow {
+                            id: ps2Pick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isPs2Game && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                ps2Pick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "PS2")
+                                    ? detailsRoot.api.gamePs2Emulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { ps2Pick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onPs2EmulatorsChanged() { ps2Pick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.ps2Emulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: ps2Pick.choices
+                                delegate: Rectangle {
+                                    id: ps2Chip
+                                    required property var modelData
+                                    readonly property bool selected: ps2Pick.chosen === ps2Chip.modelData.id
+                                    width: ps2ChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: ps2Chip.selected ? Theme.accent
+                                         : (ps2ChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: ps2Chip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: ps2ChipText
+                                        anchors.centerIn: parent
+                                        text: ps2Chip.modelData.label
+                                        font.pixelSize: 13
+                                        color: ps2Chip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: ps2ChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGamePs2Emulator(pathBox.installDir,
+                                                                              ps2Chip.modelData.id)
+                                            ps2Pick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: ps2Pick.visible && ps2Pick.choices.length <= 1
+                            text: "No PS2 emulator set up yet. Add PCSX2 or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // GameCube: the same picker over Dolphin and RetroArch's Dolphin core.
+                        Flow {
+                            id: gcPick
+                            width: Math.min(parent.width, 700)
+                            spacing: 8
+                            visible: detailsRoot.isGameCubeGame && pathBox.inLibrary
+
+                            property int revision: 0
+                            readonly property string chosen: {
+                                gcPick.revision
+                                const g = detailsRoot.gameData
+                                return (detailsRoot.api && g && g.source === "GameCube")
+                                    ? detailsRoot.api.gameGcEmulator(g.installDir || "") : ""
+                            }
+
+                            function refresh() { gcPick.revision++ }
+
+                            Connections {
+                                target: detailsRoot.api
+                                function onGcEmulatorsChanged() { gcPick.refresh() }
+                            }
+
+                            readonly property var choices: {
+                                const list = detailsRoot.api ? detailsRoot.api.gcEmulators : []
+                                const named = function (e) { return e.brand + (e.version ? " " + e.version : "") }
+                                let fallback = ""
+                                for (let i = 0; i < list.length; ++i)
+                                    if (list[i].isDefault) fallback = named(list[i])
+                                const out = [{ id: "", label: fallback !== "" ? "Default (" + fallback + ")" : "Default" }]
+                                for (let i = 0; i < list.length; ++i)
+                                    out.push({ id: list[i].id, label: named(list[i]) })
+                                return out
+                            }
+
+                            Repeater {
+                                model: gcPick.choices
+                                delegate: Rectangle {
+                                    id: gcChip
+                                    required property var modelData
+                                    readonly property bool selected: gcPick.chosen === gcChip.modelData.id
+                                    width: gcChipText.implicitWidth + 32
+                                    height: 34; radius: 17
+                                    color: gcChip.selected ? Theme.accent
+                                         : (gcChipArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised)
+                                    border.color: gcChip.selected ? Theme.focusRing : Theme.borderControl
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Text {
+                                        id: gcChipText
+                                        anchors.centerIn: parent
+                                        text: gcChip.modelData.label
+                                        font.pixelSize: 13
+                                        color: gcChip.selected ? Theme.textInverse : Theme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: gcChipArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!detailsRoot.api) return
+                                            detailsRoot.api.setGameGcEmulator(pathBox.installDir,
+                                                                              gcChip.modelData.id)
+                                            gcPick.refresh()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: gcPick.visible && gcPick.choices.length <= 1
+                            text: "No GameCube emulator set up yet. Add Dolphin or RetroArch in "
+                                  + "Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Wii: Dolphin only, so nothing to pick -- just say when
+                        // there is none.
+                        Text {
+                            id: wiiHint
+                            visible: detailsRoot.isWiiGame && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.wiiEmulators.length === 0)
+                            text: "No Wii emulator set up yet. Add Dolphin in Settings, under Emulators."
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        // Wii U: Cemu only, the same way.
+                        Text {
+                            id: wiiuHint
+                            visible: detailsRoot.isWiiUGame && pathBox.inLibrary
+                                     && (!detailsRoot.api || detailsRoot.api.wiiuEmulators.length === 0)
+                            text: "No Wii U emulator set up yet. Add Cemu in Settings, under Emulators."
                             color: Theme.textMuted
                             font.pixelSize: 14
                         }
@@ -2016,23 +3984,10 @@ Popup {
             Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
-            // Squares off the bottom corners; only the top follows the popup.
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: parent.radius
-                color: parent.color
-            }
-
-            // The banner, blurred and tinted, as a translucent pane.
+            // The banner, tinted, behind the title.
             BannerGlass {
                 source: heroBanner.glassSource
                 radius: stickyHeader.radius
-            }
-
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: 1
-                color: Theme.borderQuiet
             }
 
             // Keeps clicks off the content underneath. Outside the Flickable,
@@ -2042,13 +3997,10 @@ Popup {
                 onWheel: (wheel) => bodyWheel.take(wheel)
             }
 
-            Text {
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
-                          leftMargin: 40; rightMargin: 40 + 44 + 20 }
-                text: detailsRoot.gameData ? detailsRoot.gameData.name : ""
-                color: Theme.textPrimary
-                font.pixelSize: 24; font.bold: true
-                elide: Text.ElideRight
+            StickyTitle {
+                anchors { fill: parent; leftMargin: 40; rightMargin: 40 + 44 + 20 }
+                name: detailsRoot.gameData ? detailsRoot.gameData.name : ""
+                logoSource: heroBanner.shownLogo
             }
         }
 

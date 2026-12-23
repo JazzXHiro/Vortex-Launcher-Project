@@ -32,11 +32,6 @@ from sklearn.metrics.pairwise import cosine_similarity
 W_SIMILARITY = 0.80
 W_QUALITY = 0.20
 
-# --- Rocchio ---------------------------------------------------------------
-# Higher than classical Rocchio's 0.15-0.25 because this negative set is
-# behavioural and precise, not pseudo-relevance-derived.
-BETA_NEGATIVE = 0.35
-
 # --- Mood blending ---------------------------------------------------------
 # Steady-state weight of the mood centroid against the play-history profile.
 #
@@ -812,9 +807,9 @@ def blend_weight(n_engaged_games):
     return 1.0 - span * (n_engaged_games / MOOD_COLD_START_GAMES)
 
 
-def build_profile(item_vectors, index_of, interest, disinterest,
+def build_profile(item_vectors, index_of, interest,
                   vectorizer=None, mood=None):
-    """Rocchio profile over the mood-conditioned history, then mood blending.
+    """Weighted sum of the mood-conditioned history, then mood blending.
 
     Returns (profile, taste_profile, mood_vec, effective_interest).
 
@@ -829,28 +824,15 @@ def build_profile(item_vectors, index_of, interest, disinterest,
     mood_vec = mood_vector(vectorizer, mood) if vectorizer is not None and mood is not None else None
 
     # Mood decides which of the user's games count, before any of them are
-    # summed. Only the positive term is conditioned: a game the user repeatedly
-    # bounced off is evidence against it in every mood, so filtering the
-    # negative set by mood would just discard true negatives.
+    # summed.
     effective = mood_relevance(item_vectors, index_of, interest, mood_vec)
 
-    positive = np.zeros(dim)
+    taste = np.zeros(dim)
     for game_id, weight in effective.items():
         row = index_of.get(game_id)
         if row is not None and weight > 0:
-            positive += weight * item_vectors[row]
-    positive = _l2(positive)
-
-    negative = np.zeros(dim)
-    for game_id, weight in disinterest.items():
-        row = index_of.get(game_id)
-        if row is not None and weight > 0:
-            negative += weight * item_vectors[row]
-    negative = _l2(negative)
-
-    # Non-negative Rocchio: clipping stops a disliked genre from
-    # *anti*-contributing, which would perversely inflate unrelated items.
-    taste = _l2(np.clip(positive - BETA_NEGATIVE * negative, 0.0, None))
+            taste += weight * item_vectors[row]
+    taste = _l2(taste)
 
     if mood_vec is None:
         return taste, taste, None, effective

@@ -168,6 +168,11 @@ private:
     WORD             m_prevButtons = 0;
     bool             m_leftTriggerHeld  = false;
     bool             m_rightTriggerHeld = false;
+    // Set while the launcher is in the background, and kept after focus comes
+    // back until the pad has been let go completely: whatever is still held
+    // then (A that confirmed the game's quit menu, a stick mid-push) was meant
+    // for the game, not for the launcher.
+    bool             m_awaitNeutral = true;
 #endif
 };
 
@@ -298,6 +303,27 @@ static bool triggerHeld(BYTE value, bool wasHeld) {
     return value >= (wasHeld ? kTriggerRelease : kTriggerPress);
 }
 
+// True only when the window Windows considers foreground belongs to this
+// process. Qt's focusWindow() alone is not enough: it can stay set after a
+// game (often fullscreen, often started through another launcher) takes the
+// screen, and then the pad drove the grid behind the game.
+static bool launcherIsForeground() {
+    if (!QGuiApplication::focusWindow()) return false;
+    HWND foreground = GetForegroundWindow();
+    if (!foreground) return false;  // mid-switch: nobody owns it, so not us
+    DWORD pid = 0;
+    GetWindowThreadProcessId(foreground, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+static bool padIsNeutral(const XINPUT_GAMEPAD &pad) {
+    return pad.wButtons == 0
+        && stickDirection(pad.sThumbLX, pad.sThumbLY, true).isEmpty()
+        && stickDirection(pad.sThumbRX, pad.sThumbRY, true).isEmpty()
+        && !triggerHeld(pad.bLeftTrigger, true)
+        && !triggerHeld(pad.bRightTrigger, true);
+}
+
 void ControllerSupport::poll() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
 
@@ -332,12 +358,20 @@ void ControllerSupport::poll() {
     // Ignore the pad while another application owns the screen. Launching a
     // game hands focus to it, and its own controller input must not also be
     // walking the launcher's grid behind it.
-    if (!QGuiApplication::focusWindow()) {
+    if (!launcherIsForeground()) {
         releaseAllInput();
+        m_awaitNeutral = true;
         return;
     }
 
     const XINPUT_GAMEPAD &pad = state.Gamepad;
+
+    // Back in front: ignore the pad until it has been fully released once.
+    if (m_awaitNeutral) {
+        if (!padIsNeutral(pad)) return;
+        m_awaitNeutral = false;
+        releaseAllInput();
+    }
 
     // Set by anything the user actually did this frame; the pointer gets out of
     // the way once, at the end, rather than on every individual emit.

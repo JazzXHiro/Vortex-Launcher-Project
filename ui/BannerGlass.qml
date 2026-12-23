@@ -3,17 +3,17 @@ import QtQuick
 import QtQuick.Effects
 import Vortex
 
-// The details pages' sticky title strip, frosted: the game's banner blurred
-// right down to colour and tinted with the panel, so the strip reads as a
-// translucent pane of the hero above rather than a flat bar. Fills its parent
-// and keeps to its shape -- rounded top corners, square bottom -- so it can be
-// laid straight over the strip's own fill, which shows until the art arrives.
+// The details pages' sticky title strip: the game's banner, unblurred, tinted
+// with the panel, so the strip reads as a slice of the hero above rather than
+// a flat bar. Fills its parent
+// and keeps to its shape -- rounded at every corner -- so it can be laid
+// straight over the strip's own fill, which shows until the art arrives.
 Item {
     id: glass
 
     // The art to frost; empty while the page is closed, so nothing is held.
     property string source: ""
-    // Matches the strip's own top corners.
+    // Matches the strip's own corners.
     property real radius: 20
     // How much of the panel colour is laid over the blurred art. Enough to
     // keep the title legible on a bright banner, little enough that the art's
@@ -22,21 +22,20 @@ Item {
 
     anchors.fill: parent
 
-    // Only lightly blurred, so some detail survives -- but still decoded well
-    // under full size: a 1920-wide banner at full resolution is megabytes for
-    // a strip 84 px tall.
+    // Shown sharp, so decoded at the strip's own width rather than below it,
+    // or the art would read soft once stretched across a wide window.
     Image {
         id: art
         anchors.fill: parent
         visible: false
         source: glass.source
-        sourceSize.width: 960
+        sourceSize.width: Math.max(960, Math.ceil(glass.width * Screen.devicePixelRatio))
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
     }
 
-    // The strip's shape: rounded on top, square at the foot.
+    // The strip's shape: rounded at every corner.
     Item {
         id: shape
         anchors.fill: parent
@@ -46,10 +45,6 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: glass.radius
-        }
-        Rectangle {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: glass.radius
         }
     }
 
@@ -62,12 +57,7 @@ Item {
         MultiEffect {
             anchors.fill: parent
             source: art
-            blurEnabled: true
-            blur: 0.5
-            blurMax: 32
             saturation: 0.15
-            // Unpadded, so the blur clamps at the strip's edges instead of
-            // fading them out to transparent.
             autoPaddingEnabled: false
             maskEnabled: true
             maskSource: shape
@@ -77,19 +67,11 @@ Item {
             maskSpreadAtMin: 1.0
         }
 
-        // The panel tint over it, in the same shape: one rounded rectangle run
-        // past the foot and clipped there, so its bottom corners are cut off
-        // square without a second, overlapping layer doubling the tint.
-        Item {
+        // The panel tint over it, in the same shape.
+        Rectangle {
             anchors.fill: parent
-            clip: true
-
-            Rectangle {
-                width: parent.width
-                height: parent.height + glass.radius
-                radius: glass.radius
-                color: Qt.alpha(Theme.bgPanel, glass.tint)
-            }
+            radius: glass.radius
+            color: Qt.alpha(Theme.bgPanel, glass.tint)
         }
     }
 }

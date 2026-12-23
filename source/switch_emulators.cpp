@@ -48,36 +48,12 @@ const Brand kBrands[] = {
 const wchar_t *const kCliStems[] = {L"eden-cli", L"yuzu-cmd", L"suyu-cmd", L"sudachi-cmd",
                                     L"citron-cmd", L"torzu-cmd"};
 
-std::wstring lower(std::wstring s) {
-  std::transform(s.begin(), s.end(), s.begin(), ::towlower);
-  return s;
-}
-
-std::string lower_ascii(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
-
-std::string upper_ascii(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-  return s;
-}
-
-std::wstring widen(const std::string &utf8) {
-  if (utf8.empty())
-    return {};
-#ifdef _WIN32
-  const int len = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
-                                      nullptr, 0);
-  std::wstring out(static_cast<size_t>(len), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), len);
-  return out;
-#else
-  return std::wstring(utf8.begin(), utf8.end());
-#endif
-}
+using emu::lower;
+using emu::lower_ascii;
+using emu::roaming_app_data;
+using emu::upper_ascii;
+using emu::version_from_path;
+using emu::widen;
 
 const Brand *brand_of_stem(const std::wstring &stemLower) {
   for (const Brand &b : kBrands)
@@ -86,141 +62,13 @@ const Brand *brand_of_stem(const std::wstring &stemLower) {
   return nullptr;
 }
 
-fs::path roaming_app_data() {
-#ifdef _WIN32
-  if (const wchar_t *dir = _wgetenv(L"APPDATA"))
-    return fs::path(dir);
-#endif
-  return {};
-}
 
-// The version an install's folder is named for: "Eden-Windows-v0.2.1-amd64"
-// -> "0.2.1", "ryujinx-1.3.3-win_x64\publish" -> "1.3.3". The exe's own
-// version resource is not used: emulator builds leave it at 0.0.0.0.
-std::string version_from_path(const fs::path &exe) {
-  static const std::regex pattern(R"((?:^|[^0-9a-z])v?(\d+(?:\.\d+)+)(-rc\d+)?)",
-                                  std::regex::icase);
-  fs::path dir = exe.parent_path();
-  for (int level = 0; level < 3 && !dir.empty(); ++level) {
-    const std::string name = lower_ascii(dir.filename().u8string());
-    std::smatch m;
-    if (std::regex_search(name, m, pattern))
-      return m[1].str() + m[2].str();
-    const fs::path up = dir.parent_path();
-    if (up == dir)
-      break;
-    dir = up;
-  }
-  return {};
-}
 
-std::vector<long long> version_numbers(const std::string &v, long long *rc) {
-  std::vector<long long> parts;
-  *rc = -1;
-  const size_t rcAt = v.find("-rc");
-  const std::string main = v.substr(0, rcAt);
-  std::stringstream in(main);
-  std::string part;
-  while (std::getline(in, part, '.')) {
-    try {
-      parts.push_back(std::stoll(part));
-    } catch (...) {
-      parts.push_back(0);
-    }
-  }
-  if (rcAt != std::string::npos) {
-    try {
-      *rc = std::stoll(v.substr(rcAt + 3));
-    } catch (...) {
-      *rc = 0;
-    }
-  }
-  return parts;
-}
-
-fs::file_time_type modified(const fs::path &p) {
-  std::error_code ec;
-  const auto t = fs::last_write_time(p, ec);
-  return ec ? fs::file_time_type{} : t;
-}
-
-// Qt writes an ini value with "quotes" when it holds a comma, and anything
-// outside ASCII as \xNNNN.
-std::string qt_ini_value(std::string v) {
-  if (v.size() >= 2 && v.front() == '"' && v.back() == '"')
-    v = v.substr(1, v.size() - 2);
-  std::wstring out;
-  const std::wstring w = widen(v);
-  for (size_t i = 0; i < w.size(); ++i) {
-    if (w[i] == L'\\' && i + 1 < w.size()) {
-      const wchar_t next = w[i + 1];
-      if (next == L'x') {
-        size_t j = i + 2;
-        unsigned value = 0;
-        int digits = 0;
-        while (j < w.size() && digits < 4 && std::iswxdigit(w[j])) {
-          const wchar_t c = static_cast<wchar_t>(std::towlower(w[j]));
-          value = value * 16 + static_cast<unsigned>(c <= L'9' ? c - L'0' : c - L'a' + 10);
-          ++j;
-          ++digits;
-        }
-        if (digits > 0) {
-          out.push_back(static_cast<wchar_t>(value));
-          i = j - 1;
-          continue;
-        }
-      }
-      out.push_back(next);
-      ++i;
-      continue;
-    }
-    out.push_back(w[i]);
-  }
-  return fs::path(out).u8string();
-}
-
-void add_dir(std::vector<SwitchRomDir> &dirs, const fs::path &path, bool deep,
-             const std::string &from) {
-  if (path.empty())
-    return;
-  const fs::path tidy = fs::path(path).make_preferred();
-  const std::wstring key = lower(tidy.wstring());
-  for (SwitchRomDir &d : dirs)
-    if (lower(d.path.wstring()) == key) {
-      d.deep = d.deep || deep;
-      return;
-    }
-  dirs.push_back({tidy, deep, from});
-}
-
-// Paths\gamedirs\N\path and \deep_scan, from a yuzu-family qt-config.ini.
+// Paths\gamedirs from a yuzu-family qt-config.ini. SDMC, UserNAND and SysNAND
+// are the emulator's own storage, not folders.
 void read_qt_config(const fs::path &ini, const std::string &from,
                     std::vector<SwitchRomDir> &dirs) {
-  std::ifstream file(ini);
-  if (!file)
-    return;
-  static const std::regex key(R"(^Paths\\gamedirs\\(\d+)\\(path|deep_scan)=(.*)$)");
-  std::map<int, std::pair<std::string, bool>> found;
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.empty() && line.back() == '\r')
-      line.pop_back();
-    std::smatch m;
-    if (!std::regex_match(line, m, key))
-      continue;
-    const int index = std::atoi(m[1].str().c_str());
-    if (m[2] == "path")
-      found[index].first = qt_ini_value(m[3].str());
-    else
-      found[index].second = m[3] == "true";
-  }
-  for (const auto &entry : found) {
-    const std::string &path = entry.second.first;
-    // The emulator's own storage, not a folder.
-    if (path.empty() || path == "SDMC" || path == "UserNAND" || path == "SysNAND")
-      continue;
-    add_dir(dirs, fs::u8path(path), entry.second.second, from);
-  }
+  emu::read_qt_game_dirs(ini, from, {"SDMC", "UserNAND", "SysNAND"}, dirs);
 }
 
 // "game_dirs": [ ... ] from Ryujinx's Config.json. Ryujinx always looks in
@@ -245,7 +93,7 @@ void read_ryujinx_config(const fs::path &json, const std::string &from,
       break;
     if (c == '"') {
       const std::string dir = json_read_string(text, pos);
-      add_dir(dirs, fs::u8path(dir), true, from);
+      emu::add_rom_dir(dirs, fs::u8path(dir), true, from);
     }
   }
 }
@@ -299,82 +147,6 @@ std::string title_id_from_pfs0(const fs::path &rom) {
   return {};
 }
 
-// For matching titles: lowercase words, accents folded to their letter, so
-// "Pokémon™ Legends: Arceus" and "Pokemon Legends Arceus" read alike.
-std::vector<std::wstring> title_words(const std::wstring &text) {
-  std::vector<std::wstring> words;
-  std::wstring word;
-  const auto flush = [&]() {
-    if (!word.empty())
-      words.push_back(word);
-    word.clear();
-  };
-  for (wchar_t c : text) {
-    c = static_cast<wchar_t>(std::towlower(c));
-    if (c == L'\'' || c == 0x2019)  // "Assassin's" is one word
-      continue;
-    const wchar_t *folded = nullptr;
-    switch (c) {
-    case 0xe0: case 0xe1: case 0xe2: case 0xe3: case 0xe4: case 0xe5: folded = L"a"; break;
-    case 0xe7: folded = L"c"; break;
-    case 0xe8: case 0xe9: case 0xea: case 0xeb: folded = L"e"; break;
-    case 0xec: case 0xed: case 0xee: case 0xef: folded = L"i"; break;
-    case 0xf1: folded = L"n"; break;
-    case 0xf2: case 0xf3: case 0xf4: case 0xf5: case 0xf6: case 0xf8: folded = L"o"; break;
-    case 0xf9: case 0xfa: case 0xfb: case 0xfc: folded = L"u"; break;
-    case 0xfd: case 0xff: folded = L"y"; break;
-    case 0xdf: folded = L"ss"; break;
-    default: break;
-    }
-    if (folded)
-      word += folded;
-    else if (std::iswalnum(c))
-      word.push_back(c);
-    else
-      flush();
-  }
-  flush();
-  // "(64-bit)" after the title in every yuzu-family window.
-  std::vector<std::wstring> kept;
-  for (size_t i = 0; i < words.size(); ++i) {
-    if (i + 1 < words.size() && (words[i] == L"64" || words[i] == L"32") &&
-        words[i + 1] == L"bit") {
-      ++i;
-      continue;
-    }
-    kept.push_back(words[i]);
-  }
-  return kept;
-}
-
-std::vector<std::wstring> split_on(const std::wstring &s, const std::wstring &sep) {
-  std::vector<std::wstring> parts;
-  size_t start = 0;
-  for (;;) {
-    const size_t at = s.find(sep, start);
-    parts.push_back(s.substr(start, at == std::wstring::npos ? at : at - start));
-    if (at == std::wstring::npos)
-      break;
-    start = at + sep.size();
-  }
-  return parts;
-}
-
-size_t letters(const std::vector<std::wstring> &words) {
-  size_t n = 0;
-  for (const std::wstring &w : words)
-    n += w.size();
-  return n;
-}
-
-bool contains_run(const std::vector<std::wstring> &hay, const std::vector<std::wstring> &needle) {
-  if (needle.empty() || needle.size() > hay.size())
-    return false;
-  for (size_t i = 0; i + needle.size() <= hay.size(); ++i)
-    if (std::equal(needle.begin(), needle.end(), hay.begin() + static_cast<std::ptrdiff_t>(i)))
-      return true;
-  return false;
-}
 
 } // namespace
 
@@ -465,48 +237,25 @@ bool identify_switch_emulator(const fs::path &exe, SwitchEmulator &out) {
 }
 
 int compare_switch_versions(const std::string &a, const std::string &b) {
-  if (a.empty() || b.empty())
-    return a.empty() == b.empty() ? 0 : (a.empty() ? -1 : 1);
-  long long rcA = -1, rcB = -1;
-  const std::vector<long long> va = version_numbers(a, &rcA);
-  const std::vector<long long> vb = version_numbers(b, &rcB);
-  for (size_t i = 0; i < std::max(va.size(), vb.size()); ++i) {
-    const long long x = i < va.size() ? va[i] : 0;
-    const long long y = i < vb.size() ? vb[i] : 0;
-    if (x != y)
-      return x < y ? -1 : 1;
-  }
-  if (rcA == rcB)
-    return 0;
-  if (rcA < 0)
-    return 1;  // a is the release
-  if (rcB < 0)
-    return -1;
-  return rcA < rcB ? -1 : 1;
+  return emu::compare_emulator_versions(a, b);
 }
 
 std::vector<SwitchEmulator> scan_for_switch_emulators(const fs::path &root) {
   std::map<std::string, SwitchEmulator> best;
-  std::error_code ec;
-  fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
-  const fs::recursive_directory_iterator end;
-  while (!ec && it != end) {
-    if (it.depth() >= 4)
-      it.disable_recursion_pending();
-    std::error_code fileEc;
+  emu::walk_files(root, 4, [&](const fs::path &path) {
     SwitchEmulator found;
-    if (it->is_regular_file(fileEc) && identify_switch_emulator(it->path(), found)) {
-      const auto have = best.find(found.id);
-      bool better = have == best.end();
-      if (!better) {
-        const int cmp = compare_switch_versions(found.version, have->second.version);
-        better = cmp > 0 || (cmp == 0 && modified(found.exe) > modified(have->second.exe));
-      }
-      if (better)
-        best[found.id] = found;
+    if (!identify_switch_emulator(path, found))
+      return;
+    const auto have = best.find(found.id);
+    bool better = have == best.end();
+    if (!better) {
+      const int cmp = compare_switch_versions(found.version, have->second.version);
+      better = cmp > 0 ||
+               (cmp == 0 && emu::modified(found.exe) > emu::modified(have->second.exe));
     }
-    it.increment(ec);
-  }
+    if (better)
+      best[found.id] = found;
+  });
   std::vector<SwitchEmulator> out;
   for (auto &entry : best)
     out.push_back(std::move(entry.second));
@@ -571,43 +320,12 @@ std::string switch_title_id_of(const fs::path &rom) {
 }
 
 std::string switch_clean_name(const std::string &fileStem) {
-  std::string out;
-  int depth = 0;
-  for (char c : fileStem) {
-    if (c == '[' || c == '(' || c == '{') {
-      ++depth;
-      out.push_back(' ');
-      continue;
-    }
-    if ((c == ']' || c == ')' || c == '}') && depth > 0) {
-      --depth;
-      continue;
-    }
-    if (depth > 0)
-      continue;
-    out.push_back(c == '_' ? ' ' : c);
-  }
-  // Words, with a trailing version ("v0", "v1.0.2") dropped.
-  std::vector<std::string> words;
-  std::stringstream in(out);
-  std::string word;
-  while (in >> word)
-    words.push_back(word);
-  static const std::regex version(R"(^[vV]\d+(\.\d+)*$)");
-  while (!words.empty() && std::regex_match(words.back(), version))
-    words.pop_back();
-  std::string joined;
-  for (const std::string &w : words)
-    joined += (joined.empty() ? "" : " ") + w;
-  while (!joined.empty() && (joined.back() == '-' || joined.back() == '.' || joined.back() == ' '))
-    joined.pop_back();
-  return joined.empty() ? fileStem : joined;
+  return emu::rom_clean_name(fileStem);
 }
 
 namespace {
 
-// Ten years: anything above is a corrupt record, not play.
-constexpr long long kMaxPlaySeconds = 10LL * 365 * 24 * 3600;
+using emu::kMaxPlaySeconds;
 
 void read_yuzu_playtime(const fs::path &dataDir, std::map<std::string, long long> &out) {
   std::error_code ec;
@@ -615,21 +333,7 @@ void read_yuzu_playtime(const fs::path &dataDir, std::map<std::string, long long
        it.increment(ec)) {
     if (lower(it->path().extension().wstring()) != L".bin")
       continue;
-    std::ifstream file(it->path(), std::ios::binary);
-    unsigned char record[16];
-    while (file.read(reinterpret_cast<char *>(record), sizeof(record))) {
-      unsigned long long titleId = 0, seconds = 0;
-      for (int i = 7; i >= 0; --i) {
-        titleId = (titleId << 8) | record[i];
-        seconds = (seconds << 8) | record[8 + i];
-      }
-      if (titleId == 0 || seconds == 0 || seconds > static_cast<unsigned long long>(kMaxPlaySeconds))
-        continue;
-      char hex[17];
-      std::snprintf(hex, sizeof(hex), "%016llX", titleId);
-      long long &best = out[hex];
-      best = std::max(best, static_cast<long long>(seconds));
-    }
+    emu::read_playtime_records(it->path(), out);
   }
 }
 
@@ -737,30 +441,7 @@ std::vector<SwitchRom> collect_switch_roms(const SwitchSettings &settings) {
     rom.name = switch_clean_name(p.stem().u8string());
     roms.push_back(std::move(rom));
   };
-  for (const SwitchRomDir &dir : switch_rom_dirs(settings)) {
-    std::error_code ec;
-    if (!fs::is_directory(dir.path, ec))
-      continue;
-    if (dir.deep) {
-      fs::recursive_directory_iterator it(dir.path, fs::directory_options::skip_permission_denied,
-                                          ec);
-      const fs::recursive_directory_iterator end;
-      while (!ec && it != end) {
-        if (it.depth() >= 6)
-          it.disable_recursion_pending();
-        std::error_code fileEc;
-        if (it->is_regular_file(fileEc))
-          consider(it->path());
-        it.increment(ec);
-      }
-    } else {
-      for (fs::directory_iterator it(dir.path, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code fileEc;
-        if (it->is_regular_file(fileEc))
-          consider(it->path());
-      }
-    }
-  }
+  emu::for_each_rom_file(switch_rom_dirs(settings), consider);
   std::sort(roms.begin(), roms.end(),
             [](const SwitchRom &a, const SwitchRom &b) { return a.name < b.name; });
   return roms;
@@ -777,44 +458,7 @@ std::wstring switch_launch_args(const SwitchEmulator &emulator, const fs::path &
 
 int switch_title_score(const std::vector<std::wstring> &windowTitles,
                        const SwitchGameRef &game) {
-  const std::wstring titleId = widen(game.titleId);
-  std::vector<std::vector<std::wstring>> names;
-  for (const std::string &name : game.names) {
-    std::vector<std::wstring> words = title_words(widen(name));
-    if (!words.empty() &&
-        std::find(names.begin(), names.end(), words) == names.end())
-      names.push_back(std::move(words));
-  }
-
-  int best = 0;
-  for (const std::wstring &title : windowTitles) {
-    // Ryujinx puts the title id in its window title.
-    if (!titleId.empty()) {
-      std::wstring upper = title;
-      std::transform(upper.begin(), upper.end(), upper.begin(), ::towupper);
-      if (upper.find(titleId) != std::wstring::npos)
-        return 1000;
-    }
-    // "Eden | v0.2.1 | <game> (64-bit) | 1.1.1 | Vulkan | NVIDIA" and
-    // "Ryujinx 1.3.3 - <game> v1.0.0 (<title id>) (64-bit)". The first part is
-    // the emulator itself, there with or without a game.
-    std::vector<std::wstring> parts = split_on(title, L" | ");
-    if (parts.size() < 2)
-      parts = split_on(title, L" - ");
-    for (size_t i = 1; i < parts.size(); ++i) {
-      const std::vector<std::wstring> words = title_words(parts[i]);
-      if (words.empty())
-        continue;
-      for (const std::vector<std::wstring> &name : names) {
-        const int length = static_cast<int>(letters(name));
-        if (words == name)
-          best = std::max(best, 500 + length);
-        else if (length >= 4 && contains_run(words, name))
-          best = std::max(best, 100 + length);
-      }
-    }
-  }
-  return best;
+  return emu::emulator_title_score(windowTitles, game.titleId, game.names);
 }
 
 namespace {

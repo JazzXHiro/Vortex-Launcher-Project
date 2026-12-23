@@ -189,7 +189,8 @@ Write-Note ("Legendary: " + ((Get-FileHash -Algorithm SHA256 $stageLegendary).Ha
 # ---------------------------------------------------------------------------
 $ArtifactDirs = @(
     'CMakeFiles', '.cmake', '.qt', '.rcc', 'meta_types', 'qmltypes',
-    'Testing', 'VortexLauncher_autogen', 'VortexCLI_autogen', 'qmltooling'
+    'Testing', 'VortexLauncher_autogen', 'VortexCLI_autogen', 'VortexTray_autogen',
+    'vortex_chd_autogen', 'qmltooling'
 )
 $ArtifactFiles = @(
     '*.pdb', '*.ilk', '*.exp', '*.lib', '*.obj', '*.lnk',
@@ -208,8 +209,10 @@ $ArtifactFiles = @(
 # pre-populated with games they do not own.
 # cover_http_cache holds the cover art the details and Browse pages fetched.
 # logs holds Legendary's raw output per Epic install, naming the developer's
-# games and folders.
-$PersonalDirs  = @('Images', 'CandidateImages', 'cover_http_cache', 'logs')
+# games and folders. cover_thumbs is the library's covers, and the *_roms
+# folders hold copies of the developer's ROMs made for some emulators.
+$PersonalDirs  = @('Images', 'CandidateImages', 'cover_http_cache', 'cover_thumbs', 'logs',
+                   'atari7800_roms', 'atarijaguar_roms', 'genesis_roms')
 $PersonalFiles = @(
     'installed_games.txt', 'wishlist.json', 'favorite_snapshots.json',
     # The played-games ledger: every game the developer has ever launched,
@@ -234,7 +237,12 @@ $PersonalFiles = @(
     'unassigned_sessions.txt',
     # The developer's Steam account: games they own, games shared to them by
     # family, and the artwork looked up for both.
-    'steam_owned_cache.json', 'owned_steam_art.json', 'steam_family_cache.json',
+    # The caches are per account, with the Steam id in the name.
+    'steam_owned_cache*.json', 'owned_steam_art.json', 'steam_family_cache*.json',
+    # The emulators set up for each platform, and the ROM folders.
+    '*_emulator.txt', '*_emulators.txt', 'mednafen_fullscreen.cfg',
+    # Games marked finished, and playtime set by hand.
+    'finished_games.json', 'playtime_edits.txt',
     # The developer's Epic account: the games it owns.
     'epic_owned_cache.json',
     # Store pages fetched for the details page, for games in this library.
@@ -504,6 +512,22 @@ if (Test-Path $readmeSource) {
     Write-Note 'copied       README.md'
 }
 
+# libchdr and the decoders it bundles are linked into the exes (PSP serials
+# from .chd and .cso images); their BSD notices travel with the binaries.
+# (The miniz bundled there is under the Unlicense and needs none.)
+$chdRoot = Join-Path $RepoRoot 'third_party\libchdr'
+$licenseDir = Join-Path $StageDir 'licenses\libchdr'
+New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+foreach ($pair in @(
+        @('LICENSE.txt',                      'libchdr.txt'),
+        @('deps\zstd-1.6.0\LICENSE',          'zstd.txt'),
+        @('deps\lzma-26.02\LICENSE',          'lzma.txt'))) {
+    $src = Join-Path $chdRoot $pair[0]
+    if (-not (Test-Path $src)) { throw "third_party\libchdr\$($pair[0]) is missing: the package must carry its license." }
+    Copy-Item $src (Join-Path $licenseDir $pair[1]) -Force
+}
+Write-Note 'copied       licenses\libchdr'
+
 $envExample = Join-Path $StageDir 'analytics\.env.example'
 if (-not (Test-Path $envExample)) {
     throw "analytics\.env.example is missing from the payload. The first-run wizard writes .env from it, so the package is unusable without it."
@@ -526,6 +550,14 @@ $leaks = @(Get-ChildItem -Path $StageDir -Recurse -File -Force -ErrorAction Sile
         # .pkl anywhere except inside the bundled interpreter, where joblib and
         # sklearn legitimately ship sample data.
         ($_.Extension -eq '.pkl' -and $_.FullName -notlike "$PythonDir*")
+    })
+
+# Every data file the launcher writes lands beside the exe, so one added to the
+# app but not to $PersonalFiles would ship. Only the blank template belongs here.
+$leaks += @(Get-ChildItem -Path $StageDir -File -Force |
+    Where-Object {
+        @('.txt', '.json', '.log', '.cfg', '.tmp') -contains $_.Extension -and
+        $_.Name -ne 'local_game_dirs.txt'
     })
 
 if ($leaks.Count -gt 0) {

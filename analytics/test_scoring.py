@@ -64,8 +64,8 @@ def test_quality_handles_missing_counts():
 def test_session_bands():
     print("\n-- session quality bands --")
     ok = True
-    ok &= check(classify_session(6) == "abort", "6s launch-and-quit is an abort")
-    ok &= check(classify_session(88) == "abort", "88s is still an abort")
+    ok &= check(classify_session(6) == "neutral", "6s launch-and-quit is neutral")
+    ok &= check(classify_session(88) == "neutral", "88s is neutral")
     ok &= check(classify_session(300) == "neutral", "5min is ambiguous")
     ok &= check(classify_session(3600) == "engaged", "1h is real play")
     return ok
@@ -84,23 +84,80 @@ def test_duration_weight_is_stable():
     return ok
 
 
-def test_favorite_clears_abort_penalty():
-    print("\n-- favouriting overrules the abort heuristic --")
+def _owned_frame(rows):
+    """A games frame from (id, name, source, installed, genres)."""
+    import pandas as pd
+    return pd.DataFrame([
+        {"game_id": gid, "source": source, "name": name,
+         "canonical_name": name.lower().replace(" ", ""), "genres": genres,
+         "tags": genres, "themes": [], "game_modes": [], "keywords": [],
+         "developer": name, "rating": 80.0, "total_rating_count": 500,
+         "game_length": 0, "installed": installed, "steam_appid": 0,
+         "released_at": None, "cover_url": "", "external_id": gid}
+        for gid, name, source, installed, genres in rows])
+
+
+def _sessions_frame(rows):
+    import pandas as pd
+    return pd.DataFrame(rows, columns=["game_id", "duration_seconds", "ended_at"])
+
+
+def test_short_sessions_change_nothing():
+    print("\n-- short sessions are neither interest nor dislike --")
     from datetime import datetime
-    sessions = [
-        {"game_id": "g1", "duration_seconds": 30, "ended_at": datetime(2026, 5, 1)},
-        {"game_id": "g1", "duration_seconds": 20, "ended_at": datetime(2026, 5, 2)},
-        {"game_id": "g2", "duration_seconds": 7200, "ended_at": datetime(2026, 5, 2)},
-    ]
-    _, disinterest, _ = build_interest(sessions, favorites=set())
-    ok = check("g1" in disinterest, "two instant-quits mark a game as disinterest")
+    from recommend import build_recommendations
+    ok = True
 
-    _, disinterest, _ = build_interest(sessions, favorites={"g1"})
-    ok &= check("g1" not in disinterest, "favouriting removes it (the only user override)")
+    real = [{"game_id": "played", "duration_seconds": 7200, "ended_at": datetime(2026, 5, 2)}]
+    short = [{"game_id": gid, "duration_seconds": seconds, "ended_at": datetime(2026, 5, 1)}
+             for gid in ("pc", "rom", "played")
+             for seconds in (5, 30, 119, 121, 599)]
 
-    single = [{"game_id": "g3", "duration_seconds": 6, "ended_at": datetime(2026, 5, 1)}]
-    _, disinterest, _ = build_interest(single, favorites=set())
-    ok &= check("g3" not in disinterest, "a single crash does not condemn a game")
+    before, _ = build_interest(real, favorites={"hearted"})
+    after, stats = build_interest(real + short, favorites={"hearted"})
+    ok &= check(after == before, "fifteen short sessions leave every weight unchanged")
+    ok &= check(stats["engaged_ids"] == {"played"}, "and mark nothing as played")
+    ok &= check(stats["neutral_sessions"] == 15, "they are only counted")
+
+    games = _owned_frame([
+        ("played", "Played", "Local", True, ["Shooter"]),
+        ("pc", "PC Game", "Steam", True, ["Shooter", "Platform"]),
+        ("rom", "ROM Game", "GBA", True, ["Shooter", "Puzzle"]),
+    ])
+
+    def rank(records):
+        frame = _sessions_frame([(r["game_id"], r["duration_seconds"], r["ended_at"])
+                                 for r in records])
+        items, _ = build_recommendations(games, frame, set(), scoring.NEUTRAL_MOOD,
+                                         explore=False)
+        return [(i["name"], i["score"]) for i in items]
+
+    ok &= check(rank(real + short) == rank(real), "the ranking does not move")
+    ok &= check({name for name, _ in rank(real + short)} == {"PC Game", "ROM Game"},
+                "a game opened and quit repeatedly can still be recommended")
+    return ok
+
+
+def test_library_takes_every_owned_source():
+    print("\n-- the library section takes every owned source --")
+    from datetime import datetime
+    from recommend import build_recommendations
+    games = _owned_frame([
+        ("played", "Played", "Local", True, ["Shooter"]),
+        ("steam", "Steam Game", "Steam", True, ["Shooter"]),
+        ("ps4", "PS4 Game", "PS4", True, ["Shooter"]),
+        ("new", "Future Console Game", "Some New Console", True, ["Shooter"]),
+        ("gone", "Deleted ROM", "NES", False, ["Shooter"]),
+        ("cat", "Catalog Game", "IGDB_Catalog", False, ["Shooter"]),
+    ])
+    sessions = _sessions_frame([("played", 7200, datetime(2026, 5, 2))])
+    items, _ = build_recommendations(games, sessions, set(), scoring.NEUTRAL_MOOD,
+                                     explore=False)
+    library = {i["name"] for i in items if i["section"] == "library"}
+    ok = check(library == {"Steam Game", "PS4 Game", "Future Console Game"},
+               f"stores and emulated consoles alike, got {sorted(library)}")
+    ok &= check("Catalog Game" in {i["name"] for i in items if i["section"] == "discover"},
+                "a catalog row stays in Discover")
     return ok
 
 
@@ -189,7 +246,7 @@ def test_build_profile_contract():
     ok = True
     interest = {"comp": 0.2, "imm": 0.9}
 
-    result = scoring.build_profile(item_vectors, index_of, interest, {},
+    result = scoring.build_profile(item_vectors, index_of, interest,
                                    vectorizer, scoring.NEUTRAL_MOOD)
     ok &= check(len(result) == 4, "returns (profile, taste, mood_vec, effective_interest)")
 
@@ -199,7 +256,7 @@ def test_build_profile_contract():
     ok &= check(np.allclose(profile, taste), "Neutral's profile is the unblended taste profile")
 
     _, _, comp_mood_vec, comp_effective = scoring.build_profile(
-        item_vectors, index_of, interest, {}, vectorizer, 1)
+        item_vectors, index_of, interest, vectorizer, 1)
     ok &= check(comp_mood_vec is not None, "Competitive has a mood vector")
     ok &= check(set(comp_effective) < set(interest),
                 "Competitive's profile is built from a strict subset of the history")
@@ -279,7 +336,7 @@ def test_hearted_is_not_played():
     sessions = [
         {"game_id": "played", "duration_seconds": 7200, "ended_at": datetime(2026, 5, 2)},
     ]
-    interest, _, stats = build_interest(sessions, favorites={"hearted"})
+    interest, stats = build_interest(sessions, favorites={"hearted"})
 
     ok &= check("hearted" in interest, "a heart alone still enters the profile")
     ok &= check(stats["engaged_ids"] == {"played"},
@@ -481,6 +538,106 @@ def test_competitive_needs_multiplayer():
         if "Solo Shooter" not in {i["name"] for i in picks}:
             leaked.append(mood)
     ok &= check(not leaked, f"no other mood applies the filter (offenders: {leaked})")
+    return ok
+
+
+def test_ai_slop_filter():
+    print("\n-- AI slop filter --")
+    import sqlite3
+    import pandas as pd
+    from recommend import build_recommendations, make_slop_check
+    ok = True
+
+    def row(name, gid, rating=60.0, source="IGDB_Catalog", appid=0, ai_keywords=None):
+        return {"game_id": gid, "source": source, "name": name,
+                "canonical_name": name.lower().replace(" ", ""),
+                "genres": ["Puzzle"], "tags": ["Puzzle"], "themes": [],
+                "game_modes": ["Single player"], "keywords": ["tile matching"],
+                "developer": name, "rating": rating, "total_rating_count": 500,
+                "game_length": 0, "installed": source != "IGDB_Catalog",
+                "steam_appid": appid, "released_at": None, "cover_url": "",
+                "external_id": gid, "ai_keywords": ai_keywords}
+
+    rows = [row(f"Padding Puzzler {i}", f"{i:08d}-0000-0000-0000-000000000000")
+            for i in range(30)]
+    rows += [row(f"Owned Puzzler {i}", f"{i:08d}-1111-0000-0000-000000000000",
+                 source="Local") for i in range(25)]
+    # Rated far above the padding so each takes a top slot on merit: anything
+    # missing from the output was removed by the filter, not by ranking.
+    rows += [row("Known Slop", "a1", rating=99.0, appid=11),
+             row("Late Slop", "a2", rating=98.0, appid=12),
+             row("Clean Hit", "a3", rating=97.0, appid=13),
+             row("Owned Slop", "a4", rating=99.0, source="Local", appid=14)]
+    games = pd.DataFrame(rows)
+    sessions = pd.DataFrame(columns=["game_id", "duration_seconds", "ended_at",
+                                     "started_at", "session_id", "user_id"])
+    index = {n: i for i, n in enumerate(games["name"])}
+    known = {index["Known Slop"], index["Owned Slop"]}
+    late = {index["Late Slop"]}
+    verified = []
+
+    # Known Slop is in the cache; Late Slop is found only when a pick is
+    # verified -- the lazy path that fetches a Steam page.
+    def fake(rows, verify=False):
+        if verify:
+            verified.extend(rows)
+        return {r for r in rows if r in known or (verify and r in late)}
+
+    def names(**kw):
+        items, _ = build_recommendations(games, sessions, set(), scoring.NEUTRAL_MOOD,
+                                         explore=False, **kw)
+        return {i["name"] for i in items}
+
+    unfiltered = names()
+    ok &= check({"Known Slop", "Late Slop", "Clean Hit", "Owned Slop"} <= unfiltered,
+                "with the filter off every test game is recommended")
+    filtered = names(slop_check=fake)
+    ok &= check(not ({"Known Slop", "Late Slop", "Owned Slop"} & filtered),
+                "cached, lazily verified and library slop are all dropped")
+    ok &= check("Clean Hit" in filtered, "a clean game is still recommended")
+    ok &= check(bool(verified), "the picks were verified before being shown")
+    ok &= check(len(filtered) == len(unfiltered),
+                "the sections refill from the pool instead of shrinking")
+
+    # make_slop_check over a seeded cache: no network, budget 0.
+    conn = sqlite3.connect(":memory:")
+    conn.execute("""CREATE TABLE ai_disclosure (steam_appid INTEGER PRIMARY KEY,
+                    disclosure TEXT NOT NULL, checked_at TEXT NOT NULL)""")
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    conn.executemany("INSERT INTO ai_disclosure VALUES (?, ?, ?)",
+                     [(11, "AI was used for voice acting.", stamp),
+                      (13, "AI was used only to translate the store page.", stamp)])
+    marked = row("Marked Game", "a5", appid=0)
+    tagged = row("Tagged Game", "a6", ai_keywords=["ai-generated artwork"])
+    frame = pd.DataFrame(rows + [marked, tagged])
+    check_fn = make_slop_check(frame, conn, ({marked["external_id"]}, set()), budget=0)
+    at = {n: i for i, n in enumerate(frame["name"])}
+    bad = check_fn(range(len(frame)), verify=True)
+    ok &= check(at["Known Slop"] in bad, "a cached slop disclosure marks its game")
+    ok &= check(at["Clean Hit"] not in bad, "a translation-only disclosure does not")
+    ok &= check(at["Marked Game"] in bad, "a user mark (by IGDB id) marks its game")
+    ok &= check(at["Tagged Game"] in bad, "an IGDB ai-generated keyword marks its game")
+    ok &= check(at["Late Slop"] not in bad, "an unchecked game with no budget is shown")
+    by_name = make_slop_check(frame, conn, (set(), {"markedgame"}), budget=0)
+    ok &= check(at["Marked Game"] in by_name([at["Marked Game"]]),
+                "a user mark also matches by canonical name")
+
+    # Unblocked from the Settings list: by Steam id and by IGDB id.
+    known_appid = int(frame["steam_appid"][at["Known Slop"]])
+    tagged_igdb = str(frame["external_id"][at["Tagged Game"]])
+    allowing = make_slop_check(frame, conn, ({marked["external_id"]}, set()), budget=0,
+                               allowed=({known_appid}, {tagged_igdb}))
+    bad = allowing(range(len(frame)), verify=True)
+    ok &= check(at["Known Slop"] not in bad, "an unblocked Steam id is shown again")
+    ok &= check(at["Tagged Game"] not in bad, "an unblocked IGDB id is shown again")
+    ok &= check(at["Marked Game"] in bad, "unblocking others leaves a mark alone")
+    from recommend import parse_ai_slop_allowed
+    ok &= check(parse_ai_slop_allowed(['--ai-slop-allowed=[{"steamAppId": 5, "igdbId": 7}, '
+                                       '{"steamAppId": 0, "igdbId": "x"}]'])
+                == ({5}, {"7"}), "--ai-slop-allowed parses ids and skips junk")
+    ok &= check(parse_ai_slop_allowed(["--ai-slop-allowed=nope"]) == (set(), set()),
+                "a malformed --ai-slop-allowed allows nothing")
     return ok
 
 
@@ -686,7 +843,8 @@ if __name__ == "__main__":
         test_quality_handles_missing_counts(),
         test_session_bands(),
         test_duration_weight_is_stable(),
-        test_favorite_clears_abort_penalty(),
+        test_short_sessions_change_nothing(),
+        test_library_takes_every_owned_source(),
         test_mood_relevance_gates_the_history(),
         test_gamma_sharpens_the_gate(),
         test_build_profile_contract(),
@@ -698,6 +856,7 @@ if __name__ == "__main__":
         test_played_quota(),
         test_competitive_needs_multiplayer(),
         test_ignore_played_drops_history_not_candidates(),
+        test_ai_slop_filter(),
         test_every_mood_label_resolves(),
     ]
     print(f"\n{'ALL PASSED' if all(results) else 'FAILURES PRESENT'}")

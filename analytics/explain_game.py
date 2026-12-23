@@ -160,7 +160,7 @@ def print_inspirations(games, row, sessions, favorites):
             for i in range(len(games))
         }
 
-    interest, _disinterest, stats = build_interest(session_records, favorites, lengths)
+    interest, stats = build_interest(session_records, favorites, lengths)
 
     # Say what the profile actually contains. The old message claimed "no play
     # history or favourites yet" and printed it to a user who had both -- it

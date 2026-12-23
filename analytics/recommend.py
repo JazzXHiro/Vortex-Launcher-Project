@@ -52,6 +52,14 @@ CONSOLE_N = 6
 # of DISCOVER_N: past that Discover would stop being mostly PC.
 MAX_RESERVED = 6
 
+# The AI slop filter (ai_disclosure.py). Steam pages fetched per run to check
+# picks the cache has never seen -- one page per ~0.35 s, so about 14 s at
+# most -- and how many times a section is re-selected after a
+# pick turns out to be slop. The catalog refresh pre-warms the cache, so a
+# typical run fetches nothing.
+SLOP_FETCH_BUDGET = 40
+SLOP_ROUNDS = 3
+
 # The basis for the exploration temperature, deliberately NOT the slot count.
 # section_temperature() measures the score range over ranks 1..k, so raising k
 # widens that range and quietly heats up exploration. EXPLORE_ALPHA was
@@ -65,9 +73,6 @@ TEMPERATURE_BASIS_N = 10
 # already have happened, so the warning now means the refresh is failing.
 CATALOG_REFRESH_DAYS = 5
 CATALOG_STALE_DAYS = CATALOG_REFRESH_DAYS
-
-# Every store the launcher files an owned game under (installed_games.txt).
-OWNED_SOURCES = ("Local", "Steam", "Epic")
 
 # Mood id 1, named here rather than written as a bare 1 at the filter below.
 COMPETITIVE_MOOD = 1
@@ -103,7 +108,7 @@ def _write_json(path, payload):
 def write_output(items, run_id, mood, status, candidate_count=0, curated=False,
                  ignore_played=False, ignore_liked=False, catalog_age_days=None,
                  selected_platforms=None, reserve=0, catalog_non_pc_rows=None,
-                 platform_counts=None):
+                 platform_counts=None, hide_ai_slop=False):
     _write_json(OUTPUT_PATH, items)
     _write_json(META_PATH, {
         "run_id": run_id,
@@ -116,6 +121,7 @@ def write_output(items, run_id, mood, status, candidate_count=0, curated=False,
         "curated": bool(curated),
         "ignore_played": bool(ignore_played),
         "ignore_liked": bool(ignore_liked),
+        "hide_ai_slop": bool(hide_ai_slop),
         "platforms": sorted(selected_platforms or ()),
         "reserved_slots": int(reserve or 0),
         "status": status,
@@ -323,6 +329,141 @@ def parse_platform_flags(flags):
     return selected
 
 
+def parse_ai_slop_marks(flags):
+    """The games the user marked as AI slop: (IGDB ids, canonical names).
+
+    --ai-slop-marks=<JSON array> of {"igdbId": .., "name": ..} objects, or bare
+    ids. Both halves are kept because a library row's external_id is the IGDB
+    id only when the scan resolved one; the name is the fallback match.
+    Malformed JSON marks nothing.
+    """
+    from sync_local_data import make_canonical
+    ids, names = set(), set()
+    for flag in flags:
+        if not flag.startswith("--ai-slop-marks="):
+            continue
+        try:
+            value = json.loads(flag[len("--ai-slop-marks="):])
+        except (ValueError, TypeError):
+            print(f"[warn] ignoring malformed --ai-slop-marks", file=sys.stderr)
+            continue
+        for mark in value if isinstance(value, list) else ():
+            if isinstance(mark, dict):
+                if mark.get("igdbId"):
+                    ids.add(str(mark["igdbId"]))
+                if mark.get("name"):
+                    names.add(make_canonical(str(mark["name"])))
+            elif mark:
+                ids.add(str(mark))
+    names.discard("")
+    return ids, names
+
+
+def parse_ai_slop_allowed(flags):
+    """The games the user unblocked from the filter's list: (Steam ids, IGDB ids).
+
+    --ai-slop-allowed=<JSON array> of {"steamAppId": .., "igdbId": ..}
+    objects. Either id lets a row through; a mark still hides it (the
+    launcher never keeps a game in both lists). Malformed JSON allows nothing.
+    """
+    steam, igdb = set(), set()
+    for flag in flags:
+        if not flag.startswith("--ai-slop-allowed="):
+            continue
+        try:
+            value = json.loads(flag[len("--ai-slop-allowed="):])
+        except (ValueError, TypeError):
+            print(f"[warn] ignoring malformed --ai-slop-allowed", file=sys.stderr)
+            continue
+        for entry in value if isinstance(value, list) else ():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                if int(entry.get("steamAppId") or 0) > 0:
+                    steam.add(int(entry["steamAppId"]))
+                if int(entry.get("igdbId") or 0) > 0:
+                    igdb.add(str(int(entry["igdbId"])))
+            except (TypeError, ValueError):
+                continue
+    return steam, igdb
+
+
+def make_slop_check(games, conn, marks=(set(), set()), budget=None,
+                    allowed=(set(), set())):
+    """The AI slop test build_recommendations() takes as `slop_check`.
+
+    check(rows, verify=False) -> the rows that are AI slop. A row is slop when
+    the user marked it, its IGDB keywords say so, or its Steam disclosure
+    does (ai_disclosure.py). verify=False reads only what is already known --
+    the cache -- and is cheap enough for a 5,000-row pool; verify=True also
+    fetches the Steam pages of rows never checked, up to `budget` pages for
+    the whole run, which is how the picks about to be shown are made sure of.
+    A row still unknown after that is shown: fail open, logged. A row the
+    user unblocked (`allowed`, see parse_ai_slop_allowed) is never slop
+    unless it is also marked.
+    """
+    import ai_disclosure
+    from sync_local_data import make_canonical
+
+    budget = [SLOP_FETCH_BUDGET if budget is None else budget]
+    mark_ids, mark_names = marks
+    allowed_steam, allowed_igdb = allowed
+
+    def column(name):
+        if name not in games.columns:
+            return [None] * len(games)
+        return games[name].tolist()
+
+    appids = []
+    for value in column("steam_appid"):
+        try:
+            appids.append(int(value) if value and not pd.isna(value) else 0)
+        except (TypeError, ValueError):
+            appids.append(0)
+
+    static, exempt = set(), set()
+    for row, (ext, name, ai_kw, kw) in enumerate(zip(
+            column("external_id"), column("name"),
+            column("ai_keywords"), column("keywords"))):
+        if (ext is not None and str(ext) in mark_ids) \
+                or (name and make_canonical(str(name)) in mark_names):
+            static.add(row)
+        elif appids[row] in allowed_steam \
+                or (ext is not None and str(ext) in allowed_igdb):
+            exempt.add(row)
+        elif ai_disclosure.keywords_are_slop(ai_kw if isinstance(ai_kw, list) else ()) \
+                or ai_disclosure.keywords_are_slop(kw if isinstance(kw, list) else ()):
+            static.add(row)
+
+    verdicts = {}
+
+    def check(rows, verify=False):
+        rows = list(rows)
+        bad = {r for r in rows if r in static}
+        pending = {r: appids[r] for r in rows
+                   if r not in bad and r not in exempt and appids[r]}
+        ids = [a for a in dict.fromkeys(pending.values()) if a not in verdicts]
+        if ids:
+            known = ai_disclosure.cached(conn, ids)
+            missing = [a for a in ids if a not in known]
+            if verify and missing and budget[0] > 0:
+                take = missing[:budget[0]]
+                budget[0] -= len(take)
+                known.update({a: t for a, t in ai_disclosure.ensure_checked(
+                    conn, take).items() if t is not None})
+                missing = [a for a in missing if a not in known]
+            if verify and missing:
+                print(f"[warn] AI slop filter: {len(missing)} picks unchecked "
+                      f"(Steam page unreadable or fetch budget spent); shown anyway",
+                      file=sys.stderr)
+            for a, text in known.items():
+                verdicts[a] = ai_disclosure.classify(text)[0]
+        bad |= {r for r, a in pending.items() if verdicts.get(a)}
+        return bad
+
+    return check
+
+
 def parse_reserve(flags):
     for flag in flags:
         if flag.startswith("--reserve="):
@@ -496,7 +637,7 @@ def _console_rng(run_id):
 def build_recommendations(games, sessions, favorites, mood,
                           explore=True, impressions=None, run_id="", curated=False,
                           ignore_played=False, ignore_liked=False,
-                          selected_platforms=None, reserve=0):
+                          selected_platforms=None, reserve=0, slop_check=None):
     """Rank candidates.
 
     explore=False disables fatigue and Gumbel noise entirely, which is what
@@ -511,6 +652,11 @@ def build_recommendations(games, sessions, favorites, mood,
     user has PLAYED and the ones they merely HEARTED from the profile -- the
     other two Settings toggles. Either way the games stay excluded from the
     candidates, and both together leave the mood alone to rank with; see below.
+
+    slop_check, when given, is the AI slop filter's test (make_slop_check()):
+    rows it names are dropped from every section, library included, with no
+    starvation fallback -- the setting promises none are shown. A callable so
+    the tests can pass a fake and never touch Steam.
 
     Non-PC catalog rows in `games` are the platform picker's (load_frames()
     only lets in the ticked ones). They fill the "console" section, and
@@ -597,7 +743,7 @@ def build_recommendations(games, sessions, favorites, mood,
             for i in range(len(games))
         }
 
-    interest, disinterest, stats = build_interest(session_records, favorites, lengths)
+    interest, stats = build_interest(session_records, favorites, lengths)
 
     # The two "ignore" toggles, applied to a COPY. `interest` itself has to stay
     # whole because it is what decides exclusion further down; filtering it in
@@ -634,7 +780,7 @@ def build_recommendations(games, sessions, favorites, mood,
     # well each game fits the chosen mood, and is what shaped the profile -- so
     # it is the honest basis for an explanation, but NOT for exclusion.
     profile, taste, mood_vec, effective_interest = scoring.build_profile(
-        item_vectors, index_of, profile_interest, disinterest, vectorizer, mood)
+        item_vectors, index_of, profile_interest, vectorizer, mood)
 
     counts = games["total_rating_count"].tolist() if "total_rating_count" in games.columns else None
     # Steam-admitted games get a rating and confidence built from their Steam
@@ -648,8 +794,11 @@ def build_recommendations(games, sessions, favorites, mood,
     # may move every existing PC game's quality term.
     quality = scoring.quality_scores(ratings, counts, prior_rows=n_igdb)
 
-    source = games["source"].astype(str) if "source" in games.columns else pd.Series(["Local"] * len(games))
-    owned_mask = source.isin(OWNED_SOURCES).to_numpy()
+    # Everything that is not a catalog row is the user's own: a store, a folder
+    # or a console the launcher plays through an emulator. Told apart this way
+    # rather than by a list of sources, which left out every emulated game and
+    # shrank the library section to the same four PC titles on each refresh.
+    owned_mask = ~_catalog_mask(games).to_numpy()
 
     # Only games that are on the machine right now belong in the library
     # section. `source` alone cannot say: igdb_cache.txt is append-only and is
@@ -678,9 +827,9 @@ def build_recommendations(games, sessions, favorites, mood,
             impressions or {}, index_of, len(games))
     rng = _rng_for(run_id)
 
-    # Candidate pool: everything except games already engaged with and games
-    # the behaviour says were bounced off. Note the wishlist is deliberately
-    # absent -- it is a saved list and has no influence on ranking.
+    # Candidate pool: everything except games already played or hearted. Note
+    # the wishlist is deliberately absent -- it is a saved list and has no
+    # influence on ranking.
     #
     # RAW `interest`, never `effective_interest`. Mood conditioning drops played
     # games out of the effective dict -- under Competitive it drops Stellar
@@ -688,7 +837,7 @@ def build_recommendations(games, sessions, favorites, mood,
     # this line from that dict would put all four straight back into the
     # candidate pool and recommend games the user has already played. Same class
     # of bug as Forza Horizon 5 once recommending itself.
-    excluded = set(interest) | set(disinterest)
+    excluded = set(interest)
     eligible = [
         row for row in range(len(games))
         if str(games["game_id"].iloc[row]) not in excluded
@@ -778,6 +927,16 @@ def build_recommendations(games, sessions, favorites, mood,
         if len(console_kept) >= 2 * CONSOLE_N:
             console_rows = console_kept
 
+    if slop_check is not None:
+        # The cheap pass: everything already known, over the whole pool. The
+        # picks themselves are verified in select_clean() below.
+        known_slop = slop_check(library_rows)
+        library_rows = [r for r in library_rows if r not in known_slop]
+        known_slop = slop_check(discover_rows)
+        discover_rows = [r for r in discover_rows if r not in known_slop]
+        known_slop = slop_check(console_rows)
+        console_rows = [r for r in console_rows if r not in known_slop]
+
     def column(row, name, default=None):
         if name not in games.columns:
             return default
@@ -829,6 +988,21 @@ def build_recommendations(games, sessions, favorites, mood,
             rows, section_scores, item_vectors, k=k,
             group_of=developers if grouped else None,
             max_per_group=scoring.MAX_PER_DEVELOPER if grouped else None)
+
+    def select_clean(rows, k, grouped, stream=None):
+        """select(), with the picks checked against Steam before they are
+        shown. A pick found to be slop leaves the pool and the section is
+        selected again; a few rounds, since each check can fetch pages."""
+        picks = select(rows, k, grouped, stream)
+        if slop_check is None:
+            return picks
+        for _ in range(SLOP_ROUNDS):
+            bad = slop_check(picks, verify=True)
+            if not bad:
+                break
+            rows = [r for r in rows if r not in bad]
+            picks = select(rows, k, grouped, stream)
+        return [r for r in picks if r not in slop_check(picks)]
 
     def build(selected, section):
 
@@ -924,17 +1098,17 @@ def build_recommendations(games, sessions, favorites, mood,
     # Selection order is library, Discover's PC slots, then everything the
     # platform picker adds -- the first two on the main stream exactly as
     # before, the rest on console_stream, so none of it can move a PC pick.
-    library_selected = select(library_rows, LIBRARY_N, grouped=False)
+    library_selected = select_clean(library_rows, LIBRARY_N, grouped=False)
 
     # Reserved slots: Settings can hold some of Discover's places for the
     # ticked platforms. Never more than there are console candidates, so a
     # thin selection gives the slots back to PC rather than leaving them empty.
     reserved = min(max(int(reserve or 0), 0), MAX_RESERVED, len(console_rows))
-    pc_selected = select(discover_rows, DISCOVER_N - reserved, grouped=True)
+    pc_selected = select_clean(discover_rows, DISCOVER_N - reserved, grouped=True)
     discover_selected = pc_selected
     if reserved:
-        console_picks = select(console_rows, reserved, grouped=True,
-                               stream=console_stream)
+        console_picks = select_clean(console_rows, reserved, grouped=True,
+                                     stream=console_stream)
         # Merged by the honest ranking score (fatigue included, no noise), so a
         # console pick sits where its match strength puts it, not at the end.
         # sorted() is stable: ties keep PC first.
@@ -944,8 +1118,8 @@ def build_recommendations(games, sessions, favorites, mood,
     # The console row: the ticked platforms' best, minus anything Discover
     # already shows, so no game appears twice on the tab.
     shown = set(discover_selected)
-    console_selected = select([r for r in console_rows if r not in shown],
-                              CONSOLE_N, grouped=True, stream=console_stream)
+    console_selected = select_clean([r for r in console_rows if r not in shown],
+                                    CONSOLE_N, grouped=True, stream=console_stream)
 
     items = (build(library_selected, "library")
              + build(discover_selected, "discover")
@@ -1019,6 +1193,9 @@ def main():
     curated = "--curated" in flags
     ignore_played = "--ignore-played" in flags
     ignore_liked = "--ignore-liked" in flags
+    hide_ai_slop = "--hide-ai-slop" in flags
+    slop_marks = parse_ai_slop_marks(flags)
+    slop_allowed = parse_ai_slop_allowed(flags)
     selected = parse_platform_flags(flags)
     reserve = parse_reserve(flags)
     # Debug and regression flag: rank as if Steam data had never been fetched.
@@ -1044,22 +1221,39 @@ def main():
     catalog_age = warn_if_catalog_stale(games)
     non_pc_rows, platform_counts = catalog_platform_stats()
 
-    items, candidates = build_recommendations(
-        games, sessions, load_favorites(), mood,
-        explore=True, impressions=load_recent_impressions(), run_id=run_id,
-        curated=curated, ignore_played=ignore_played, ignore_liked=ignore_liked,
-        selected_platforms=selected, reserve=reserve)
+    slop_conn = None
+    slop_check = None
+    if hide_ai_slop:
+        try:
+            slop_conn = get_connection()
+            slop_check = make_slop_check(games, slop_conn, slop_marks,
+                                         allowed=slop_allowed)
+        except Exception as exc:
+            # The filter is a refinement; a broken cache must not cost the
+            # user their recommendations.
+            print(f"[warn] AI slop filter unavailable: {exc}", file=sys.stderr)
+
+    try:
+        items, candidates = build_recommendations(
+            games, sessions, load_favorites(), mood,
+            explore=True, impressions=load_recent_impressions(), run_id=run_id,
+            curated=curated, ignore_played=ignore_played, ignore_liked=ignore_liked,
+            selected_platforms=selected, reserve=reserve, slop_check=slop_check)
+    finally:
+        if slop_conn is not None:
+            slop_conn.close()
     status = "ok" if items else "no candidates"
     write_output(items, run_id, mood, status, candidates, curated=curated,
                  ignore_played=ignore_played, ignore_liked=ignore_liked,
                  catalog_age_days=catalog_age, selected_platforms=selected,
                  reserve=reserve, catalog_non_pc_rows=non_pc_rows,
-                 platform_counts=platform_counts)
+                 platform_counts=platform_counts, hide_ai_slop=hide_ai_slop)
     if run_id:
         record_served(items, run_id, mood)
     notes = "".join([", curated" if curated else "",
                      ", ignoring played" if ignore_played else "",
                      ", ignoring liked" if ignore_liked else "",
+                     ", hiding AI slop" if hide_ai_slop else "",
                      f", {len(selected)} platforms" if selected else "",
                      f", {reserve} reserved" if selected and reserve else ""])
     print(f"{len(items)} recommendations from {candidates} candidates "

@@ -48,12 +48,27 @@ Popup {
     property string installDir: ""
     // A Played row whose files are already gone has nothing to uninstall.
     property bool canUninstall: false
-    // A local uninstall deletes the folder itself, so it gets a confirm step;
-    // Steam games hand off to Steam, which prompts on its own.
+    // Uninstalling it is Vortex deleting the files itself -- a local or an
+    // emulated game -- so it gets a confirm step; Steam games hand off to
+    // Steam, which prompts on its own.
     property bool isLocal: false
+    // What that step asks, naming the files that go.
+    property string uninstallQuestion: ""
     // A hearted game that is not installed has no library row to remove --
     // the heart is the only thing keeping it in the launcher.
     property bool canRemove: true
+    // Favorites cards carry their own heart (main.qml), so their menu leaves
+    // the Like row out.
+    property bool canLike: true
+    // Mark as AI slop, for a card that passes one (openFor's last argument):
+    // the IGDB id it found, 0 when none is known and the mark goes by name.
+    property bool canSlop: false
+    property var slopIgdbId: 0
+    // aiSlopMarks is read so this re-reads when a mark comes or goes.
+    readonly property bool slopMarked:
+        menuRoot.canSlop && !!menuRoot.api && menuRoot.gameName !== ""
+        && !!menuRoot.api.aiSlopMarks
+        && menuRoot.api.isAiSlopMarkedFor(menuRoot.slopIgdbId, menuRoot.gameName)
 
     // favoriteGames is referenced so this re-reads on favoritesChanged --
     // isFavorite() alone is a plain call with nothing to notify it.
@@ -68,7 +83,8 @@ Popup {
         const rows = []
         if (menuRoot.canRemove) rows.push("remove")
         if (menuRoot.canUninstall) rows.push("uninstall")
-        rows.push("like")
+        if (menuRoot.canLike) rows.push("like")
+        if (menuRoot.canSlop) rows.push("aislop")
         return rows
     }
 
@@ -93,8 +109,10 @@ Popup {
     // one on the Favorites tab -- holding the grid's scroll position across
     // that rebuild is the business of whoever owns the grid.
     signal removeRequested(string name, string installDir)
-    signal uninstallRequested(string name)
+    signal uninstallRequested(string name, string installDir)
     signal likeRequested(string name)
+    // mark: true to mark the game as AI slop, false to take the mark back.
+    signal aiSlopRequested(string name, var igdbId, bool mark)
 
     // ── Opening ──────────────────────────────────────────────────────────────
     // Grown out of the ⋮ button that opened it: the panel's first cell sits
@@ -138,7 +156,7 @@ Popup {
     readonly property real targetWidth: menuRoot.confirming !== "" ? 250 : menuRoot.pillWidth
     readonly property real targetHeight: menuRoot.headerHeight + menuBody.implicitHeight
 
-    function openFor(anchorItem, name, dir, uninstallable, local, removable) {
+    function openFor(anchorItem, name, dir, uninstallable, local, removable, likeable, slop) {
         if (!anchorItem)
             return
         menuRoot.gameName     = name
@@ -146,6 +164,9 @@ Popup {
         menuRoot.canUninstall = !!uninstallable
         menuRoot.isLocal      = !!local
         menuRoot.canRemove    = removable !== false
+        menuRoot.canLike      = likeable !== false
+        menuRoot.canSlop      = !!slop
+        menuRoot.slopIgdbId   = slop ? (slop.igdbId || 0) : 0
         menuRoot.confirming   = ""
         menuRoot.armedChoice  = -1
 
@@ -254,15 +275,29 @@ Popup {
             menuRoot.arm("remove")
         } else if (kind === "uninstall") {
             if (menuRoot.isLocal) {
-                menuRoot.arm("uninstall")
+                // "" when it cannot go: the bridge has said why.
+                menuRoot.uninstallQuestion = menuRoot.api
+                    ? menuRoot.api.uninstallQuestion(menuRoot.gameName, menuRoot.installDir) : ""
+                if (menuRoot.uninstallQuestion !== "")
+                    menuRoot.arm("uninstall")
+                else
+                    menuRoot.close()
             } else {
                 // Steam asks for itself; a second prompt here would be noise.
-                menuRoot.uninstallRequested(menuRoot.gameName)
+                menuRoot.uninstallRequested(menuRoot.gameName, menuRoot.installDir)
                 menuRoot.close()
             }
         } else if (kind === "like") {
             // Stays open: the heart filling in is the confirmation.
             menuRoot.likeRequested(menuRoot.gameName)
+        } else if (kind === "aislop") {
+            // Marking hides the game from Browse and Discover, so the card the
+            // menu hangs off may be about to go: close. Unmarking stays open,
+            // the glyph going quiet is the confirmation.
+            const mark = !menuRoot.slopMarked
+            menuRoot.aiSlopRequested(menuRoot.gameName, menuRoot.slopIgdbId, mark)
+            if (mark)
+                menuRoot.close()
         }
     }
 
@@ -284,7 +319,7 @@ Popup {
     function confirmArmed() {
         if (menuRoot.gameName !== "") {
             if (menuRoot.confirming === "uninstall")
-                menuRoot.uninstallRequested(menuRoot.gameName)
+                menuRoot.uninstallRequested(menuRoot.gameName, menuRoot.installDir)
             else
                 menuRoot.removeRequested(menuRoot.gameName, menuRoot.installDir)
         }
@@ -611,13 +646,18 @@ Popup {
                             // details page's button, which its coral bin reads
                             // against; Like lights the same whitish grey as the
                             // ⋮ cell, which the pink heart reads against.
+                            readonly property bool isSlop: itemSlot.modelData === "aislop"
+                            // AI slop lights the details page's dark red, as
+                            // its button there did; a marked game's glyph
+                            // stays coral at rest so the mark shows.
                             readonly property color hotColor:
                                 Qt.alpha(itemButton.isLike ? Theme.bgPressed
-                                         : itemSlot.modelData === "uninstall" ? Theme.dangerBg
+                                         : (itemSlot.modelData === "uninstall" || itemButton.isSlop) ? Theme.dangerBg
                                          : Theme.dangerRest, menuRoot.fillAlpha)
                             readonly property color glyphColor:
                                 (itemButton.emphasized && itemButton.isLike) ? Theme.textInverse
                                 : itemButton.emphasized ? Theme.textPrimary
+                                : (itemButton.isSlop && menuRoot.slopMarked) ? Theme.dangerText
                                 : Theme.textSecondary
 
                             // The end cell's fill takes the panel's rounded
@@ -675,6 +715,37 @@ Popup {
                                 fillMode: Image.PreserveAspectFit
                             }
 
+                            // ⊘ over "AI" -- the AI slop mark. Drawn, like the
+                            // ✕, from a ring and a bar rather than typed; the
+                            // letters sit under the bar, struck through.
+                            Item {
+                                visible: itemButton.isSlop
+                                anchors.centerIn: parent
+                                width: 20; height: 20
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: width / 2
+                                    color: "transparent"
+                                    border.width: 2
+                                    border.color: itemButton.glyphColor
+                                    antialiasing: true
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "AI"
+                                    color: itemButton.glyphColor
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 19; height: 2; radius: 1
+                                    rotation: -45
+                                    antialiasing: true
+                                    color: itemButton.glyphColor
+                                }
+                            }
+
                             // The same heart the details page favourites with --
                             // a like here is that favourite, not a second list.
                             HeartIcon {
@@ -704,6 +775,8 @@ Popup {
                             ToolTip.delay: 500
                             ToolTip.text: itemSlot.modelData === "remove" ? "Remove from launcher"
                                         : itemSlot.modelData === "uninstall" ? "Uninstall"
+                                        : itemButton.isSlop ? (menuRoot.slopMarked ? "Unmark AI slop"
+                                                                                    : "Mark as AI slop")
                                         : menuRoot.liked ? "Unfavorite" : "Favorite"
                         }
                     }
@@ -720,13 +793,12 @@ Popup {
                         width: 222
                         leftPadding: 4
                         text: menuRoot.confirming === "uninstall"
-                              ? "Delete “" + menuRoot.gameName
-                                + "” from disk? This can't be undone."
+                              ? menuRoot.uninstallQuestion + " This can't be undone."
                               : "Remove “" + menuRoot.gameName
                                 + "” from the launcher? The game stays installed."
                         color: menuRoot.confirming === "uninstall" ? Theme.dangerText : Theme.textBody
                         font.pixelSize: 12
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                     }
 
                     Row {

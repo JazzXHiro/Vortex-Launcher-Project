@@ -94,7 +94,7 @@ def test_counts_as_played():
                                   {"hades": "g-hades"}.get, set())
     records = [{"game_id": r["game_id"], "duration_seconds": r["duration"],
                 "ended_at": r["end"]} for r in rows]
-    interest, _, stats = build_interest(records)
+    interest, stats = build_interest(records)
     ok = check("g-hades" in stats["engaged_ids"],
                "a marked game is in engaged_ids, so it is excluded from candidates")
     ok &= check(interest.get("g-hades", 0) > 0, "and it carries positive interest")

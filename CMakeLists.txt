@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Vortex VERSION 1.5.0 LANGUAGES CXX)
+project(Vortex VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,24 +32,91 @@ include_directories(source)
 
 option(VORTEX_DEPLOY_QT "Run windeployqt after building VortexLauncher" ON)
 
+# 2b. libchdr (third_party/libchdr): reads .chd disc images, and its miniz the
+# raw-deflate blocks of a .cso, so a compressed PSP image's PARAM.SFO can be
+# read (see playstation_common.h). Trimmed to decoding only, and built once
+# as one unit (unity.c) for all three executables instead of once per exe
+# like VORTEX_ENGINE_SOURCES. It is the only C in the project, so the C flags
+# below are its own: optimised in every config, since a Debug build has no
+# reason to step through zstd. /Zl leaves the C runtime out of its objects:
+# in Debug the launcher links the release runtime and the CLI and tray the
+# debug one, and each pulls its own in. C is enabled in project() above: enabled
+# here, after find_package(Qt6), it leaves Qt's imported tools without a Debug
+# location ("IMPORTED_LOCATION not set ... configuration Debug").
+if(MSVC)
+    set(CMAKE_C_FLAGS_DEBUG "/O2 /Zi")
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/O2 /Zi /DNDEBUG")
+    set(CMAKE_C_FLAGS_RELEASE "/O2 /DNDEBUG")
+endif()
+add_library(vortex_chd STATIC third_party/libchdr/unity.c)
+target_include_directories(vortex_chd PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/deps/lzma-26.02/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/deps/miniz-3.1.2")
+# Only header sectors are read, so no ECC, subcode or CRC check is needed.
+# The same three are defined for every user of chd.h (PUBLIC), so the headers
+# agree with how the library was built.
+target_compile_definitions(vortex_chd
+    PUBLIC WANT_RAW_DATA_SECTOR=0 WANT_SUBCODE=0 VERIFY_BLOCK_CRC=0
+           MINIZ_NO_ARCHIVE_APIS MINIZ_NO_DEFLATE_APIS MINIZ_NO_STDIO MINIZ_NO_TIME
+    PRIVATE _CRT_SECURE_NO_WARNINGS)
+if(MSVC)
+    target_compile_options(vortex_chd PRIVATE /W0 /Zl)
+    set_property(TARGET vortex_chd PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+endif()
+
 set(VORTEX_ENGINE_SOURCES
     source/app_paths.cpp
+    source/atari2600_emulators.cpp
+    source/atari5200_emulators.cpp
+    source/atari7800_emulators.cpp
+    source/atarijaguar_emulators.cpp
+    source/genesis_emulators.cpp
+    source/saturn_emulators.cpp
+    source/dreamcast_emulators.cpp
+    source/philips_cdi_emulators.cpp
+    source/sega_disc.cpp
+    source/dolphin_common.cpp
+    source/ds_emulators.cpp
     source/ea_manager.cpp
+    source/emulator_common.cpp
     source/epic_manager.cpp
     source/game_manager.cpp
+    source/gameboy_emulators.cpp
+    source/gamecube_emulators.cpp
     source/idle_tracker.cpp
     source/igdb_manager.cpp
     source/json_text.cpp
+    source/mesen.cpp
     source/metadata_manager.cpp
+    source/n3ds_emulator.cpp
+    source/n64_emulators.cpp
+    source/nes_emulators.cpp
+    source/playstation_common.cpp
     source/preference_manager.cpp
+    source/ps1_emulators.cpp
+    source/ps2_emulators.cpp
+    source/ps3_emulator.cpp
+    source/ps4_emulator.cpp
+    source/psp_emulators.cpp
+    source/retroarch.cpp
     source/riot_manager.cpp
+    source/rom_uninstall.cpp
     source/secrets.cpp
+    source/seven_zip.cpp
+    source/snes_emulators.cpp
     source/stats_manager.cpp
     source/switch_emulators.cpp
     source/steam_client_internal.cpp
     source/steam_manager.cpp
     source/steamgriddb_manager.cpp
+    source/vita_emulator.cpp
     source/vortex_log.cpp
+    source/wii_emulators.cpp
+    source/wiiu_emulators.cpp
+    source/xbox_emulator.cpp
+    source/xbox360_emulator.cpp
+    source/xdvdfs.cpp
 )
 
 # 2b. Both executables carry game names through std::string as UTF-8, so the
@@ -153,6 +220,7 @@ qt_add_qml_module(VortexLauncher
         ui/GameDetails.qml
         ui/FirstRunWizard.qml
         ui/SettingsWindow.qml
+        ui/AiSlopListWindow.qml
         ui/TileMenu.qml
         ui/VortexScrollBar.qml
         ui/SearchField.qml
@@ -161,6 +229,9 @@ qt_add_qml_module(VortexLauncher
         ui/BrowseDetails.qml
         ui/FrostedHero.qml
         ui/BannerGlass.qml
+        ui/StickyTitle.qml
+        ui/FinishedToggle.qml
+        ui/CardOverflowButton.qml
         ui/LoadingBar.qml
         ui/LoadingGamepad.qml
         ui/Swirling.qml
@@ -206,6 +277,9 @@ qt_add_qml_module(VortexLauncher
         ui/assets/riot.png
         ui/assets/epic.png
         ui/assets/switch.png
+        ui/assets/3ds.png
+        ui/assets/ds.png
+        ui/assets/ps2.png
         ui/assets/thumb_up.png
         ui/assets/thumb_down.png
         ui/assets/arrow_left.png
@@ -251,6 +325,16 @@ target_link_libraries(VortexLauncher PRIVATE
     Qt6::WebView
     Qt6::WebViewQuick
 )
+# The engine sources read compressed disc images (see 2b).
+target_link_libraries(VortexLauncher PRIVATE vortex_chd)
+target_link_libraries(VortexCLI PRIVATE vortex_chd)
+target_link_libraries(VortexTray PRIVATE vortex_chd)
+# Windows' own SQLite: atari2600_emulators.cpp reads Stella's settings with it.
+if(WIN32)
+    target_link_libraries(VortexLauncher PRIVATE winsqlite3)
+    target_link_libraries(VortexCLI PRIVATE winsqlite3)
+    target_link_libraries(VortexTray PRIVATE winsqlite3)
+endif()
 
 # The settings panel shows this as Qt.application.version (see main_ui.cpp).
 # Taken from project() so there is one number to bump in this file; the
@@ -262,7 +346,10 @@ if(MSVC)
     # page. No string literal here is non-ASCII, so this changes no behaviour on
     # its own -- it keeps the toolchain consistent with the UTF-8 manifest above
     # and silences C4819 on the box-drawing characters in the comment banners.
-    target_compile_options(VortexLauncher PRIVATE /EHsc /utf-8)
+    # /bigobj: vortex_bridge.cpp and the compiled SettingsWindow.qml outgrow
+    # the 65,536 sections an object file holds by default under RelWithDebInfo
+    # (C1128).
+    target_compile_options(VortexLauncher PRIVATE /EHsc /utf-8 /bigobj)
     target_compile_options(VortexCLI PRIVATE /EHsc /utf-8)
     target_compile_options(VortexTray PRIVATE /EHsc /utf-8)
 
@@ -316,7 +403,7 @@ add_dependencies(VortexLauncher sync_legendary)
 # parsing, launcher-session detection, clipboard watch and sign-in paths, run
 # against the real legendary.exe. Off by default; configure with
 # -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
-option(VORTEX_BUILD_TESTS "Build VortexEpicTest" OFF)
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest and VortexRomUninstallTest" OFF)
 if(VORTEX_BUILD_TESTS)
     add_executable(VortexEpicTest
         tests/epic_signin_test.cpp
@@ -338,6 +425,23 @@ if(VORTEX_BUILD_TESTS)
         endif()
     endif()
     add_dependencies(VortexEpicTest sync_legendary)
+
+    # Uninstalling emulated games (tests/rom_uninstall_test.cpp), on made-up
+    # games in a temporary folder. Run VortexRomUninstallTest.exe; with
+    # --plan <installed_games.txt> it prints what each game would lose.
+    add_executable(VortexRomUninstallTest
+        tests/rom_uninstall_test.cpp
+        ${VORTEX_ENGINE_SOURCES}
+        ${VORTEX_MANIFEST}
+    )
+    set_target_properties(VortexRomUninstallTest PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_link_libraries(VortexRomUninstallTest PRIVATE vortex_chd)
+    if(WIN32)
+        target_link_libraries(VortexRomUninstallTest PRIVATE winsqlite3 winhttp)
+    endif()
+    if(MSVC)
+        target_compile_options(VortexRomUninstallTest PRIVATE /EHsc /utf-8)
+    endif()
 endif()
 
 if(WIN32)

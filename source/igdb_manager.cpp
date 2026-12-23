@@ -350,6 +350,8 @@ static IgdbGameInfo extract_info_at(const string &json, size_t &from) {
   info.id = root_int("\"id\"");
   info.standalone = root_int("\"parent_game\"") == 0 &&
                     root_int("\"version_parent\"") == 0;
+  info.first_release = root_int("\"first_release_date\"");
+  info.rating_count = root_int("\"total_rating_count\"");
 
   // Extract "name"
   auto name_pos = root_obj.find("\"name\"");
@@ -541,6 +543,17 @@ static string search_friendly(const string &name) {
   return out;
 }
 
+// Between two entries with the same name, whether `a` is the likelier original:
+// a dated one over an undated one, then the earlier date, then the one more
+// people have rated. A full tie keeps the one IGDB sent first.
+static bool is_more_original(const IgdbGameInfo &a, const IgdbGameInfo &b) {
+  if ((a.first_release > 0) != (b.first_release > 0))
+    return a.first_release > 0;
+  if (a.first_release != b.first_release)
+    return a.first_release < b.first_release;
+  return a.rating_count > b.rating_count;
+}
+
 // Walk all "name" fields in the response.
 // Priority:
 //   1. Canonical exact match  (alphanumeric-only, lowercase)
@@ -550,8 +563,13 @@ static string search_friendly(const string &name) {
 // Step 2 keeps an update or DLC from winning when it comes back ahead of its
 // base game. The substring pass, whose rows are unordered, uses the stricter
 // extract_substring_info() instead.
-static IgdbGameInfo extract_best_info(const string &json, const string &query) {
+//
+// With `preferOriginal`, several canonical matches are compared rather than the
+// first one winning: see is_more_original().
+static IgdbGameInfo extract_best_info(const string &json, const string &query,
+                                      bool preferOriginal) {
   const string queryCanon = make_canonical(query);
+  IgdbGameInfo exact;
   IgdbGameInfo first;
   IgdbGameInfo firstStandalone;
   size_t cursor = 0;
@@ -564,9 +582,15 @@ static IgdbGameInfo extract_best_info(const string &json, const string &query) {
       first = info;
     if (firstStandalone.name.empty() && info.standalone)
       firstStandalone = info;
-    if (make_canonical(info.name) == queryCanon)
-      return info; // canonical match — wins immediately
+    if (make_canonical(info.name) == queryCanon) {
+      if (!preferOriginal)
+        return info; // canonical match — wins immediately
+      if (exact.name.empty() || is_more_original(info, exact))
+        exact = info;
+    }
   }
+  if (!exact.name.empty())
+    return exact;
   return firstStandalone.name.empty() ? first : firstStandalone;
 }
 
@@ -587,8 +611,10 @@ static const int SUBSTRING_LIMIT = 50;
 // the caller should prefer a relevance-ranked search over it.
 static IgdbGameInfo extract_substring_info(const string &json,
                                            const string &query,
-                                           bool &complete) {
+                                           bool &complete,
+                                           bool preferOriginal) {
   const string queryCanon = make_canonical(query);
+  IgdbGameInfo exact;
   IgdbGameInfo closest;
   size_t closestLen = string::npos;
   bool closestStandalone = false;
@@ -602,8 +628,13 @@ static IgdbGameInfo extract_substring_info(const string &json,
     ++rows;
     const string canon = make_canonical(info.name);
     if (canon == queryCanon) {
-      complete = true;
-      return info; // canonical match — wins immediately
+      if (!preferOriginal) {
+        complete = true;
+        return info; // canonical match — wins immediately
+      }
+      if (exact.name.empty() || is_more_original(info, exact))
+        exact = info;
+      continue;
     }
     // A standalone game always beats an update or DLC; within each group the
     // shorter canonical name is closer to the query.
@@ -616,6 +647,10 @@ static IgdbGameInfo extract_substring_info(const string &json,
       closestLen = canon.size();
       closestStandalone = info.standalone;
     }
+  }
+  if (!exact.name.empty()) {
+    complete = true;
+    return exact;
   }
   complete = rows < SUBSTRING_LIMIT;
   return closest;
@@ -847,11 +882,57 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   // platform and on the Switch are different answers.
   const string cacheKey =
       platformId == kIgdbPlatformSwitch ? folderName + " (Nintendo Switch)"
+      : platformId == kIgdbPlatform3ds  ? folderName + " (Nintendo 3DS)"
+      : platformId == kIgdbPlatformDs   ? folderName + " (Nintendo DS)"
+      : platformId == kIgdbPlatformPs2  ? folderName + " (PlayStation 2)"
+      : platformId == kIgdbPlatformPs1  ? folderName + " (PlayStation)"
+      : platformId == kIgdbPlatformN64  ? folderName + " (Nintendo 64)"
+      : platformId == kIgdbPlatformNes  ? folderName + " (NES)"
+      : platformId == kIgdbPlatformSnes ? folderName + " (SNES)"
+      : platformId == kIgdbPlatformGb   ? folderName + " (Game Boy)"
+      : platformId == kIgdbPlatformGba  ? folderName + " (GBA)"
+      : platformId == kIgdbPlatformGameCube ? folderName + " (GameCube)"
+      : platformId == kIgdbPlatformWii  ? folderName + " (Wii)"
+      : platformId == kIgdbPlatformWiiU ? folderName + " (Wii U)"
+      : platformId == kIgdbPlatformXbox ? folderName + " (Xbox)"
+      : platformId == kIgdbPlatformXbox360 ? folderName + " (Xbox 360)"
+      : platformId == kIgdbPlatformPs3  ? folderName + " (PlayStation 3)"
+      : platformId == kIgdbPlatformPs4  ? folderName + " (PlayStation 4)"
+      : platformId == kIgdbPlatformPsp  ? folderName + " (PSP)"
+      : platformId == kIgdbPlatformVita ? folderName + " (PS Vita)"
+      : platformId == kIgdbPlatformAtari2600 ? folderName + " (Atari 2600)"
+      : platformId == kIgdbPlatformAtari5200 ? folderName + " (Atari 5200)"
+      : platformId == kIgdbPlatformAtari7800 ? folderName + " (Atari 7800)"
+      : platformId == kIgdbPlatformJaguar ? folderName + " (Atari Jaguar)"
+      : platformId == kIgdbPlatformGenesis ? folderName + " (Genesis)"
+      : platformId == kIgdbPlatformSega32x ? folderName + " (Sega 32X)"
+      : platformId == kIgdbPlatformSegaCd ? folderName + " (Sega CD)"
+      : platformId == kIgdbPlatformSaturn ? folderName + " (Saturn)"
+      : platformId == kIgdbPlatformDreamcast ? folderName + " (Dreamcast)"
+      : platformId == kIgdbPlatformCdi ? folderName + " (Philips CD-i)"
       : platformId > 0 ? folderName + " (platform " + std::to_string(platformId) + ")"
                        : folderName;
   // Appended to each name search's where clause.
+  // The NES is three IGDB platforms: a Famicom-only or disk game is not on
+  // the NES one. The SNES is two, a Super Famicom-only game on the second.
+  // The Game Boy is two as well: a .gb that also plays in colour may be filed
+  // under the Game Boy Color only. The Jaguar CD is one of its own.
+  const string platformList = platformId == kIgdbPlatformNes    ? kIgdbNesPlatformList
+                              : platformId == kIgdbPlatformSnes ? kIgdbSnesPlatformList
+                              : platformId == kIgdbPlatformGb   ? kIgdbGbPlatformList
+                              : platformId == kIgdbPlatformJaguar ? kIgdbJaguarPlatformList
+                                                                : std::to_string(platformId);
   const string onPlatform =
-      platformId > 0 ? " & platforms = (" + std::to_string(platformId) + ")" : "";
+      platformId > 0 ? " & platforms = (" + platformList + ")" : "";
+  // IGDB holds several Atari 2600 entries under one name, one per release: a
+  // 2012 Space Invaders comes back ahead of the 1980 one. The 5200's and
+  // 7800's games share their names the same way.
+  const bool preferOriginal = platformId == kIgdbPlatformAtari2600 ||
+                              platformId == kIgdbPlatformAtari5200 ||
+                              platformId == kIgdbPlatformAtari7800;
+  string fields = IGDB_FIELDS;
+  if (preferOriginal)
+    fields.insert(fields.size() - 1, ", first_release_date, total_rating_count");
 
   // Check cache first
   auto it = s_igdb_cache.find(cacheKey);
@@ -917,12 +998,12 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   if (steamAppId > 0) {
     const string appid_body =
         "where external_games.external_game_source = 1 & external_games.uid = \"" +
-        std::to_string(steamAppId) + "\"; " + IGDB_FIELDS + " limit 10;";
+        std::to_string(steamAppId) + "\"; " + fields + " limit 10;";
     try {
       const string appid_resp =
           https_post(L"api.igdb.com", L"/v4/games", headers, appid_body);
       apiAnswered = true;
-      resolved = extract_best_info(appid_resp, folderName);
+      resolved = extract_best_info(appid_resp, folderName, preferOriginal);
     } catch (const std::exception &e) {
       vlog::item("IGDB", folderName, vlog::Status::Fail,
                  std::string("appid lookup failed: ") + e.what());
@@ -937,12 +1018,12 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   // Asking for the exact name first settles those before a substring can.
   if (resolved.name.empty()) {
     const string exact_body =
-        "where name ~ \"" + safe + "\"" + onPlatform + "; " + IGDB_FIELDS + " limit 10;";
+        "where name ~ \"" + safe + "\"" + onPlatform + "; " + fields + " limit 10;";
     try {
       const string exact_resp =
           https_post(L"api.igdb.com", L"/v4/games", headers, exact_body);
       apiAnswered = true;
-      resolved = extract_best_info(exact_resp, folderName);
+      resolved = extract_best_info(exact_resp, folderName, preferOriginal);
     } catch (const std::exception &e) {
       vlog::item("IGDB", folderName, vlog::Status::Fail,
                  std::string("exact name lookup failed: ") + e.what());
@@ -957,14 +1038,15 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
   // the guess is only used if that finds nothing.
   IgdbGameInfo substringGuess;
   if (resolved.name.empty()) {
-    const string name_body = "where name ~ *\"" + safe + "\"*" + onPlatform + "; " + IGDB_FIELDS +
+    const string name_body = "where name ~ *\"" + safe + "\"*" + onPlatform + "; " + fields +
                              " limit " + std::to_string(SUBSTRING_LIMIT) + ";";
     try {
       const string name_resp =
           https_post(L"api.igdb.com", L"/v4/games", headers, name_body);
       apiAnswered = true;
       bool complete = false;
-      IgdbGameInfo pick = extract_substring_info(name_resp, folderName, complete);
+      IgdbGameInfo pick = extract_substring_info(name_resp, folderName, complete,
+                                                 preferOriginal);
       if (complete)
         resolved = pick;
       else
@@ -984,14 +1066,14 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
     if (!cleaned.empty()) {
       const string cleaned_body =
           "search \"" + cleaned + "\"; " +
-          (platformId > 0 ? "where platforms = (" + std::to_string(platformId) + "); "
+          (platformId > 0 ? "where platforms = (" + platformList + "); "
                           : string()) +
-          IGDB_FIELDS + " limit 10;";
+          fields + " limit 10;";
       try {
         const string cleaned_resp =
             https_post(L"api.igdb.com", L"/v4/games", headers, cleaned_body);
         apiAnswered = true;
-        resolved = extract_best_info(cleaned_resp, folderName);
+        resolved = extract_best_info(cleaned_resp, folderName, preferOriginal);
       } catch (...) {}
     }
   }

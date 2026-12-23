@@ -7,7 +7,7 @@ Sources (all next to the executable / repo root):
     preferences.json      {"Game Name": 1}     (favourites only)
     manual_played.txt     NAME|IGDB_ID|ADDED_AT_EPOCH  (marked played by hand)
 
-Two things here are load-bearing and easy to undo by accident:
+Three things here are load-bearing and easy to undo by accident:
 
 1. `game_id` is derived from the *canonical name*, not from the game key.
    Session keys and cache keys disagree about IGDB ids for the same title --
@@ -19,16 +19,22 @@ Two things here are load-bearing and easy to undo by accident:
 2. Unknown ratings are written as NULL, not 50.0. A hard-coded midpoint is a
    strong arbitrary prior; the scorer applies Bayesian shrinkage toward the
    catalog mean instead, which is the correct uninformative default.
+
+3. One game is one row, whatever it was called where it was read. A ROM is
+   looked up as "Contra (NES)", but the launcher and the session log call it
+   "Contra"; keyed on both, the unplayed twin was recommended back to someone
+   who had finished the game. unify_games() settles the name before anything
+   is written, and merge_twin_rows() folds in rows stored before it did.
 """
 
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta
 
 from db import encode_list, get_connection
-from interest import (ABORT_BELOW_SECONDS, ENGAGED_FROM_SECONDS,
-                      MIN_ABORTS_FOR_DISINTEREST)
+from interest import ENGAGED_FROM_SECONDS
 from model import repair_mojibake
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -214,11 +220,11 @@ def manual_played_sessions(manual, game_id_for, skip_game_ids, now=None):
     return out
 
 
-def parse_igdb_cache():
-    cache = {}
+def _igdb_cache_entries():
+    """(search query, IGDB id, resolved name) per line of igdb_cache.txt."""
     path = get_file_path("igdb_cache.txt")
     if not os.path.exists(path):
-        return cache
+        return
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -226,8 +232,33 @@ def parse_igdb_cache():
                 continue
             parts = line.split("=", 1)
             if len(parts) == 2:
-                cache[repair_mojibake(parts[0])] = parts[1].split("|", 1)[0]
-    return cache
+                igdb_id, _, resolved = parts[1].partition("|")
+                yield repair_mojibake(parts[0]), igdb_id, repair_mojibake(resolved.strip())
+
+
+def parse_igdb_cache():
+    return {query: igdb_id for query, igdb_id, _resolved in _igdb_cache_entries()}
+
+
+# What igdb_resolve_game() in source/igdb_manager.cpp appends to a ROM's name
+# to make its cache key. Must list every label used there: a missing one only
+# brings back the duplicate row for that console once its ROM is deleted.
+ROM_LOOKUP_LABELS = (
+    "Nintendo Switch", "Nintendo 3DS", "Nintendo DS", "PlayStation 2",
+    "PlayStation", "Nintendo 64", "NES", "SNES", "Game Boy", "GBA", "GameCube",
+    "Wii", "Wii U", "Xbox", "Xbox 360", "PlayStation 3", "PlayStation 4", "PSP",
+    "PS Vita", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar",
+    "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "Philips CD-i",
+)
+_ROM_LOOKUP = re.compile(
+    r" \((?:" + "|".join(map(re.escape, ROM_LOOKUP_LABELS)) + r"|platform \d+)\)$")
+
+
+def parse_rom_names():
+    """canonical name of a ROM lookup ("Contra (NES)") -> the game's own name."""
+    return {make_canonical(query): resolved
+            for query, _igdb_id, resolved in _igdb_cache_entries()
+            if resolved and _ROM_LOOKUP.search(query)}
 
 
 def _split_labels(raw):
@@ -469,41 +500,132 @@ def collect_games_and_sessions():
     return games, sessions
 
 
-def is_material(cur, user_id, added_sessions):
+def unify_games(games, sessions, rom_names, installed_by_id):
+    """Give every game one name, so it gets one row.
+
+    games, sessions -- from collect_games_and_sessions()
+    rom_names       -- parse_rom_names()
+    installed_by_id -- IGDB id -> (name, source) for what is installed, or None
+
+    An installed game takes the name the launcher shows; the IGDB id is what
+    joins the two spellings. A ROM lookup takes the name it resolved to, which
+    holds after the ROM is deleted as well. Nothing else is renamed: outside
+    the installed games a shared id is not proof enough, since a bad match can
+    file two different games under one.
+
+    Returns (games, sessions, aliases), aliases being old canonical name -> the
+    one now used.
+    """
+    installed_by_id = installed_by_id or {}
+    unified, moved, aliases, ranks = {}, {}, {}, {}
+    for gid, game in games.items():
+        canonical = make_canonical(game["name"])
+        external_id = str(game.get("external_id") or "")
+        is_installed = external_id in installed_by_id
+
+        name = rom_names.get(canonical, game["name"])
+        if is_installed:
+            name = installed_by_id[external_id][0]
+        if not make_canonical(name):
+            name = game["name"]
+        if make_canonical(name) != canonical:
+            aliases[canonical] = make_canonical(name)
+
+        moved[gid] = target = game_uuid(name)
+        # Two records for one game: the installed one describes it best, then
+        # whichever has metadata.
+        rank = (is_installed, game["rating"] is not None)
+        if target not in unified or rank > ranks[target]:
+            unified[target] = {**game, "name": name}
+            ranks[target] = rank
+
+    sessions = [{**s, "game_id": moved.get(s["game_id"], s["game_id"])}
+                for s in sessions]
+    return unified, sessions, aliases
+
+
+# What a kept row takes from its duplicate when it has none of its own: the
+# descriptions igdb_catalog.py fills in, which the launcher's files never carry.
+_MERGED_LISTS = ("keywords", "themes", "game_modes")
+
+
+def merge_game_rows(cur, dup_id, keep_id):
+    """Fold one game row into another and delete it.
+
+    The history attached to the duplicate is re-pointed at the surviving row
+    rather than deleted with it. That is not tidiness: sessions,
+    recommendations_cache and recommendation_events all carry a foreign key
+    into games, so deleting a referenced row raised "FOREIGN KEY constraint
+    failed" and took the WHOLE sync down with it -- every `installed` flag the
+    sync had just written rolled back with the transaction. The visible symptom
+    was games the user had uninstalled still holding slots in the "from your
+    library" section, because the flag that would have retired them never
+    reached disk. One stray impression row was enough.
+    """
+    for column in _MERGED_LISTS:
+        cur.execute(f"""
+            UPDATE games
+               SET {column} = (SELECT {column} FROM games WHERE game_id = ?)
+             WHERE game_id = ?
+               AND json_array_length(COALESCE({column}, '[]')) = 0
+        """, (dup_id, keep_id))
+    cur.execute("""
+        UPDATE games
+           SET cover_url = (SELECT cover_url FROM games WHERE game_id = ?)
+         WHERE game_id = ? AND COALESCE(cover_url, '') = ''
+    """, (dup_id, keep_id))
+
+    cur.execute("UPDATE sessions SET game_id = ? WHERE game_id = ?",
+                (keep_id, dup_id))
+    cur.execute("UPDATE recommendations_cache SET recommended_game = ? "
+                "WHERE recommended_game = ?", (keep_id, dup_id))
+    cur.execute("UPDATE recommendation_events SET game_id = ? "
+                "WHERE game_id = ?", (keep_id, dup_id))
+    cur.execute("DELETE FROM games WHERE game_id = ?", (dup_id,))
+
+
+def merge_twin_rows(cur, aliases, installed_by_id, current):
+    """Merge rows stored under a name unify_games() no longer uses.
+
+    aliases         -- old canonical name -> current one
+    installed_by_id -- IGDB id -> (name, source), or None
+    current         -- canonical names this sync wrote; never merged away
+
+    Two ways to find one: its old name, or an installed game's IGDB id. The
+    second also takes in the discovery catalog's row for a game the user owns
+    under another spelling, which was being offered to them as a new game.
+    Returns how many rows were merged.
+    """
+    rows = {canonical: (game_id, str(external_id or ""))
+            for canonical, game_id, external_id in cur.execute(
+                "SELECT canonical_name, game_id, external_id FROM games").fetchall()}
+
+    merged = 0
+    for canonical, (game_id, external_id) in rows.items():
+        if canonical in current:
+            continue
+        target = aliases.get(canonical)
+        if target is None and external_id in (installed_by_id or {}):
+            target = make_canonical(installed_by_id[external_id][0])
+        if not target or target == canonical or target not in rows:
+            continue
+        merge_game_rows(cur, game_id, rows[target][0])
+        merged += 1
+    return merged
+
+
+def is_material(added_sessions):
     """Could these newly inserted sessions actually move the ranking?
 
     Derived from the session bands rather than a fresh threshold, so there is
-    only one definition of what counts as playing a game:
-
-      * engaged (>= ENGAGED_FROM_SECONDS) enters the taste profile
-      * an abort reaching MIN_ABORTS_FOR_DISINTEREST with no engaged session
-        enters the disinterest set
-      * neutral (120-600s) is excluded from BOTH profiles by construction, so
-        it provably cannot change the output
+    only one definition of what counts as playing a game: an engaged session
+    (>= ENGAGED_FROM_SECONDS) enters the taste profile, and anything shorter is
+    neutral, however many there are, so it provably cannot change the output.
 
     The launcher uses this to avoid re-running the recommender — and therefore
     reshuffling the list — after a session that cannot have changed anything.
     """
-    if not added_sessions:
-        return False
-
-    for s in added_sessions:
-        if s["duration"] >= ENGAGED_FROM_SECONDS:
-            return True
-
-    # Only aborts left. One is never enough, so ask the database whether this
-    # game has now accumulated enough of them with no real play in between.
-    for s in {x["game_id"] for x in added_sessions}:
-        cur.execute("""
-            SELECT count(*) FILTER (WHERE duration_seconds < ?),
-                   count(*) FILTER (WHERE duration_seconds >= ?)
-            FROM sessions WHERE user_id = ? AND game_id = ?
-        """, (ABORT_BELOW_SECONDS, ENGAGED_FROM_SECONDS, user_id, s))
-        aborts, engaged = cur.fetchone()
-        if engaged == 0 and aborts >= MIN_ABORTS_FOR_DISINTEREST:
-            return True
-
-    return False
+    return any(s["duration"] >= ENGAGED_FROM_SECONDS for s in added_sessions)
 
 
 def judged_sessions(sessions, judge_keys, judge_since):
@@ -537,15 +659,12 @@ def sync_data(judge_keys=None, judge_since=None):
         print("[warn] installed_games.txt not found; treating every known game "
               "as installed. Launch the GUI once to generate it.")
 
-    # Canonical names of games matched through their IGDB id, so the backfill
-    # loop below does not insert a second row for one that is already handled.
-    matched_canonicals = set()
+    games, sessions, aliases = unify_games(
+        games, sessions, parse_rom_names(), installed_by_id)
+
     # Every canonical_name this run marks installed=1, so the sweep below can
-    # clear the rest. Not the same set as `installed`: a game matched through
-    # its IGDB id is stored under the cache's spelling of the name, not the
-    # launcher's.
+    # clear the rest.
     installed_canonicals = set()
-    id_matches = []
 
     for gid, g in games.items():
         canonical = make_canonical(g["name"])
@@ -555,26 +674,17 @@ def sync_data(judge_keys=None, judge_since=None):
         # keeps its own spelling and the UI cannot match the row back to a real
         # game, so an installed title renders as "NOT IN LIBRARY".
         #
-        # The IGDB id is tried first because it is exact. The canonical name is
-        # the fallback, and it is wrong in one specific, common case: IGDB
-        # renames the game, the launcher displays and records the new name, and
-        # this side only ever saw the folder name it searched with. "Neverness
-        # To Everness" against "Neverness to Everness: Dreamwalk Corridor" is
-        # the worked example -- it used to sync as installed=0 AND spawn a
-        # duplicate metadata-free row, which put a game the user owns into the
-        # Discover section labelled "NOT IN LIBRARY".
+        # The IGDB id is tried first because it is exact: unify_games() has
+        # already given such a game the launcher's name. The canonical name is
+        # the fallback for a game IGDB never resolved.
         if installed is None:
             name, source, is_installed = g["name"], "Local", True
         elif external_id and external_id in installed_by_id:
             name, source = installed_by_id[external_id]
             is_installed = True
-            matched_canonicals.add(make_canonical(name))
-            if make_canonical(name) != canonical:
-                id_matches.append((g["name"], name))
         elif canonical in installed:
             name, source = installed[canonical]
             is_installed = True
-            matched_canonicals.add(canonical)
         else:
             name, source, is_installed = g["name"], "Local", False
 
@@ -618,13 +728,8 @@ def sync_data(judge_keys=None, judge_since=None):
     # otherwise be silently missing from the library section entirely.
     if installed:
         for canonical, (name, source) in installed.items():
-            # Already handled above, under the cache's own canonical name and
-            # with its metadata attached. Inserting again here would key a
-            # SECOND row on the resolved name -- same game, no genres, and
-            # invisible to the recommender because a zero vector is filtered
-            # out of the candidate pool. That duplicate is what this skip
-            # exists to prevent.
-            if canonical in matched_canonicals:
+            # Already handled above, with its metadata attached.
+            if canonical in installed_canonicals:
                 continue
 
             cur.execute("""
@@ -636,6 +741,13 @@ def sync_data(judge_keys=None, judge_since=None):
                     source    = EXCLUDED.source
             """, (game_uuid(name), source, name, canonical))
             installed_canonicals.add(canonical)
+
+    # Before the sweep below, which would otherwise report every merged row as
+    # a game that has left the disk.
+    current = {make_canonical(g["name"]) for g in games.values()} | installed_canonicals
+    merged = merge_twin_rows(cur, aliases, installed_by_id, current)
+    if merged:
+        print(f"  merged {merged} duplicate row(s) stored under another name")
 
     # installed_games.txt is the whole truth about what is on the machine, so
     # anything still flagged installed that this run did not see has been
@@ -654,26 +766,10 @@ def sync_data(judge_keys=None, judge_since=None):
             print(f"  cleared installed flag on {cur.rowcount} game(s) that are "
                   f"no longer on disk")
 
-    if id_matches:
-        # Worth naming: this is the case that silently failed before, and
-        # seeing it in the log is how a future mismatch gets noticed.
-        for cache_name, resolved in id_matches:
-            print(f"  matched by IGDB id: {cache_name!r} -> {resolved!r}")
-
     # Remove duplicates left behind by earlier syncs, which created a second
     # metadata-free row whenever IGDB had renamed a game. Only rows with no
     # labels at all are touched, and only when the same game exists elsewhere
     # with real metadata, so nothing carrying information can be deleted.
-    #
-    # The history attached to a duplicate is re-pointed at the surviving row
-    # rather than deleted with it. That is not tidiness: sessions,
-    # recommendations_cache and recommendation_events all carry a foreign key
-    # into games, so deleting a referenced row raised "FOREIGN KEY constraint
-    # failed" and took the WHOLE sync down with it -- every `installed` flag
-    # this function had just written rolled back with the transaction. The
-    # visible symptom was games the user had uninstalled still holding slots in
-    # the "from your library" section, because the flag that would have
-    # retired them never reached disk. One stray impression row was enough.
     if installed_by_id:
         duplicates = cur.execute("""
             SELECT dup.game_id,
@@ -697,13 +793,7 @@ def sync_data(judge_keys=None, judge_since=None):
         for dup_id, keep_id in duplicates:
             if not keep_id:
                 continue
-            cur.execute("UPDATE sessions SET game_id = ? WHERE game_id = ?",
-                        (keep_id, dup_id))
-            cur.execute("UPDATE recommendations_cache SET recommended_game = ? "
-                        "WHERE recommended_game = ?", (keep_id, dup_id))
-            cur.execute("UPDATE recommendation_events SET game_id = ? "
-                        "WHERE game_id = ?", (keep_id, dup_id))
-            cur.execute("DELETE FROM games WHERE game_id = ?", (dup_id,))
+            merge_game_rows(cur, dup_id, keep_id)
             removed += 1
         if removed:
             print(f"  removed {removed} duplicate row(s) left by earlier syncs")
@@ -725,7 +815,9 @@ def sync_data(judge_keys=None, judge_since=None):
         derived.extend(synthesize_steam_sessions(
             game_id, canonical, total_seconds, last_played))
 
-    manual = parse_manual_played()
+    # Under the names the rows have now, so a mark still finds its game.
+    manual = [(aliases.get(make_canonical(name), name), igdb_id, added_at)
+              for name, igdb_id, added_at in parse_manual_played()]
 
     def game_id_for(canonical):
         cur.execute("SELECT game_id FROM games WHERE canonical_name = ?", (canonical,))
@@ -797,14 +889,15 @@ def sync_data(judge_keys=None, judge_since=None):
               + (f", {retracted} synthetic row(s) retracted" if retracted else ""))
 
     # A retraction removes an engaged session, which always moves the profile;
-    # is_material() only ever sees additions.
-    material = is_material(cur, user_id, added) or retracted > 0
+    # is_material() only ever sees additions. So does a merge, which moves play
+    # history onto the row the recommender reads.
+    material = is_material(added) or retracted > 0 or merged > 0
 
     # The session the launcher just recorded, judged by the same bands whether
     # this run inserted it or an earlier one did. MATERIAL alone cannot say: it
     # is 0 both for a session too short to count and for one already synced.
     judged = judged_sessions(sessions, judge_keys, judge_since)
-    session_counts = is_material(cur, user_id, judged) if judged else None
+    session_counts = is_material(judged) if judged else None
 
     events = ingest_feedback_events(cur, user_id)
 

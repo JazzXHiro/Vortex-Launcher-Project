@@ -47,7 +47,7 @@ except Exception:  # pragma: no cover - depends on the install, not the code
 # string, and _labels() would then split it on commas into garbage tokens
 # rather than failing loudly.
 ARRAY_COLUMNS = frozenset({"genres", "tags", "themes", "game_modes", "keywords",
-                           "platforms", "steam_tags"})
+                           "platforms", "steam_tags", "ai_keywords"})
 
 # Columns the v2 schema declared TIMESTAMP. psycopg2 returned real datetime
 # objects for these and callers rely on it -- interest.recency_weight() does
@@ -190,12 +190,28 @@ def _migrate(conn):
     for name, sql_type in (("on_pc", "INTEGER"), ("platforms", "TEXT"),
                            ("steam_reviews", "INTEGER"), ("steam_positive", "INTEGER"),
                            ("steam_label", "TEXT"), ("steam_tags", "TEXT"),
-                           ("steam_checked_at", "TEXT"), ("admitted_by", "TEXT")):
+                           ("steam_checked_at", "TEXT"), ("admitted_by", "TEXT"),
+                           ("ai_keywords", "TEXT")):
         if name not in columns:
             conn.execute(f"ALTER TABLE games ADD COLUMN {name} {sql_type}")
             added = True
     if added:
         conn.commit()
+
+    # Steam's AI disclosures (ai_disclosure.py). A table of its own, so
+    # IF NOT EXISTS is the whole migration.
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_disclosure (
+        steam_appid INTEGER PRIMARY KEY,
+        disclosure TEXT NOT NULL,
+        checked_at TEXT NOT NULL)""")
+    # The game's name and IGDB id, for the blocked-games list: filled in by
+    # ai_disclosure.blocked_games() for games seen only in Browse, which have
+    # no row in `games` to take them from.
+    disclosure_columns = {row[1] for row in conn.execute("PRAGMA table_info(ai_disclosure)")}
+    for name, sql_type in (("name", "TEXT"), ("igdb_id", "INTEGER")):
+        if name not in disclosure_columns:
+            conn.execute(f"ALTER TABLE ai_disclosure ADD COLUMN {name} {sql_type}")
+    conn.commit()
 
 
 def _ensure_schema(conn):

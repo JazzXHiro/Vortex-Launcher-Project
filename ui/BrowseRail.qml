@@ -4,8 +4,9 @@ import QtQuick.Controls
 import Vortex
 
 // One titled, sideways-scrolling row of covers on the Browse tab, with edge
-// arrows for the mouse. BrowsePage stacks two -- new releases and upcoming --
-// and hands both the same card, sized by the page so the rows match.
+// arrows for the mouse, that folds to its title from a chevron beside it.
+// BrowsePage stacks three -- new releases, upcoming and newly announced --
+// and hands them all the same card, sized by the page so the rows match.
 Item {
     id: rail
 
@@ -26,18 +27,117 @@ Item {
 
     readonly property ListView list: railList
 
-    height: railList.y + railList.height
+    // The rail's own copy of `cards`, so a card can leave without the rest
+    // being rebuilt. A new answer from the bridge is a new array either way;
+    // when it is the old one with cards taken out -- the AI slop filter
+    // finding a game after the rail is up, a game marked as AI slop -- only
+    // those cards go, sliding up and fading while the ones after them close
+    // the gap. Anything else is a fresh rail, rebuilt from the front.
+    // One role, named modelData, so the page's card reads it as it would an
+    // array's element.
+    ListModel { id: railItems }
+    property var shownKeys: []
+    function cardKey(card) {
+        return card && card.igdbId !== undefined ? String(card.igdbId) : JSON.stringify(card)
+    }
+    function isRemoval(oldKeys, newKeys) {
+        if (newKeys.length === 0 || newKeys.length >= oldKeys.length)
+            return false
+        let at = 0
+        for (let i = 0; i < oldKeys.length && at < newKeys.length; i++)
+            if (oldKeys[i] === newKeys[at]) at++
+        return at === newKeys.length
+    }
+    function syncCards() {
+        const next = rail.cards || []
+        const nextKeys = next.map(rail.cardKey)
+        if (rail.isRemoval(rail.shownKeys, nextKeys)) {
+            const keep = {}
+            nextKeys.forEach(function (key) { keep[key] = true })
+            for (let i = rail.shownKeys.length - 1; i >= 0; i--)
+                if (!keep[rail.shownKeys[i]])
+                    railItems.remove(i)
+            rail.shownKeys = nextKeys
+            return
+        }
+        railItems.clear()
+        for (let i = 0; i < next.length; i++)
+            railItems.append({ modelData: next[i] })
+        rail.shownKeys = nextKeys
+        // A fresh rail starts from the front.
+        railScroll.stop()
+        railList.contentX = railList.startX
+        railList.currentIndex = rail.padActive && railList.count > 0 ? 0 : -1
+    }
+    onCardsChanged: rail.syncCards()
+    Component.onCompleted: rail.syncCards()
+
+    // Folded down to its title by the chevron beside it. Open to begin with;
+    // the page binds it to the saved setting. A click on the title only asks
+    // for the change, so the page can save it.
+    property bool expanded: true
+    signal toggleRequested()
+    // 0 folded, 1 open; eases between, so the rails under it slide rather
+    // than jump.
+    property real openness: rail.expanded ? 1 : 0
+    Behavior on openness { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+    readonly property string iconFont:
+        Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
+            ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
+
+    height: rail.titleHeight
+            + (railList.y + railList.height - rail.titleHeight) * rail.openness
+    // Only while folding or folded, so an open rail's covers can still pop
+    // past its edges.
+    clip: rail.openness < 1
     // An empty rail closes up, so the one under it moves into its place.
     visible: railList.count > 0
 
-    Text {
-        id: railTitle
+    // The title and its chevron, one click target. Above the list, whose
+    // pop room tucks under the title and would otherwise take the click.
+    Item {
+        id: railHeader
+        readonly property bool hovered: railHeaderArea.containsMouse && rail.mouseInControl
         x: railList.leftMargin
+        z: 1
+        width: railHeaderRow.implicitWidth
         height: rail.titleHeight
-        verticalAlignment: Text.AlignVCenter
-        text: rail.title
-        color: Theme.textFaint
-        font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+
+        Row {
+            id: railHeaderRow
+            height: parent.height
+            spacing: 8
+
+            Text {
+                id: railTitle
+                height: rail.titleHeight
+                verticalAlignment: Text.AlignVCenter
+                text: rail.title
+                color: railHeader.hovered ? Theme.textMuted : Theme.textFaint
+                font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                Behavior on color { ColorAnimation { duration: 150 } }
+            }
+
+            // Points right when folded, turns down when open.
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: String.fromCharCode(0xE76C)   // chevron right
+                font.family: rail.iconFont
+                font.pixelSize: 9
+                color: railTitle.color
+                rotation: 90 * rail.openness
+            }
+        }
+
+        MouseArea {
+            id: railHeaderArea
+            // A little past the text, so the small title is easy to hit.
+            anchors { fill: parent; margins: -6 }
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: rail.toggleRequested()
+        }
     }
 
     ListView {
@@ -54,6 +154,8 @@ Item {
         // The pop room above the covers tucks under the title.
         y: railTitle.height + 8 - rail.popRoom
         width: rail.width
+        opacity: rail.openness
+        visible: rail.openness > 0
         height: rail.cardHeight + 2 * rail.popRoom
         orientation: ListView.Horizontal
         spacing: 20
@@ -61,9 +163,25 @@ Item {
         rightMargin: rail.popRoom + 16
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: rail.cards
+        model: railItems
         currentIndex: -1
         delegate: rail.card
+
+        // A card leaving: it rises and fades, then the cards after it slide
+        // over to close the gap. It rises by the pop room and no further: the
+        // list clips there, and a higher rise had its top cut off.
+        remove: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; to: 0; duration: 300; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "y"; to: -rail.popRoom; duration: 300; easing.type: Easing.OutCubic }
+            }
+        }
+        removeDisplaced: Transition {
+            SequentialAnimation {
+                PauseAnimation { duration: 180 }
+                NumberAnimation { property: "x"; duration: 340; easing.type: Easing.OutCubic }
+            }
+        }
 
         // VortexScrollBar is vertical-only.
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -87,29 +205,10 @@ Item {
             easing.type: Easing.OutCubic
         }
 
-        // A horizontal ListView ignores the vertical wheel entirely, and that
-        // is the only wheel most mice have. Turn it into sideways scrolling;
-        // a touchpad's sideways swipe still reaches the list on its own.
-        WheelHandler {
-            orientation: Qt.Vertical
-            onWheel: (event) => {
-                // A touchpad reports pixels; a mouse notch (120) moves about a card.
-                const delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y
-                                                       : event.angleDelta.y * 1.5
-                if (delta === 0)
-                    return
-                railScroll.stop()
-                railList.contentX = Math.max(railList.startX,
-                                             Math.min(railList.endX, railList.contentX - delta))
-            }
-        }
+        // No wheel handling: the vertical wheel passes through to the page,
+        // which scrolls the rails as a whole. The rail itself moves sideways
+        // by the edge arrows, a drag, a touchpad's sideways swipe or the pad.
 
-        // A refreshed list is a new array; start from the front of it.
-        onModelChanged: {
-            railScroll.stop()
-            railList.contentX = railList.startX
-            railList.currentIndex = rail.padActive && railList.count > 0 ? 0 : -1
-        }
     }
 
     // Over the rail's ends, centred on the covers. Each shows only while there
@@ -120,7 +219,7 @@ Item {
         delegate: Rectangle {
             id: railArrow
             required property int modelData
-            readonly property bool active: rail.mouseInControl
+            readonly property bool active: rail.mouseInControl && rail.expanded
                 && (railArrow.modelData < 0 ? railList.canBack : railList.canForward)
             readonly property bool hovered: railArrowArea.containsMouse
 

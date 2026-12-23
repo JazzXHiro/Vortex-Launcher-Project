@@ -15,6 +15,7 @@
 #include "steam_client_internal.h"
 #include "steam_manager.h"
 #include "secrets.h"
+#include "sega_disc.h"
 #include "steamgriddb_manager.h"
 #include "switch_emulators.h"
 #include "trailer_playlist_server.h"
@@ -26,6 +27,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QGuiApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -39,6 +41,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScreen>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -64,6 +67,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -74,12 +78,12 @@
 
 namespace fs = std::filesystem;
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Base directory owning Images/, local_game_dirs.txt and the caches: the folder
 // the executable lives in. Shared with the CLI through app_paths.h so both
-// binaries always agree — this used to search upward for a folder containing
+// binaries always agree â€” this used to search upward for a folder containing
 // "Images", which landed somewhere different depending on the build layout.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 static fs::path resolveBaseDir() {
     return app_data_dir();
 }
@@ -88,20 +92,356 @@ static fs::path resolveBaseDir() {
 static void writeTrayWatchlist(const fs::path &baseDir,
                                const std::vector<BridgeGame> &games);
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Constructor
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_baseDir(resolveBaseDir()) {
     init_stats_manager(m_baseDir.string());
     repair_metadata_cache_file();
     m_switch = load_switch_settings();
+    m_n3ds   = load_n3ds_settings();
+    m_ds     = load_ds_settings();
+    m_ps2    = load_ps2_settings();
+    m_ps1    = load_ps1_settings();
+    m_n64    = load_n64_settings();
+    m_nes    = load_nes_settings();
+    m_a2600  = load_a2600_settings();
+    m_a5200  = load_a5200_settings();
+    m_a7800  = load_a7800_settings();
+    m_jaguar  = load_jaguar_settings();
+    m_genesis = load_genesis_settings();
+    m_saturn  = load_saturn_settings();
+    m_dreamcast = load_dreamcast_settings();
+    m_cdi = load_cdi_settings();
+    m_snes   = load_snes_settings();
+    m_gb     = load_gb_settings();
+    m_gc     = load_gc_settings();
+    m_wii    = load_wii_settings();
+    m_wiiu   = load_wiiu_settings();
+    m_xbox   = load_xbox_settings();
+    m_x360   = load_xbox360_settings();
+    m_ps3    = load_ps3_settings();
+    m_ps4    = load_ps4_settings();
+    m_psp    = load_psp_settings();
+    m_vita   = load_vita_settings();
+    // Mesen plays the SNES too: one set up for the NES before SNES support
+    // came is offered for SNES games as well, once.
+    if (!snes_settings_exist())
+        for (const NesEmulator &e : m_nes.emulators)
+            if (e.kind == NesKind::Mesen)
+                for (const SnesEmulator &s : identify_snes_emulators(e.exe)) {
+                    add_snes_emulator(m_snes, s);
+                    vlog::line("SNES", "emulator taken from the NES list: " + s.brand +
+                                           " " + s.version + " -- " + s.exe.u8string());
+                    save_snes_settings(m_snes);
+                }
+    // Mesen and RetroArch play the Game Boy too: the ones set up for another
+    // console before Game Boy support came are offered for Game Boy games as
+    // well, once (RetroArch with each Game Boy core it has).
+    if (!gb_settings_exist()) {
+        std::vector<fs::path> exes;
+        // The lists spell one exe more than one way ("D:/x\\retroarch.exe").
+        const auto take = [&exes](const fs::path &exe) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            for (const fs::path &have : exes)
+                if (QString::fromStdWString(have.wstring())
+                        .compare(QString::fromStdWString(tidy.wstring()), Qt::CaseInsensitive) == 0)
+                    return;
+            exes.push_back(tidy);
+        };
+        for (const NesEmulator &e : m_nes.emulators)   take(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) take(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     take(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   take(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   take(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   take(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     take(e.exe);
+        bool any = false;
+        for (const fs::path &exe : exes)
+            for (const GbEmulator &g : identify_gb_emulators(exe)) {
+                add_gb_emulator(m_gb, g);
+                vlog::line("Game Boy", "emulator taken from another console's list: " + g.brand +
+                                           " " + g.version + " -- " + g.exe.u8string());
+                any = true;
+            }
+        if (any)
+            save_gb_settings(m_gb);
+    }
+    // RetroArch plays the Atari 2600 too: one set up for another console is
+    // offered for Atari 2600 games as well when it has the Stella core, once.
+    if (!a2600_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            for (const A2600Emulator &a : identify_a2600_emulators(tidy)) {
+                if (m_a2600.find(a.id))
+                    continue;
+                add_a2600_emulator(m_a2600, a);
+                vlog::line("Atari 2600", "emulator taken from another console's list: " + a.brand +
+                                             " " + a.version + " -- " + a.exe.u8string());
+                save_a2600_settings(m_a2600);
+            }
+        }
+    }
+    // And the Atari 5200, the same way, with the a5200 core.
+    if (!a5200_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            for (const A5200Emulator &a : identify_a5200_emulators(tidy)) {
+                if (m_a5200.find(a.id))
+                    continue;
+                add_a5200_emulator(m_a5200, a);
+                vlog::line("Atari 5200", "emulator taken from another console's list: " + a.brand +
+                                             " " + a.version + " -- " + a.exe.u8string());
+                save_a5200_settings(m_a5200);
+            }
+        }
+    }
+    // And the Atari 7800, the same way, with the ProSystem core.
+    if (!a7800_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            for (const A7800Emulator &a : identify_a7800_emulators(tidy)) {
+                if (m_a7800.find(a.id))
+                    continue;
+                add_a7800_emulator(m_a7800, a);
+                vlog::line("Atari 7800", "emulator taken from another console's list: " + a.brand +
+                                             " " + a.version + " -- " + a.exe.u8string());
+                save_a7800_settings(m_a7800);
+            }
+        }
+    }
+    // And the Atari Jaguar, the same way, with the Virtual Jaguar core.
+    if (!jaguar_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const A7800Emulator &e : m_a7800.emulators) exes.push_back(e.exe);
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            for (const JaguarEmulator &a : identify_jaguar_emulators(tidy)) {
+                if (m_jaguar.find(a.id))
+                    continue;
+                add_jaguar_emulator(m_jaguar, a);
+                vlog::line("Atari Jaguar", "emulator taken from another console's list: " + a.brand +
+                                             " " + a.version + " -- " + a.exe.u8string());
+                save_jaguar_settings(m_jaguar);
+            }
+        }
+    }
+    // And the Genesis, 32X and Sega CD, the same way, with RetroArch's cores for
+    // them. No default is set by it, so the first scan still picks among all of
+    // them.
+    if (!genesis_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const A7800Emulator &e : m_a7800.emulators) exes.push_back(e.exe);
+        std::vector<GenesisEmulator> taken;
+        std::set<fs::path> seen;
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            if (!seen.insert(tidy).second)
+                continue;
+            for (const GenesisEmulator &g : identify_genesis_emulators(tidy)) {
+                if (std::any_of(taken.begin(), taken.end(),
+                                [&](const GenesisEmulator &t) { return t.id == g.id; }))
+                    continue;
+                taken.push_back(g);
+                vlog::line("Genesis", "emulator taken from another console's list: " + g.brand +
+                                          " " + g.version + " -- " + g.exe.u8string());
+            }
+        }
+        if (!taken.empty()) {
+            add_genesis_emulators(m_genesis, taken);
+            m_genesis.defaultIds.clear();
+            save_genesis_settings(m_genesis);
+        }
+    }
+    // And the Saturn, the same way, with RetroArch's cores for it.
+    if (!saturn_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const A7800Emulator &e : m_a7800.emulators) exes.push_back(e.exe);
+        for (const GenesisEmulator &e : m_genesis.emulators) exes.push_back(e.exe);
+        std::vector<SaturnEmulator> taken;
+        std::set<fs::path> seen;
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            if (!seen.insert(tidy).second)
+                continue;
+            for (const SaturnEmulator &g : identify_saturn_emulators(tidy)) {
+                if (std::any_of(taken.begin(), taken.end(),
+                                [&](const SaturnEmulator &t) { return t.id == g.id; }))
+                    continue;
+                taken.push_back(g);
+                vlog::line("Saturn", "emulator taken from another console's list: " + g.brand +
+                                          " " + g.version + " -- " + g.exe.u8string());
+            }
+        }
+        if (!taken.empty()) {
+            add_saturn_emulators(m_saturn, taken);
+            m_saturn.defaultId.clear();
+            save_saturn_settings(m_saturn);
+        }
+    }
+    // And the Dreamcast, the same way, with RetroArch's Flycast core.
+    if (!dreamcast_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const A7800Emulator &e : m_a7800.emulators) exes.push_back(e.exe);
+        for (const GenesisEmulator &e : m_genesis.emulators) exes.push_back(e.exe);
+        for (const SaturnEmulator &e : m_saturn.emulators) exes.push_back(e.exe);
+        std::vector<DreamcastEmulator> taken;
+        std::set<fs::path> seen;
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            if (!seen.insert(tidy).second)
+                continue;
+            for (const DreamcastEmulator &g : identify_dreamcast_emulators(tidy)) {
+                if (std::any_of(taken.begin(), taken.end(),
+                                [&](const DreamcastEmulator &t) { return t.id == g.id; }))
+                    continue;
+                taken.push_back(g);
+                vlog::line("Dreamcast", "emulator taken from another console's list: " + g.brand +
+                                          " " + g.version + " -- " + g.exe.u8string());
+            }
+        }
+        if (!taken.empty()) {
+            add_dreamcast_emulators(m_dreamcast, taken);
+            m_dreamcast.defaultId.clear();
+            save_dreamcast_settings(m_dreamcast);
+        }
+    }
+    // And the Philips CD-i, the same way, with RetroArch's cores for it.
+    if (!cdi_settings_exist()) {
+        std::vector<fs::path> exes;
+        for (const NesEmulator &e : m_nes.emulators)   exes.push_back(e.exe);
+        for (const SnesEmulator &e : m_snes.emulators) exes.push_back(e.exe);
+        for (const GbEmulator &e : m_gb.emulators)     exes.push_back(e.exe);
+        for (const DsEmulator &e : m_ds.emulators)     exes.push_back(e.exe);
+        for (const Ps1Emulator &e : m_ps1.emulators)   exes.push_back(e.exe);
+        for (const Ps2Emulator &e : m_ps2.emulators)   exes.push_back(e.exe);
+        for (const PspEmulator &e : m_psp.emulators)   exes.push_back(e.exe);
+        for (const N64Emulator &e : m_n64.emulators)   exes.push_back(e.exe);
+        for (const GcEmulator &e : m_gc.emulators)     exes.push_back(e.exe);
+        for (const A2600Emulator &e : m_a2600.emulators) exes.push_back(e.exe);
+        for (const A5200Emulator &e : m_a5200.emulators) exes.push_back(e.exe);
+        for (const A7800Emulator &e : m_a7800.emulators) exes.push_back(e.exe);
+        for (const GenesisEmulator &e : m_genesis.emulators) exes.push_back(e.exe);
+        for (const SaturnEmulator &e : m_saturn.emulators) exes.push_back(e.exe);
+        for (const DreamcastEmulator &e : m_dreamcast.emulators) exes.push_back(e.exe);
+        std::vector<CdiEmulator> taken;
+        std::set<fs::path> seen;
+        for (const fs::path &exe : exes) {
+            const fs::path tidy = fs::path(exe).make_preferred().lexically_normal();
+            if (!seen.insert(tidy).second)
+                continue;
+            for (const CdiEmulator &g : identify_cdi_emulators(tidy)) {
+                if (std::any_of(taken.begin(), taken.end(),
+                                [&](const CdiEmulator &t) { return t.id == g.id; }))
+                    continue;
+                taken.push_back(g);
+                vlog::line("CD-i", "emulator taken from another console's list: " + g.brand +
+                                          " " + g.version + " -- " + g.exe.u8string());
+            }
+        }
+        if (!taken.empty()) {
+            add_cdi_emulators(m_cdi, taken);
+            m_cdi.defaultId.clear();
+            save_cdi_settings(m_cdi);
+        }
+    }
+    // Dolphin plays the Wii too: one set up for GameCube before Wii support
+    // came is offered for Wii games as well, once.
+    if (!wii_settings_exist()) {
+        for (const GcEmulator &e : m_gc.emulators)
+            if (e.kind == GcKind::Dolphin)
+                for (const WiiEmulator &w : identify_wii_emulators(e.exe)) {
+                    add_wii_emulator(m_wii, w);
+                    vlog::line("Wii", "emulator taken from the GameCube list: " + w.brand +
+                                          " " + w.version + " -- " + w.exe.u8string());
+                }
+        save_wii_settings(m_wii);
+    }
     // Before the saved lists: loading them applies cached live art.
     loadLiveArtCache();
     loadWishlist();
     loadFavoriteSnapshots();
     loadRemovedGames();
     loadPlayedLedger();
+    loadFinished();
     seedPlayedLedgerFromStats();
     backfillPlayedLedgerMetadata();
     loadPlatformGroups();
@@ -115,6 +455,30 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_steamAccountTimer->setInterval(10 * 1000);
     connect(m_steamAccountTimer, &QTimer::timeout, this, &VortexBridge::pollSteamAccount);
     m_steamAccountTimer->start();
+    // New games on Steam or Epic show up without a rescan or a relaunch: the
+    // owned lists are asked again every ten minutes and when the window comes
+    // back to the front (both inside the ten-minute throttle), and from the
+    // Library's refresh button. Only a store with a live sign-in is asked.
+    m_ownedRefreshTimer = new QTimer(this);
+    m_ownedRefreshTimer->setInterval(10 * 60 * 1000);
+    connect(m_ownedRefreshTimer, &QTimer::timeout, this, [this]() {
+        refreshOwnedStores(QStringLiteral("timer"), false, true, true);
+    });
+    m_ownedRefreshTimer->start();
+    m_steamOwnedTimeout = new QTimer(this);
+    m_steamOwnedTimeout->setSingleShot(true);
+    m_steamOwnedTimeout->setInterval(2 * 60 * 1000);   // the page gives up at 90 s itself
+    connect(m_steamOwnedTimeout, &QTimer::timeout, this, [this]() {
+        setSteamOwnedInFlight(false, QStringLiteral("no report from the store page after 2 min -- "
+                                                    "counting the read as over"));
+    });
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(gui, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state == Qt::ApplicationActive)
+                        refreshOwnedStores(QStringLiteral("window focus"), false, true, true);
+                });
+    }
     initEpic();
     loadDetailsCache();
     loadUnassignedSessions();
@@ -174,7 +538,7 @@ static std::string trimCopy(std::string value) {
     return value.substr(first, last - first + 1);
 }
 
-// Single location — baseDir is the executable's own folder. There used to be a
+// Single location â€” baseDir is the executable's own folder. There used to be a
 // second "beside the exe" fallback here; reading two files merged their contents
 // and writing updated both, which let separate copies drift out of sync.
 static std::vector<fs::path> localGameConfigPaths(const fs::path &baseDir) {
@@ -224,15 +588,15 @@ static void writeLocalGameDirectories(const std::vector<fs::path> &dirs,
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// name_overrides.txt — titles the user typed over the scanned ones.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// name_overrides.txt â€” titles the user typed over the scanned ones.
 //
 // "INSTALL_DIR|NAME", appended to and last-line-wins like exe_cache.txt, with an
 // empty NAME putting the scanned title back. Keyed by install directory because
 // that is fixed in pass 1, where the name is exactly what is being replaced.
 // A pipe rather than exe_cache's '=' because Windows paths may hold '=' but
 // never '|', so the first pipe always ends the path whatever the title holds.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 static fs::path nameOverridesPath() {
     return app_data_path("name_overrides.txt");
 }
@@ -279,14 +643,99 @@ static bool appendNameOverride(const fs::path &installDir, const std::string &na
 // its title is never swapped for IGDB's spelling.
 static void resolveIgdb(BridgeGame &bg) {
     IgdbGameInfo info;
-    // A Switch game's name is often a PC game's too; only the Switch entry
-    // has the right art and metadata.
-    const int platform = bg.source == "Switch" ? kIgdbPlatformSwitch : 0;
+    // A Switch, 3DS, DS, PS1, PS2, PS3, PS4, PSP, PS Vita, N64, NES, SNES, Atari 2600, Atari 5200, Atari 7800, Atari Jaguar, Genesis, Sega 32X, Sega CD, Saturn, Dreamcast, CD-i, Game Boy, GBA, GameCube, Wii, Wii U, Xbox or Xbox 360 game's name is often a PC game's too; only the
+    // console entry has the right art and metadata.
+    const int platform = bg.source == "Switch" ? kIgdbPlatformSwitch
+                       : bg.source == "Xbox 360" ? kIgdbPlatformXbox360
+                       : bg.source == "PS3"    ? kIgdbPlatformPs3
+                       : bg.source == "PS4"    ? kIgdbPlatformPs4
+                       : bg.source == "PSP"    ? kIgdbPlatformPsp
+                       : bg.source == "PS Vita" ? kIgdbPlatformVita
+                       : bg.source == "3DS"    ? kIgdbPlatform3ds
+                       : bg.source == "DS"     ? kIgdbPlatformDs
+                       : bg.source == "PS2"    ? kIgdbPlatformPs2
+                       : bg.source == "PS1"    ? kIgdbPlatformPs1
+                       : bg.source == "N64"    ? kIgdbPlatformN64
+                       : bg.source == "NES"    ? kIgdbPlatformNes
+                       : bg.source == "SNES"   ? kIgdbPlatformSnes
+                       : bg.source == "Atari 2600" ? kIgdbPlatformAtari2600
+                       : bg.source == "Atari 5200" ? kIgdbPlatformAtari5200
+                       : bg.source == "Atari 7800" ? kIgdbPlatformAtari7800
+                       : bg.source == "Atari Jaguar" ? kIgdbPlatformJaguar
+                       : bg.source == "Genesis" ? kIgdbPlatformGenesis
+                       : bg.source == "Sega 32X" ? kIgdbPlatformSega32x
+                       : bg.source == "Sega CD" ? kIgdbPlatformSegaCd
+                       : bg.source == "Saturn" ? kIgdbPlatformSaturn
+                       : bg.source == "Dreamcast" ? kIgdbPlatformDreamcast
+                       : bg.source == "CD-i" ? kIgdbPlatformCdi
+                       : bg.source == "Game Boy" ? kIgdbPlatformGb
+                       : bg.source == "GBA"    ? kIgdbPlatformGba
+                       : bg.source == "GameCube" ? kIgdbPlatformGameCube
+                       : bg.source == "Wii"    ? kIgdbPlatformWii
+                       : bg.source == "Wii U"  ? kIgdbPlatformWiiU
+                       : bg.source == "Xbox"   ? kIgdbPlatformXbox
+                                               : 0;
     if (!bg.customName.empty())
         info = igdb_resolve_game(bg.name, false, 0, platform);
-    else if (bg.source == "Switch")
+    else if (bg.source == "Switch" || bg.source == "3DS" || bg.source == "DS" ||
+             bg.source == "PS1" || bg.source == "PS2" || bg.source == "N64" ||
+             bg.source == "NES" || bg.source == "SNES" || bg.source == "Game Boy" ||
+             bg.source == "Atari 2600" || bg.source == "Atari 5200" || bg.source == "Atari 7800" || bg.source == "Atari Jaguar" ||
+             is_sega_source(bg.source) || bg.source == "Saturn" || bg.source == "Dreamcast" || bg.source == "CD-i" ||
+             bg.source == "GBA" || bg.source == "GameCube" ||
+             bg.source == "Wii" || bg.source == "Wii U" || bg.source == "Xbox" ||
+             bg.source == "Xbox 360" || bg.source == "PS3" || bg.source == "PS4" ||
+             bg.source == "PSP" ||
+             bg.source == "PS Vita") {
         info = igdb_resolve_game(bg.scannedName.empty() ? bg.name : bg.scannedName,
                                  false, 0, platform);
+        // A DS ROM's file name can be anything; its banner says what it is.
+        if (info.id <= 0 && bg.source == "DS" && !bg.dsBannerTitle.empty())
+            info = igdb_resolve_game(bg.dsBannerTitle, false, 0, platform);
+        // A PS2 disc's serial names it in PCSX2's database, whatever the file is called.
+        if (info.id <= 0 && bg.source == "PS2" && !bg.ps2GameTitle.empty())
+            info = igdb_resolve_game(bg.ps2GameTitle, false, 0, platform);
+        // A PS1 disc's serial names it in DuckStation's database the same way.
+        if (info.id <= 0 && bg.source == "PS1" && !bg.ps1GameTitle.empty())
+            info = igdb_resolve_game(bg.ps1GameTitle, false, 0, platform);
+        // An N64 ROM's header names the game in capitals ("SUPER MARIO 64").
+        if (info.id <= 0 && bg.source == "N64" && !bg.n64InternalName.empty())
+            info = igdb_resolve_game(bg.n64InternalName, false, 0, platform);
+        // An SNES ROM's header names it too, in capitals and often cut short.
+        if (info.id <= 0 && bg.source == "SNES" && !bg.snesInternalName.empty())
+            info = igdb_resolve_game(bg.snesInternalName, false, 0, platform);
+        // A Game Boy or GBA ROM's header names it too, in capitals and cut short.
+        if (info.id <= 0 && (bg.source == "Game Boy" || bg.source == "GBA") &&
+            !bg.gbInternalName.empty())
+            info = igdb_resolve_game(bg.gbInternalName, false, 0, platform);
+        // A GameCube disc's id names it in Dolphin's GameTDB list.
+        if (info.id <= 0 && bg.source == "GameCube" && !bg.gcGameTitle.empty())
+            info = igdb_resolve_game(bg.gcGameTitle, false, 0, platform);
+        // A Wii disc's id names it in the same list.
+        if (info.id <= 0 && bg.source == "Wii" && !bg.wiiGameTitle.empty())
+            info = igdb_resolve_game(bg.wiiGameTitle, false, 0, platform);
+        // A Wii U game's meta.xml name, when the name searched was another.
+        if (info.id <= 0 && bg.source == "Wii U" && !bg.wiiuTitle.empty() &&
+            bg.wiiuTitle != (bg.scannedName.empty() ? bg.name : bg.scannedName))
+            info = igdb_resolve_game(bg.wiiuTitle, false, 0, platform);
+        // An Xbox disc's XBE names the game, whatever the file is called.
+        if (info.id <= 0 && bg.source == "Xbox" && !bg.xboxGameTitle.empty())
+            info = igdb_resolve_game(bg.xboxGameTitle, false, 0, platform);
+        // An Xbox 360 game's title from Xenia Manager or its package header.
+        if (info.id <= 0 && bg.source == "Xbox 360" && !bg.x360GameTitle.empty())
+            info = igdb_resolve_game(bg.x360GameTitle, false, 0, platform);
+        // A PS3 game's PARAM.SFO title, when the name searched was another.
+        if (info.id <= 0 && bg.source == "PS3" && !bg.ps3Title.empty() &&
+            bg.ps3Title != (bg.scannedName.empty() ? bg.name : bg.scannedName))
+            info = igdb_resolve_game(bg.ps3Title, false, 0, platform);
+        // A PSP game's PARAM.SFO title ("TEKKEN 6"), when the name searched was another.
+        if (info.id <= 0 && bg.source == "PSP" && !bg.pspTitle.empty() &&
+            bg.pspTitle != (bg.scannedName.empty() ? bg.name : bg.scannedName))
+            info = igdb_resolve_game(bg.pspTitle, false, 0, platform);
+        // A PS Vita game's short title ("DESIRE" for "DESIRE remaster ver.").
+        if (info.id <= 0 && bg.source == "PS Vita" && !bg.vitaShortTitle.empty())
+            info = igdb_resolve_game(bg.vitaShortTitle, false, 0, platform);
+    }
     else if (bg.source == "Steam")
         info = igdb_resolve_game(bg.name, false, bg.appid);
     // A Riot install sits in a patchline folder (...\VALORANT\live), and IGDB
@@ -315,9 +764,9 @@ static void resolveIgdb(BridgeGame &bg) {
         bg.name = info.name;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Private helpers
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setLoading(bool val) {
     if (m_isLoading != val) {
         m_isLoading = val;
@@ -372,7 +821,7 @@ static void removeLegacyCandidateImages(const fs::path &baseDir) {
                           (removeEc ? " -- some files could not be removed" : ""));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Where unowned artwork comes from.
 //
 // Steam's CDN is addressable straight from an appid, with none of the search
@@ -380,7 +829,7 @@ static void removeLegacyCandidateImages(const fs::path &baseDir) {
 // wide art for a single GET and no API key. IGDB carries the rest: the size
 // token in a cover URL can simply be rewritten, same image id, no second call.
 // Neither path adds a request to the catalog fetch or a column to the schema.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 static QString steamArtUrl(int appId, const QString &file) {
     return QStringLiteral("https://cdn.cloudflare.steamstatic.com/steam/apps/%1/%2")
                .arg(appId).arg(file);
@@ -411,6 +860,13 @@ static bool isDefinitiveMiss(QNetworkReply::NetworkError error) {
         || error == QNetworkReply::ContentOperationNotPermittedError;
 }
 
+// Bumped by refreshArtwork() once new art is on disk. The files keep their
+// names (grid/grid.png), and QML's pixmap cache goes by URL, so without a new
+// URL every card on screen would go on showing the old art until a restart.
+// Zero adds nothing. The query is dropped again by QUrl::toLocalFile(), which
+// is all the thumbnail provider and the checks below go by.
+static std::atomic<int> g_artUrlRevision{0};
+
 // Not static: vortex_bridge_epic.cpp finds artwork the same way.
 QString findImagePath(const fs::path &gameDir, const std::string &type) {
     for (const std::string &ext : {".jpg", ".png", ".jpeg"}) {
@@ -429,7 +885,11 @@ QString findImagePath(const fs::path &gameDir, const std::string &type) {
             // encoding and the path stops matching the directory on disk. See
             // vortex.manifest.
             QString abs = QString::fromStdString(fs::absolute(full).string());
-            return QUrl::fromLocalFile(abs).toString();
+            QString url = QUrl::fromLocalFile(abs).toString();
+            const int revision = g_artUrlRevision.load();
+            if (revision > 0)
+                url += QStringLiteral("?r=") + QString::number(revision);
+            return url;
         }
     }
     return "";
@@ -534,7 +994,363 @@ std::string makePtKey(const BridgeGame &bg) {
         return "epic_" + bg.epicAppName;
     if (bg.source == "Switch" && !bg.switchTitleId.empty())
         return "switch_" + to_lower(bg.switchTitleId);
+    if (bg.source == "3DS" && !bg.n3dsTitleId.empty())
+        return "3ds_" + to_lower(bg.n3dsTitleId);
+    // A DS game is its ROM file: two files (a hack and its game) are two games.
+    if (bg.source == "DS" && !bg.gamePath.empty())
+        return "ds_" + make_canonical(bg.gamePath.stem().u8string());
+    // A PS2 game likewise: each image is its own game.
+    if (bg.source == "PS2" && !bg.gamePath.empty())
+        return "ps2_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "PS1" && !bg.gamePath.empty())
+        return "ps1_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "N64" && !bg.gamePath.empty())
+        return "n64_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "NES" && !bg.gamePath.empty())
+        return "nes_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "SNES" && !bg.gamePath.empty())
+        return "snes_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "Atari 2600" && !bg.gamePath.empty())
+        return "a2600_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "Atari 5200" && !bg.gamePath.empty())
+        return "a5200_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "Atari 7800" && !bg.gamePath.empty())
+        return "a7800_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "Atari Jaguar" && !bg.gamePath.empty())
+        return "jaguar_" + make_canonical(bg.gamePath.stem().u8string());
+    if (is_sega_source(bg.source) && !bg.gamePath.empty())
+        return (bg.source == "Sega CD" ? "segacd_" : bg.source == "Sega 32X" ? "sega32x_" : "genesis_")
+               + make_canonical(bg.gamePath.stem().u8string());
+    // Without the disc number: the .m3u and disc 1 are the same game.
+    if (bg.source == "Saturn" && !bg.gamePath.empty())
+        return "saturn_" + make_canonical(saturn_set_name(bg.gamePath));
+    // The same, and by its folder's name for a "disc.gdi".
+    if (bg.source == "Dreamcast" && !bg.gamePath.empty())
+        return "dreamcast_" + make_canonical(dreamcast_set_name(bg.gamePath));
+    if (bg.source == "CD-i" && !bg.gamePath.empty())
+        return "cdi_" + make_canonical(cdi_set_name(bg.gamePath));
+    if (bg.source == "Game Boy" && !bg.gamePath.empty())
+        return "gb_" + make_canonical(bg.gamePath.stem().u8string());
+    if (bg.source == "GBA" && !bg.gamePath.empty())
+        return "gba_" + make_canonical(bg.gamePath.stem().u8string());
+    // A GameCube game is its game id, whichever disc or file stands for it.
+    if (bg.source == "GameCube" && !bg.gcGameId.empty())
+        return "gc_" + to_lower(bg.gcGameId);
+    if (bg.source == "GameCube" && !bg.gamePath.empty())
+        return "gc_" + make_canonical(bg.gamePath.stem().u8string());
+    // A Wii game likewise.
+    if (bg.source == "Wii" && !bg.wiiGameId.empty())
+        return "wii_" + to_lower(bg.wiiGameId);
+    if (bg.source == "Wii" && !bg.gamePath.empty())
+        return "wii_" + make_canonical(bg.gamePath.stem().u8string());
+    // A Wii U game is its title id, whichever folder, archive or image stands for it.
+    if (bg.source == "Wii U" && !bg.wiiuTitleId.empty())
+        return "wiiu_" + to_lower(bg.wiiuTitleId);
+    if (bg.source == "Wii U" && !bg.gamePath.empty())
+        return "wiiu_" + make_canonical(bg.gamePath.stem().u8string());
+    // An Xbox game is its XBE's title id, whichever image stands for it.
+    if (bg.source == "Xbox" && !bg.xboxTitleId.empty())
+        return "xbox_" + to_lower(bg.xboxTitleId);
+    if (bg.source == "Xbox" && !bg.gamePath.empty())
+        return "xbox_" + make_canonical(bg.gamePath.stem().u8string());
+    // An Xbox 360 game is its XEX's title id, whichever file stands for it.
+    if (bg.source == "Xbox 360" && !bg.x360TitleId.empty())
+        return "x360_" + to_lower(bg.x360TitleId);
+    if (bg.source == "Xbox 360" && !bg.gamePath.empty())
+        return "x360_" + make_canonical(bg.gamePath.stem().u8string());
+    // A PS3 game is its serial, whichever folder or image stands for it.
+    if (bg.source == "PS3" && !bg.ps3Serial.empty())
+        return "ps3_" + to_lower(bg.ps3Serial);
+    if (bg.source == "PS3" && !bg.gamePath.empty())
+        return "ps3_" + make_canonical(bg.gamePath.filename().u8string());
+    // A PS4 game is its title id, whichever folder stands for it.
+    if (bg.source == "PS4" && !bg.ps4TitleId.empty())
+        return "ps4_" + to_lower(bg.ps4TitleId);
+    // A PSP game is its serial, whichever image or file stands for it.
+    if (bg.source == "PSP" && !bg.pspSerial.empty())
+        return "psp_" + to_lower(bg.pspSerial);
+    if (bg.source == "PSP" && !bg.gamePath.empty())
+        return "psp_" + make_canonical(bg.gamePath.stem().u8string());
+    // A PS Vita game is its title id.
+    if (bg.source == "PS Vita" && !bg.vitaTitleId.empty())
+        return "vita_" + to_lower(bg.vitaTitleId);
     return "local_" + make_canonical(bg.name);
+}
+
+// What tells a DS game apart: the ROM its emulator loaded, else every name
+// DeSmuME's window may show it under (the banner title is the one it uses).
+static DsGameRef dsRefOf(const BridgeGame &bg) {
+    DsGameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.dsBannerTitle,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a PS2 game apart: the image its emulator loaded, else every name
+// PCSX2's game window may show it under (GameIndex.yaml's is the one it uses).
+static Ps2GameRef ps2RefOf(const BridgeGame &bg) {
+    Ps2GameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.ps2GameTitle, bg.ps2GameTitleEn,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a PS1 game apart: the image its emulator loaded, else every name
+// DuckStation's window may show it under (gamedb.yaml's is the one it uses).
+static Ps1GameRef ps1RefOf(const BridgeGame &bg) {
+    Ps1GameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.ps1GameTitle, bg.ps1GameTitleOther,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells an N64 game apart: the ROM its emulator loaded, else every name
+// it may be shown under (the header's internal name among them).
+static N64GameRef n64RefOf(const BridgeGame &bg) {
+    N64GameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.n64InternalName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells an NES game apart: the ROM its emulator loaded, else every name
+// Mesen's window may show it under (the file name is the one it uses).
+static NesGameRef nesRefOf(const BridgeGame &bg) {
+    NesGameRef ref;
+    ref.names = { bg.name, bg.scannedName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells an Atari 2600 game apart: the ROM its emulator loaded, else
+// every name the cartridge in Stella's window title may match.
+static A2600GameRef a2600RefOf(const BridgeGame &bg) {
+    A2600GameRef ref;
+    ref.names = { bg.name, bg.scannedName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells an Atari 5200 game apart: the ROM its emulator loaded. Neither
+// emulator's window title names it.
+static A5200GameRef a5200RefOf(const BridgeGame &bg) {
+    A5200GameRef ref;
+    ref.names = { bg.name, bg.scannedName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells an Atari 7800 game apart: the ROM its emulator loaded. Neither
+// emulator's window title names it.
+static A7800GameRef a7800RefOf(const BridgeGame &bg) {
+    A7800GameRef ref;
+    ref.names = { bg.name, bg.scannedName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What SteamGridDB is asked for: a Steam game by its appid, any other by name.
+// "Alien vs Predator" alone found the Game Boy's; the Jaguar's is listed as
+// "Alien vs. Predator (Atari)".
+static SgdbArtRequest artRequestOf(const BridgeGame &bg) {
+    SgdbArtRequest request;
+    request.name = bg.name;
+    if (bg.source == "Steam")
+        request.steam_app_id = bg.appid;
+    if (bg.source == "Atari Jaguar")
+        request.tags = { "Atari Jaguar", "Jaguar", "Atari" };
+    return request;
+}
+
+// What tells an Atari Jaguar game apart: the ROM its emulator loaded. Neither
+// emulator's window title names it.
+static JaguarGameRef jaguarRefOf(const BridgeGame &bg) {
+    JaguarGameRef ref;
+    ref.names = { bg.name, bg.scannedName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a Genesis, 32X or Sega CD game apart: the ROM or disc its emulator
+// loaded, else every name its window may show it under (the header's among
+// them).
+static GenesisGameRef genesisRefOf(const BridgeGame &bg) {
+    GenesisGameRef ref;
+    ref.names = { bg.name, bg.scannedName };
+    for (const std::string &name : genesis_game_names(bg.gamePath))
+        ref.names.push_back(name);
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a Saturn game apart: any of its discs loaded in an emulator, else
+// every name its window may show it under (the header's among them).
+static SaturnGameRef saturnRefOf(const BridgeGame &bg) {
+    SaturnGameRef ref;
+    ref.names = { bg.name, bg.scannedName };
+    for (const std::string &name : saturn_game_names(bg.gamePath))
+        ref.names.push_back(name);
+    ref.rom   = bg.gamePath;
+    ref.discs = saturn_game_discs(bg.gamePath);
+    return ref;
+}
+
+// What tells a Dreamcast game apart: any of its discs loaded in an emulator, else
+// every name its window may show it under (the header's among them).
+static DreamcastGameRef dreamcastRefOf(const BridgeGame &bg) {
+    DreamcastGameRef ref;
+    ref.names = { bg.name, bg.scannedName };
+    for (const std::string &name : dreamcast_game_names(bg.gamePath))
+        ref.names.push_back(name);
+    ref.rom   = bg.gamePath;
+    ref.discs = dreamcast_game_discs(bg.gamePath);
+    return ref;
+}
+
+// What tells a CD-i game apart: any of its discs loaded in an emulator, else
+// the name its window may show it under.
+static CdiGameRef cdiRefOf(const BridgeGame &bg) {
+    CdiGameRef ref;
+    ref.names = { bg.name, bg.scannedName };
+    for (const std::string &name : cdi_game_names(bg.gamePath))
+        ref.names.push_back(name);
+    ref.rom   = bg.gamePath;
+    ref.discs = cdi_game_discs(bg.gamePath);
+    return ref;
+}
+
+// What tells an SNES game apart: the ROM its emulator loaded, else every name
+// its window may show it under (the header's title among them).
+static SnesGameRef snesRefOf(const BridgeGame &bg) {
+    SnesGameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.snesInternalName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a Game Boy or GBA game apart: the ROM its emulator loaded, else
+// every name its window may show it under (the header's title among them).
+static GbGameRef gbRefOf(const BridgeGame &bg) {
+    GbGameRef ref;
+    ref.names = { bg.name, bg.scannedName, bg.gbInternalName,
+                  emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom   = bg.gamePath;
+    return ref;
+}
+
+// What tells a GameCube game apart: its id in Dolphin's window title, else the
+// disc its emulator loaded, else every name it may be shown under.
+static GcGameRef gcRefOf(const BridgeGame &bg) {
+    GcGameRef ref;
+    ref.gameId = bg.gcGameId;
+    ref.names  = { bg.name, bg.scannedName, bg.gcGameTitle,
+                   emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom    = bg.gamePath;
+    return ref;
+}
+
+// And a Wii game, the same way (Dolphin only).
+static GcGameRef wiiRefOf(const BridgeGame &bg) {
+    GcGameRef ref;
+    ref.gameId = bg.wiiGameId;
+    ref.names  = { bg.name, bg.scannedName, bg.wiiGameTitle,
+                   emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom    = bg.gamePath;
+    return ref;
+}
+
+// And a Wii U game in Cemu: its title id in Cemu's window, else the game it
+// was started on.
+static WiiUGameRef wiiuRefOf(const BridgeGame &bg) {
+    WiiUGameRef ref;
+    ref.titleId = bg.wiiuTitleId;
+    ref.names   = { bg.name, bg.scannedName, bg.wiiuTitle };
+    ref.rom     = bg.gamePath;
+    return ref;
+}
+
+// What tells an Xbox game apart: the disc in xemu's drive (by its file, else
+// its title id). The names are for the log.
+static XboxGameRef xboxRefOf(const BridgeGame &bg) {
+    XboxGameRef ref;
+    ref.titleId = bg.xboxTitleId;
+    ref.names   = { bg.name, bg.scannedName, bg.xboxGameTitle,
+                    emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom     = bg.gamePath;
+    return ref;
+}
+
+// What tells an Xbox 360 game apart: the title id in Xenia's window, else the
+// file it was started on, else every name the window may show it under.
+static Xbox360GameRef x360RefOf(const BridgeGame &bg) {
+    Xbox360GameRef ref;
+    ref.titleId = bg.x360TitleId;
+    ref.names   = { bg.name, bg.scannedName, bg.x360GameTitle,
+                    emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    for (const std::string &alt : bg.x360AltNames)
+        ref.names.push_back(alt);
+    ref.rom     = bg.gamePath;
+    return ref;
+}
+
+// What tells a PS3 game apart: the serial in RPCS3's window, else the game it
+// was started on, else every name the window may show it under.
+static Ps3GameRef ps3RefOf(const BridgeGame &bg) {
+    Ps3GameRef ref;
+    ref.serial = bg.ps3Serial;
+    ref.names  = { bg.name, bg.scannedName, bg.ps3Title };
+    ref.rom    = bg.gamePath;
+    return ref;
+}
+
+// What tells a PS4 game apart: the title id in shadPS4's window.
+static Ps4GameRef ps4RefOf(const BridgeGame &bg) {
+    Ps4GameRef ref;
+    ref.titleId = bg.ps4TitleId;
+    ref.names   = { bg.name };
+    ref.rom     = bg.gamePath;
+    return ref;
+}
+
+// What tells a PS Vita game apart: the title id in Vita3K's window.
+static VitaGameRef vitaRefOf(const BridgeGame &bg) {
+    VitaGameRef ref;
+    ref.titleId = bg.vitaTitleId;
+    ref.names   = { bg.name };
+    ref.rom     = bg.gamePath;
+    return ref;
+}
+
+// What tells a PSP game apart: the serial in PPSSPP's window, else the file
+// its emulator loaded, else every name the window may show it under.
+static PspGameRef pspRefOf(const BridgeGame &bg) {
+    PspGameRef ref;
+    ref.serial = bg.pspSerial;
+    ref.names  = { bg.name, bg.scannedName, bg.pspTitle,
+                   emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom    = bg.gamePath;
+    return ref;
+}
+
+// What tells a 3DS game apart in Azahar's window title: every name it may be
+// shown under (the SMDH title is the scanned one) and its title id.
+static N3dsGameRef n3dsRefOf(const BridgeGame &bg) {
+    N3dsGameRef ref;
+    ref.titleId = bg.n3dsTitleId;
+    ref.names   = { bg.name, bg.scannedName,
+                    emu::rom_clean_name(bg.gamePath.stem().u8string()) };
+    ref.rom     = bg.gamePath;
+    return ref;
 }
 
 static QString pathToQString(const fs::path &path) {
@@ -543,7 +1359,7 @@ static QString pathToQString(const fs::path &path) {
 
 // The analytics folder is copied next to the executable by the build (see
 // CMakeLists.txt), so there is exactly one place to look. This used to search
-// four locations — including %USERPROFILE%\Downloads — which silently picked up
+// four locations â€” including %USERPROFILE%\Downloads â€” which silently picked up
 // whichever stray copy happened to exist first.
 static fs::path analyticsDir(const fs::path &baseDir) {
     return baseDir / "analytics";
@@ -572,7 +1388,7 @@ static std::optional<fs::path> existingPath(const fs::path &path) {
 //
 // Resolving beyond PATH matters: Python 3.14 installs its shims under
 // %LOCALAPPDATA%\Python\bin and relies on that being added to PATH. When it
-// isn't, a complete, working install — interpreter, sklearn, numpy, pandas —
+// isn't, a complete, working install â€” interpreter, sklearn, numpy, pandas â€”
 // is invisible to the app, and recommendations silently fall back to a plain
 // ranked library.
 static QStringList pythonInterpreterCandidates() {
@@ -733,6 +1549,8 @@ static bool runRecommendationScript(const fs::path &scriptPath, int mood,
                                     const QString &runId, bool curated,
                                     bool ignorePlayed, bool ignoreLiked,
                                     const QStringList &platforms, int reserve,
+                                    bool hideAiSlop, const QString &aiSlopMarks,
+                                    const QString &aiSlopAllowed,
                                     QString *details) {
     const QString script = pathToQString(scriptPath);
     const QString moodArg = QString::number(mood);
@@ -750,6 +1568,15 @@ static bool runRecommendationScript(const fs::path &scriptPath, int mood,
         scriptArgs << "--ignore-played";
     if (ignoreLiked)
         scriptArgs << "--ignore-liked";
+    // The AI slop filter, and the user's hand marks as one JSON argument --
+    // the same encoding --platforms= uses. Marks only count while it is on.
+    if (hideAiSlop) {
+        scriptArgs << "--hide-ai-slop";
+        if (!aiSlopMarks.isEmpty())
+            scriptArgs << QStringLiteral("--ai-slop-marks=") + aiSlopMarks;
+        if (!aiSlopAllowed.isEmpty())
+            scriptArgs << QStringLiteral("--ai-slop-allowed=") + aiSlopAllowed;
+    }
     // The platform picker, as one JSON argument: the ids are plain today, but
     // IGDB's names carry '|' and '/', and JSON is the one encoding recommend.py
     // already parses without a second escaping scheme. Nothing ticked passes
@@ -810,7 +1637,7 @@ static bool runRecommendationScript(const fs::path &scriptPath, int mood,
 // Returns false if the script could not be run to a clean exit.
 //
 // This used to return void and discard everything. When the post-play sync
-// failed — Postgres down, a missing dependency, a constraint error — the new
+// failed â€” Postgres down, a missing dependency, a constraint error â€” the new
 // session never reached the database, yet the recommendation run that followed
 // still succeeded against the *stale* data and the UI reported
 // "ML recommendations ready". The user saw a refresh that provably could not
@@ -869,9 +1696,9 @@ static QVariantMap findGameByName(const QVariantList &games, const QString &name
     }
 
     // Fall back to the canonical form. Exact comparison alone missed titles
-    // that differ only in punctuation between the launcher and the database —
+    // that differ only in punctuation between the launcher and the database â€”
     // "Stick Fight The Game" (the folder) versus "Stick Fight: The Game" (the
-    // resolved name) — and those rendered as "NOT IN LIBRARY" despite being
+    // resolved name) â€” and those rendered as "NOT IN LIBRARY" despite being
     // installed. Same rule as make_canonical() in game_manager.cpp.
     const std::string wanted = make_canonical(name.toStdString());
     if (wanted.empty())
@@ -975,7 +1802,35 @@ static void writeTrayWatchlist(const fs::path &baseDir,
         const std::string source = game.source == "Steam" ? "Steam"
                                    : game.source == "Epic" ? "Epic"
                                    : game.source == "Switch" ? "Switch"
-                                   : game.isRiot          ? "Riot"
+                                   : game.source == "3DS"    ? "3DS"
+                                   : game.source == "DS"     ? "DS"
+                                   : game.source == "PS2"    ? "PS2"
+                                   : game.source == "PS1"    ? "PS1"
+                                   : game.source == "N64"    ? "N64"
+                                   : game.source == "NES"    ? "NES"
+                                   : game.source == "SNES"   ? "SNES"
+                                   : game.source == "Atari 2600" ? "Atari 2600"
+                                   : game.source == "Atari 5200" ? "Atari 5200"
+                                   : game.source == "Atari 7800" ? "Atari 7800"
+                                   : game.source == "Atari Jaguar" ? "Atari Jaguar"
+                                   : game.source == "Genesis" ? "Genesis"
+                                   : game.source == "Sega 32X" ? "Sega 32X"
+                                   : game.source == "Sega CD" ? "Sega CD"
+                                   : game.source == "Saturn" ? "Saturn"
+                                   : game.source == "Dreamcast" ? "Dreamcast"
+                                   : game.source == "CD-i" ? "CD-i"
+                                   : game.source == "Game Boy" ? "Game Boy"
+                                   : game.source == "GBA"    ? "GBA"
+                                   : game.source == "GameCube" ? "GameCube"
+                                   : game.source == "Wii"    ? "Wii"
+                                   : game.source == "Wii U"  ? "Wii U"
+                                   : game.source == "Xbox"   ? "Xbox"
+                                   : game.source == "Xbox 360" ? "Xbox 360"
+                                   : game.source == "PS3"    ? "PS3"
+                                   : game.source == "PS4"    ? "PS4"
+                                   : game.source == "PSP"    ? "PSP"
+                                   : game.source == "PS Vita" ? "PS Vita"
+                                   : game.isRiot         ? "Riot"
                                    : game.isEa            ? "EA"
                                                           : "Local";
         out << clean(makePtKey(game)) << '\t' << clean(game.name) << '\t' << source
@@ -1009,7 +1864,7 @@ void VortexBridge::updateWatchlist() {
 // name the launcher displays.
 static void writeInstalledGames(const fs::path &baseDir,
                                 const std::vector<BridgeGame> &games) {
-    // Never blank the file from an empty scan — a failed or interrupted scan
+    // Never blank the file from an empty scan â€” a failed or interrupted scan
     // would otherwise wipe the library section on the next sync.
     if (games.empty()) return;
 
@@ -1251,10 +2106,10 @@ static QVariantList readRecommendationJson(const fs::path &jsonPath, const QVari
         item["steamAppId"] = object.value("steamAppId").toInt(0);
         item["coverUrl"] = object.value("coverUrl").toString();
         item["releasedAt"] = object.value("releasedAt").toString();
-        // Empty for PC games; "PlayStation 5 · Nintendo Switch" for a pick the
+        // Empty for PC games; "PlayStation 5 Â· Nintendo Switch" for a pick the
         // "Include all platforms" setting let in. The card shows it as a pill.
         item["platforms"] = object.value("platforms").toString();
-        // "Steam · Very Positive (950)" for a game admitted on Steam reviews
+        // "Steam Â· Very Positive (950)" for a game admitted on Steam reviews
         // alone (IGDB has too few ratings for it); absent, so empty, otherwise.
         item["steamLabel"] = object.value("steamLabel").toString();
         item["playtime"] = "Not in library";
@@ -1294,7 +2149,7 @@ static QVariantList buildLocalRecommendationFallback(const QVariantList &games) 
 
         // Weights mirror the Python ranker's [0,1] range so the score badge in
         // the UI means the same thing whichever ranker produced it. This
-        // fallback has no vectorizer, so it cannot honour mood or similarity —
+        // fallback has no vectorizer, so it cannot honour mood or similarity â€”
         // the status line says so rather than passing itself off as ML output.
         double score = rating * 0.75;
         if (status > 0.0) score += 0.20;
@@ -1315,10 +2170,10 @@ static QVariantList buildLocalRecommendationFallback(const QVariantList &games) 
     return list;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Build one QVariantMap from a BridgeGame (called from background thread – safe
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Build one QVariantMap from a BridgeGame (called from background thread â€“ safe
 // because QVariant types are reentrant value types).
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     fs::path imageRoot  = m_baseDir / "Images";
     fs::path gameDir    = imageRoot / steamgriddb_image_folder_name(bg.name);
@@ -1332,6 +2187,51 @@ QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     game["isEpic"]     = bg.source == "Epic";
     game["isSwitch"]   = bg.source == "Switch";
     game["switchTitleId"] = QString::fromStdString(bg.switchTitleId);
+    game["isN3ds"]     = bg.source == "3DS";
+    game["n3dsTitleId"] = QString::fromStdString(bg.n3dsTitleId);
+    game["isDs"]       = bg.source == "DS";
+    game["dsGameCode"] = QString::fromStdString(bg.dsGameCode);
+    game["isPs2"]      = bg.source == "PS2";
+    game["ps2Serial"]  = QString::fromStdString(bg.ps2Serial);
+    game["isPs1"]      = bg.source == "PS1";
+    game["ps1Serial"]  = QString::fromStdString(bg.ps1Serial);
+    game["isN64"]      = bg.source == "N64";
+    game["n64GameCode"] = QString::fromStdString(bg.n64GameCode);
+    game["isNes"]      = bg.source == "NES";
+    game["nesGameCode"] = QString::fromStdString(bg.nesGameCode);
+    game["isSnes"]     = bg.source == "SNES";
+    game["isA2600"]    = bg.source == "Atari 2600";
+    game["isA5200"]    = bg.source == "Atari 5200";
+    game["isA7800"]    = bg.source == "Atari 7800";
+    game["isJaguar"]    = bg.source == "Atari Jaguar";
+    game["isGenesis"]  = bg.source == "Genesis";
+    game["isSega32x"]  = bg.source == "Sega 32X";
+    game["isSegaCd"]   = bg.source == "Sega CD";
+    game["isSaturn"]   = bg.source == "Saturn";
+    game["isDreamcast"]   = bg.source == "Dreamcast";
+    game["isCdi"]   = bg.source == "CD-i";
+    game["isGameBoy"]  = bg.source == "Game Boy";
+    game["isGba"]      = bg.source == "GBA";
+    game["gbModel"]    = QString::fromStdString(bg.gbModel);
+    game["isGameCube"] = bg.source == "GameCube";
+    game["gcGameId"]   = QString::fromStdString(bg.gcGameId);
+    game["isWii"]      = bg.source == "Wii";
+    game["wiiGameId"]  = QString::fromStdString(bg.wiiGameId);
+    game["isWiiU"]     = bg.source == "Wii U";
+    game["wiiuTitleId"] = QString::fromStdString(bg.wiiuTitleId);
+    game["isXbox"]     = bg.source == "Xbox";
+    game["xboxTitleId"] = QString::fromStdString(bg.xboxTitleId);
+    game["xboxTitleCode"] = QString::fromStdString(xbox_title_code(bg.xboxTitleId));
+    game["isXbox360"]  = bg.source == "Xbox 360";
+    game["x360TitleId"] = QString::fromStdString(bg.x360TitleId);
+    game["isPs3"]      = bg.source == "PS3";
+    game["ps3Serial"]  = QString::fromStdString(bg.ps3Serial);
+    game["isPs4"]      = bg.source == "PS4";
+    game["ps4TitleId"] = QString::fromStdString(bg.ps4TitleId);
+    game["isPsp"]      = bg.source == "PSP";
+    game["pspSerial"]  = QString::fromStdString(bg.pspSerial);
+    game["isVita"]     = bg.source == "PS Vita";
+    game["vitaTitleId"] = QString::fromStdString(bg.vitaTitleId);
     game["epicAppName"]   = QString::fromStdString(bg.epicAppName);
     game["epicNamespace"] = QString::fromStdString(bg.epicNamespace);
     game["epicItemId"]    = QString::fromStdString(bg.epicItemId);
@@ -1411,10 +2311,10 @@ QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     return game;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Lightweight refresh — rebuilds QVariantList from cached m_internalGames.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Lightweight refresh â€” rebuilds QVariantList from cached m_internalGames.
 // Does NOT re-scan or hit the network. Called after preference / playtime changes.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::refreshGameList() {
     QVariantList list;
     list.reserve(static_cast<int>(m_internalGames.size()));
@@ -1469,12 +2369,16 @@ void VortexBridge::startRecommendationRun() {
     const bool ignoreLiked = m_ignoreLikedGames;
     const QStringList platforms = m_enabledPlatforms;
     const int reserve = m_reserveDiscoverSlots ? m_reservedDiscoverSlotCount : 0;
+    const bool hideAiSlop = m_aiSlopFilter;
+    const QString aiSlopMarks = aiSlopMarksJson();
+    const QString aiSlopAllowed = aiSlopAllowedJson();
     const QVariantList gameListSnapshot = m_gameList;
     // Nonce proving the JSON we read came from the run we just started.
     const QString runId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
     QThread *thread = QThread::create([this, baseDir, mood, curated, ignorePlayed,
-                                       ignoreLiked, platforms, reserve, gameListSnapshot,
+                                       ignoreLiked, platforms, reserve, hideAiSlop,
+                                       aiSlopMarks, aiSlopAllowed, gameListSnapshot,
                                        runId]() {
         const std::optional<fs::path> scriptPath =
             existingPath(analyticsDir(baseDir) / "recommend.py");
@@ -1489,7 +2393,9 @@ void VortexBridge::startRecommendationRun() {
             scriptAttempted = true;
             scriptOk = runRecommendationScript(*scriptPath, mood, runId, curated,
                                                ignorePlayed, ignoreLiked,
-                                               platforms, reserve, &scriptDetails);
+                                               platforms, reserve, hideAiSlop,
+                                               aiSlopMarks, aiSlopAllowed,
+                                               &scriptDetails);
 
             // scriptDetails used to be captured here and then never read, so
             // the one thing that could explain a failure -- the Python stderr,
@@ -1501,6 +2407,7 @@ void VortexBridge::startRecommendationRun() {
                            (curated ? ", curated" : "") +
                            (ignorePlayed ? ", ignoring played" : "") +
                            (ignoreLiked ? ", ignoring liked" : "") +
+                           (hideAiSlop ? ", hiding AI slop" : "") +
                            (platforms.isEmpty()
                                 ? std::string()
                                 : ", platforms " + platforms.join(',').toStdString()
@@ -1625,7 +2532,7 @@ void VortexBridge::startRecommendationRun() {
     thread->start();
 }
 
-// ── Live art for one game, now, because its details page just opened.
+// â”€â”€ Live art for one game, now, because its details page just opened.
 //
 // Every unowned row is already queued when its list loads; this moves the game
 // a page is open on to the front, so its banner and logo are the next answer
@@ -1748,7 +2655,7 @@ void VortexBridge::applyResolvedMetadata(const QString &name, long long igdbId) 
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Live art for unowned games.
 //
 // Recommendation, wishlist, favourite and played rows for games that are not
@@ -1759,7 +2666,7 @@ void VortexBridge::applyResolvedMetadata(const QString &name, long long igdbId) 
 // Only the URLs are kept: in live_artwork.json, keyed by name, so a game is
 // looked up once per machine however many times it reappears in Discover; and
 // in the saved lists' own JSON, which they serialise whole anyway.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // A game SteamGridDB and Steam both had nothing for is asked again after this
 // long, as the old .artwork_state negative cache did; one with art is not
@@ -2432,11 +3339,11 @@ void VortexBridge::dropDeadLiveArt(const QString &name, const QString &url) {
         emit browseDetailsChanged();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Favourites / wishlist
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QVariantList VortexBridge::favoriteGames() const {
-    // Owned favourites come from the live game list — buildGameMap already
+    // Owned favourites come from the live game list â€” buildGameMap already
     // sets `status` from get_game_preference().
     QVariantList list;
     QSet<QString> seen;
@@ -2456,7 +3363,7 @@ QVariantList VortexBridge::favoriteGames() const {
     // Then favourites that are not installed. Hearting a Discover pick wrote
     // it to preferences.json (so it did influence the recommender) but it has
     // no row in m_gameList, so before this it could never be displayed
-    // anywhere — the tab appeared to list only library games.
+    // anywhere â€” the tab appeared to list only library games.
     //
     // Owned wins on a name clash: once a game is actually installed, the live
     // library entry is better than the snapshot taken when it was hearted.
@@ -2591,7 +3498,7 @@ void VortexBridge::saveFavoriteSnapshots() const {
 
 // Keeps a renderable copy of an unowned favourite. Same reasoning as the
 // wishlist: the game is absent from m_gameList, so without a snapshot there is
-// nothing to draw a card or a details page from — and this way the tab still
+// nothing to draw a card or a details page from â€” and this way the tab still
 // works with Postgres stopped and no network.
 void VortexBridge::updateFavoriteSnapshot(const QString &name, bool favorited) {
     // Deliberately kept on un-heart rather than removed.
@@ -2644,8 +3551,8 @@ void VortexBridge::updateFavoriteSnapshot(const QString &name, bool favorited) {
     saveFavoriteSnapshots();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Removed games — the library minus what the user took out of it
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Removed games â€” the library minus what the user took out of it
 //
 // "Remove from library" is not "uninstall": the files stay exactly where they
 // are and Steam still knows about the game. All that changes is that the
@@ -2657,7 +3564,7 @@ void VortexBridge::updateFavoriteSnapshot(const QString &name, bool favorited) {
 // sufficient on its own: appid is empty for local games, installDir moves if
 // the user moves the folder, and the NAME of a local game is rewritten mid-scan
 // when IGDB resolves it (see loadGames pass 2). Matching tries all three.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fs::path VortexBridge::removedGamesPath() const {
     return m_baseDir / "removed_games.json";
 }
@@ -2782,7 +3689,7 @@ void VortexBridge::saveWishlist() const {
         file.write(QJsonDocument(array).toJson(QJsonDocument::Indented));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Played history
 //
 // playtime_stats.txt has always held every game that was ever played, including
@@ -2792,7 +3699,7 @@ void VortexBridge::saveWishlist() const {
 // file into something renderable, following wishlist.json and
 // favorite_snapshots.json exactly -- an entry with no row in gameList has no
 // artwork, no developer and no genres to draw a card from otherwise.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fs::path VortexBridge::playedLedgerPath() const {
     return m_baseDir / "played_games.json";
 }
@@ -2977,6 +3884,34 @@ void VortexBridge::seedPlayedLedgerFromStats() {
             entry["source"] = key.startsWith("local_") ? QStringLiteral("Local")
                             : key.startsWith("epic_")  ? QStringLiteral("Epic")
                             : key.startsWith("switch_") ? QStringLiteral("Switch")
+                            : key.startsWith("3ds_")   ? QStringLiteral("3DS")
+                            : key.startsWith("ds_")    ? QStringLiteral("DS")
+                            : key.startsWith("ps2_")   ? QStringLiteral("PS2")
+                            : key.startsWith("ps1_")   ? QStringLiteral("PS1")
+                            : key.startsWith("n64_")   ? QStringLiteral("N64")
+                            : key.startsWith("nes_")   ? QStringLiteral("NES")
+                            : key.startsWith("snes_")  ? QStringLiteral("SNES")
+                            : key.startsWith("a2600_") ? QStringLiteral("Atari 2600")
+                            : key.startsWith("a5200_") ? QStringLiteral("Atari 5200")
+                            : key.startsWith("a7800_") ? QStringLiteral("Atari 7800")
+                            : key.startsWith("jaguar_") ? QStringLiteral("Atari Jaguar")
+                            : key.startsWith("genesis_") ? QStringLiteral("Genesis")
+                            : key.startsWith("segacd_") ? QStringLiteral("Sega CD")
+                            : key.startsWith("sega32x_") ? QStringLiteral("Sega 32X")
+                            : key.startsWith("saturn_") ? QStringLiteral("Saturn")
+                            : key.startsWith("dreamcast_") ? QStringLiteral("Dreamcast")
+                            : key.startsWith("cdi_") ? QStringLiteral("CD-i")
+                            : key.startsWith("gb_")    ? QStringLiteral("Game Boy")
+                            : key.startsWith("gba_")   ? QStringLiteral("GBA")
+                            : key.startsWith("gc_")    ? QStringLiteral("GameCube")
+                            : key.startsWith("wii_")   ? QStringLiteral("Wii")
+                            : key.startsWith("wiiu_")  ? QStringLiteral("Wii U")
+                            : key.startsWith("xbox_")  ? QStringLiteral("Xbox")
+                            : key.startsWith("x360_")  ? QStringLiteral("Xbox 360")
+                            : key.startsWith("ps3_")   ? QStringLiteral("PS3")
+                            : key.startsWith("ps4_")   ? QStringLiteral("PS4")
+                            : key.startsWith("psp_")   ? QStringLiteral("PSP")
+                            : key.startsWith("vita_")  ? QStringLiteral("PS Vita")
                                                        : QStringLiteral("Unknown");
             entry["appid"]      = 0;
             entry["steamAppId"] = 0;
@@ -3194,12 +4129,84 @@ QVariantList VortexBridge::playedGames() const {
                                 Qt::CaseInsensitive) < 0;
     });
 
+    // Tagged here rather than stored on the ledger rows: one title can sit
+    // under several keys, and the mark belongs to the title.
+    if (!m_finished.isEmpty()) {
+        for (QVariant &entry : merged) {
+            QVariantMap item = entry.toMap();
+            const QString canonical = QString::fromStdString(
+                make_canonical(item.value("name").toString().toStdString()));
+            if (m_finished.contains(canonical)) {
+                item["finished"] = true;
+                entry = item;
+            }
+        }
+    }
+
     return merged;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// App settings — a general object, so later toggles do not each grow a file.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Finished games -- finished_games.json, [{ "name", "finishedAt" }].
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+void VortexBridge::loadFinished() {
+    m_finished.clear();
+    QFile file(pathToQString(m_baseDir / "finished_games.json"));
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isArray()) return;
+    for (const QJsonValue &value : doc.array()) {
+        const QJsonObject obj = value.toObject();
+        const QString name = obj.value("name").toString();
+        if (name.isEmpty()) continue;
+        m_finished.insert(QString::fromStdString(make_canonical(name.toStdString())),
+                          static_cast<qlonglong>(obj.value("finishedAt").toDouble()));
+    }
+}
+
+void VortexBridge::saveFinished() const {
+    QJsonArray array;
+    for (auto it = m_finished.constBegin(); it != m_finished.constEnd(); ++it) {
+        QJsonObject obj;
+        obj["name"]       = it.key();
+        obj["finishedAt"] = static_cast<double>(it.value());
+        array.append(obj);
+    }
+    QFile file(pathToQString(m_baseDir / "finished_games.json"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(array).toJson(QJsonDocument::Indented));
+}
+
+bool VortexBridge::isFinished(QString name) const {
+    name = name.trimmed();
+    if (name.isEmpty()) return false;
+    return m_finished.contains(QString::fromStdString(make_canonical(name.toStdString())));
+}
+
+bool VortexBridge::toggleFinished(QString name) {
+    name = name.trimmed();
+    if (name.isEmpty()) return false;
+    const QString canonical = QString::fromStdString(make_canonical(name.toStdString()));
+
+    bool nowFinished;
+    if (m_finished.remove(canonical)) {
+        nowFinished = false;
+    } else {
+        m_finished.insert(canonical, QDateTime::currentSecsSinceEpoch());
+        nowFinished = true;
+        // A finished game was played. togglePlayed() emits playedGamesChanged.
+        if (playedState(name) == QLatin1String("none"))
+            togglePlayed(name);
+    }
+    saveFinished();
+    emit finishedChanged();
+    emit playedGamesChanged();
+    return nowFinished;
+}
+
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// App settings â€” a general object, so later toggles do not each grow a file.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fs::path VortexBridge::settingsPath() const {
     return m_baseDir / "settings.json";
 }
@@ -3254,8 +4261,35 @@ void VortexBridge::loadSettings() {
         m_cardScale = std::clamp(object.value("cardScale").toDouble(0.85), 0.7, 1.2);
     if (object.contains("hideCardTitles"))
         m_hideCardTitles = object.value("hideCardTitles").toBool(true);
-    if (object.contains("upcomingHypedOnly"))
-        m_upcomingHypedOnly = object.value("upcomingHypedOnly").toBool(true);
+    // Saved as upcomingHypedOnly while it covered the Upcoming rail alone.
+    if (object.contains("browseHypedOnly"))
+        m_browseHypedOnly = object.value("browseHypedOnly").toBool(true);
+    else if (object.contains("upcomingHypedOnly"))
+        m_browseHypedOnly = object.value("upcomingHypedOnly").toBool(true);
+    if (object.contains("aiSlopFilter"))
+        m_aiSlopFilter = object.value("aiSlopFilter").toBool(true);
+    m_aiSlopMarks.clear();
+    for (const QJsonValue &mark : object.value("aiSlopMarks").toArray()) {
+        const QJsonObject entry = mark.toObject();
+        const qlonglong id = entry.value("igdbId").toVariant().toLongLong();
+        const QString name = entry.value("name").toString();
+        if (id > 0 || !name.isEmpty())
+            m_aiSlopMarks << QVariantMap{ { "igdbId", id }, { "name", name } };
+    }
+    m_aiSlopAllowed.clear();
+    for (const QJsonValue &allowed : object.value("aiSlopAllowed").toArray()) {
+        const QJsonObject entry = allowed.toObject();
+        const int steamAppId = entry.value("steamAppId").toInt();
+        const qlonglong igdbId = entry.value("igdbId").toVariant().toLongLong();
+        if (steamAppId > 0 || igdbId > 0)
+            m_aiSlopAllowed << QVariantMap{ { "steamAppId", steamAppId }, { "igdbId", igdbId },
+                                            { "name", entry.value("name").toString() },
+                                            { "why", entry.value("why").toString() } };
+    }
+    m_browseFoldedRails.clear();
+    for (const QJsonValue &rail : object.value("browseFoldedRails").toArray())
+        if (rail.isString() && !m_browseFoldedRails.contains(rail.toString()))
+            m_browseFoldedRails << rail.toString();
     if (object.contains("showUninstalled"))
         m_showUninstalled = object.value("showUninstalled").toBool(false);
     // Which WebEngine profile holds each account's session, and whether it was
@@ -3298,7 +4332,11 @@ void VortexBridge::saveSettings() const {
     object["trailerQuality"] = m_trailerQuality;
     object["cardScale"] = m_cardScale;
     object["hideCardTitles"] = m_hideCardTitles;
-    object["upcomingHypedOnly"] = m_upcomingHypedOnly;
+    object["browseHypedOnly"] = m_browseHypedOnly;
+    object["browseFoldedRails"] = QJsonArray::fromStringList(m_browseFoldedRails);
+    object["aiSlopFilter"] = m_aiSlopFilter;
+    object["aiSlopMarks"] = QJsonArray::fromVariantList(m_aiSlopMarks);
+    object["aiSlopAllowed"] = QJsonArray::fromVariantList(m_aiSlopAllowed);
     object["showUninstalled"] = m_showUninstalled;
     object["steamSessions"] = m_steamSessions;
     if (!m_steamLegacyProfile.isEmpty())
@@ -3310,9 +4348,9 @@ void VortexBridge::saveSettings() const {
         file.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setCuratedOnly — "only well-known games" toggle from the settings panel.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setCuratedOnly â€” "only well-known games" toggle from the settings panel.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setCuratedOnly(bool enabled) {
     if (enabled == m_curatedOnly)
         return;
@@ -3325,11 +4363,11 @@ void VortexBridge::setCuratedOnly(bool enabled) {
     loadRecommendations();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setIgnorePlayedGames — "ignore games you've played" toggle from the settings
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setIgnorePlayedGames â€” "ignore games you've played" toggle from the settings
 // panel. Only the profile is affected: recommend.py still excludes the played
 // set from the candidates, so this never starts recommending games back.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setIgnorePlayedGames(bool enabled) {
     if (enabled == m_ignorePlayedGames)
         return;
@@ -3341,11 +4379,11 @@ void VortexBridge::setIgnorePlayedGames(bool enabled) {
     loadRecommendations();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setIgnoreLikedGames — "ignore games you've liked" toggle. The counterpart to
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setIgnoreLikedGames â€” "ignore games you've liked" toggle. The counterpart to
 // setIgnorePlayedGames, and identical in every respect but which half of the
 // profile it drops. Hearted games stay out of the candidates either way.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setIgnoreLikedGames(bool enabled) {
     if (enabled == m_ignoreLikedGames)
         return;
@@ -3355,12 +4393,12 @@ void VortexBridge::setIgnoreLikedGames(bool enabled) {
     loadRecommendations();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// loadPlatformGroups — the platform picker's checkboxes, from the same
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// loadPlatformGroups â€” the platform picker's checkboxes, from the same
 // analytics/platforms.json recommend.py reads, so a checkbox and the filter it
 // drives can never disagree. A missing or broken file leaves the picker empty
 // and the launcher PC-only, which is the safe failure.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::loadPlatformGroups() {
     m_platformGroups.clear();
     m_platformIds.clear();
@@ -3402,7 +4440,7 @@ void VortexBridge::loadPlatformGroups() {
     emit platformGroupsChanged();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // The platform picker. Nothing ticked: recommend.py drops every non-PC catalog
 // row before ranking and the PC recommendations are exactly what they were
 // before the picker existed. Something ticked: those platforms fill the "ON
@@ -3410,7 +4448,7 @@ void VortexBridge::loadPlatformGroups() {
 // has them. Every download now fetches all platforms, but a catalog from an
 // older build may be PC-only: the run this triggers then reports
 // catalog_non_pc_rows = 0 and maybeAutoFetchCatalog() downloads the rest.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::applyEnabledPlatforms(QStringList ids) {
     QStringList clean;
     for (const QString &id : ids) {
@@ -3468,12 +4506,12 @@ void VortexBridge::setReservedDiscoverSlotCount(int count) {
         loadRecommendations();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setUseSteamPlaytime — "use Steam's own playtime" toggle from the settings
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setUseSteamPlaytime â€” "use Steam's own playtime" toggle from the settings
 // panel. Changes which figure Steam games display, nothing else: the baseline
 // import and the idle tracking run in both positions, so this can be flipped
 // back and forth without losing a session or double counting one.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setUseSteamPlaytime(bool enabled) {
     if (enabled == m_useSteamPlaytime)
         return;
@@ -3487,9 +4525,9 @@ void VortexBridge::setUseSteamPlaytime(bool enabled) {
     refreshGameList();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Background tracking -- VortexTray.exe. See source/tray_main.cpp.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 static const char *kRunKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const char *kRunValue = "VortexTray";
 
@@ -3675,9 +4713,9 @@ void VortexBridge::syncPlayData(int flags, const QSet<QString> &judgeKeys,
             QString syncError, syncOutput;
             syncOk = runPythonScript(*syncScript, &syncError, &syncOutput, judgeArgs);
             // sync reports whether what it just took in could actually move the
-            // ranking. A short session is excluded from both the interest and
-            // disinterest profiles by construction, so re-running would only
-            // reshuffle the list for no reason.
+            // ranking. A short session (under 10 minutes) counts neither for
+            // nor against a game, so re-running would only reshuffle the list
+            // for no reason.
             material = syncOk && syncOutput.contains("MATERIAL=1");
             vlog::item(category, "sync_local_data.py",
                        syncOk ? vlog::Status::Ok : vlog::Status::Fail,
@@ -3834,17 +4872,497 @@ void VortexBridge::setHideCardTitles(bool enabled) {
     emit hideCardTitlesChanged();
 }
 
-void VortexBridge::setUpcomingHypedOnly(bool enabled) {
-    if (enabled == m_upcomingHypedOnly)
+void VortexBridge::setBrowseRailFolded(const QString &rail, bool folded) {
+    if (rail.isEmpty() || m_browseFoldedRails.contains(rail) == folded)
         return;
-    m_upcomingHypedOnly = enabled;
+    if (folded)
+        m_browseFoldedRails << rail;
+    else
+        m_browseFoldedRails.removeAll(rail);
     saveSettings();
-    emit upcomingHypedOnlyChanged();
-    // Refetch now rather than at the next visit an hour on. A fetch still in
-    // flight was asked under the old filter; loadUpcoming() makes it stale.
+    emit browseFoldedRailsChanged();
+}
+
+void VortexBridge::setBrowseHypedOnly(bool enabled) {
+    if (enabled == m_browseHypedOnly)
+        return;
+    m_browseHypedOnly = enabled;
+    saveSettings();
+    emit browseHypedOnlyChanged();
+    // Refetch every rail now rather than at the next visit an hour on. A
+    // fetch still in flight was asked under the old filter; each load bumps
+    // its rail's seq, which makes that reply stale.
+    m_browseAnnouncedClock.invalidate();
+    m_browseAnnouncedLoading = false;
+    loadAnnounced();
+    m_browseNewReleasesClock.invalidate();
+    m_browseNewReleasesLoading = false;
+    loadNewReleases();
     m_browseUpcomingClock.invalidate();
     m_browseUpcomingLoading = false;
     loadUpcoming();
+}
+
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// The AI slop filter. Three signals hide a game (see analytics/ai_disclosure.py
+// for what counts and what was measured): its Steam AI disclosure, its IGDB
+// ai-generated keywords, and the user's own marks. recommend.py applies all
+// three to Recommendations; Browse excludes the keywords in its IGDB queries,
+// drops marks and known slop as rows arrive, and checks the rest's Steam pages
+// in the background.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+// IGDB keyword ids that mark a game -- ai_disclosure.SLOP_KEYWORDS. Change both
+// together.
+static constexpr const char *kAiSlopKeywordIds =
+    "38148,40474,43816,44743,44208,46257,49229,36377,57350";
+
+std::string VortexBridge::aiSlopWhere() const {
+    // != (â€¦) is "has none of these" in IGDB's syntax, and keeps games with
+    // no keywords at all (checked against /games/count, 2026-12-10).
+    if (!m_aiSlopFilter)
+        return std::string();
+    const std::string none = std::string("keywords != (") + kAiSlopKeywordIds + ")";
+    // Games the user unblocked come through anyway: IGDB takes a bracketed
+    // "or" (checked 2026-12-11: ARC Raiders, excluded by its voices keyword,
+    // counts again with "| id = (185258)").
+    QStringList ids;
+    for (const QVariant &value : m_aiSlopAllowed) {
+        const qlonglong id = value.toMap().value("igdbId").toLongLong();
+        if (id > 0)
+            ids << QString::number(id);
+    }
+    if (ids.isEmpty())
+        return " & " + none;
+    return " & (" + none + " | id = (" + ids.join(',').toStdString() + "))";
+}
+
+bool VortexBridge::isAiSlopAllowed(int steamAppId, qlonglong igdbId) const {
+    for (const QVariant &value : m_aiSlopAllowed) {
+        const QVariantMap entry = value.toMap();
+        if ((steamAppId > 0 && entry.value("steamAppId").toInt() == steamAppId)
+            || (igdbId > 0 && entry.value("igdbId").toLongLong() == igdbId))
+            return true;
+    }
+    return false;
+}
+
+QString VortexBridge::aiSlopAllowedJson() const {
+    if (m_aiSlopAllowed.isEmpty())
+        return QString();
+    QJsonArray ids;
+    for (const QVariant &value : m_aiSlopAllowed) {
+        const QVariantMap entry = value.toMap();
+        ids.append(QJsonObject{ { "steamAppId", entry.value("steamAppId").toInt() },
+                                { "igdbId", entry.value("igdbId").toLongLong() } });
+    }
+    return QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact));
+}
+
+QString VortexBridge::aiSlopMarksJson() const {
+    if (m_aiSlopMarks.isEmpty())
+        return QString();
+    return QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(m_aiSlopMarks))
+                                 .toJson(QJsonDocument::Compact));
+}
+
+bool VortexBridge::isAiSlopMarked(qlonglong igdbId) const {
+    if (igdbId <= 0)
+        return false;
+    for (const QVariant &mark : m_aiSlopMarks)
+        if (mark.toMap().value("igdbId").toLongLong() == igdbId)
+            return true;
+    return false;
+}
+
+bool VortexBridge::dropAiSlop(QVariantList &rows) const {
+    if (!m_aiSlopFilter)
+        return false;
+    const qsizetype before = rows.size();
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [this](const QVariant &value) {
+        const QVariantMap row = value.toMap();
+        const int steamAppId = row.value("steamAppId").toInt();
+        const qlonglong igdbId = row.value("igdbId").toLongLong();
+        return isAiSlopMarked(igdbId)
+            || (m_aiSlopAppIds.contains(steamAppId) && !isAiSlopAllowed(steamAppId, igdbId));
+    }), rows.end());
+    return rows.size() != before;
+}
+
+// Found after a rail is up: out of the rails at once. BrowseRail sees a list
+// that only lost cards and animates them out, so nothing is rebuilt. A held
+// rail takes it on release. The search grid has no such animation and would
+// jump back to the top, so it keeps the game until the next search.
+void VortexBridge::dropAiSlopFromRails() {
+    for (int list = 1; list <= 3; ++list)
+        if (!m_aiSlopHeld.contains(list) && dropAiSlop(browseList(list)))
+            emitBrowseList(list);
+}
+
+void VortexBridge::dropAiSlopFromBrowse() {
+    if (dropAiSlop(m_browseResults))      emit browseResultsChanged();
+    if (dropAiSlop(m_browseNewReleases))  emit browseNewReleasesChanged();
+    if (dropAiSlop(m_browseUpcoming))     emit browseUpcomingChanged();
+    if (dropAiSlop(m_browseAnnounced))    emit browseAnnouncedChanged();
+}
+
+// How long a fresh Browse list may wait for the cached half of its AI slop
+// check. Python's start-up plus a cache read is about half a second.
+static constexpr int kAiSlopHoldMs = 2500;
+
+QVariantList &VortexBridge::browseList(int list) {
+    switch (list) {
+    case 1:  return m_browseNewReleases;
+    case 2:  return m_browseUpcoming;
+    case 3:  return m_browseAnnounced;
+    default: return m_browseResults;
+    }
+}
+
+void VortexBridge::emitBrowseList(int list) {
+    switch (list) {
+    case 1:  emit browseNewReleasesChanged(); break;
+    case 2:  emit browseUpcomingChanged(); break;
+    case 3:  emit browseAnnouncedChanged(); break;
+    default: emit browseResultsChanged(); break;
+    }
+}
+
+bool VortexBridge::holdForAiSlop(int list) {
+    if (!m_aiSlopFilter)
+        return false;
+    QStringList ids;
+    for (const QVariant &value : browseList(list)) {
+        const int appId = value.toMap().value("steamAppId").toInt();
+        if (appId > 0 && !m_aiSlopAppIds.contains(appId) && !m_aiCleanAppIds.contains(appId)
+            && !m_aiSlopPending.contains(appId)) {
+            m_aiSlopPending.insert(appId);
+            ids << QString::number(appId);
+        }
+    }
+    if (ids.isEmpty())
+        return false;
+
+    const std::optional<fs::path> script =
+        existingPath(analyticsDir(m_baseDir) / "ai_disclosure.py");
+    if (!script) {
+        for (const QString &id : ids)
+            m_aiSlopPending.remove(id.toInt());
+        vlog::line("Browse", "AI slop check skipped: ai_disclosure.py not found");
+        return false;
+    }
+
+    const int generation = ++m_aiSlopHoldGen[list];
+    m_aiSlopHeld.insert(list);
+    QTimer::singleShot(kAiSlopHoldMs, this, [this, list, generation]() {
+        releaseAiSlopHold(list, generation);
+    });
+
+    const fs::path scriptPath = *script;
+    QThread *thread = QThread::create([this, scriptPath, ids, list, generation]() {
+        QString details;
+        const bool ok = runPythonScriptStreaming(
+            scriptPath, { "--check", ids.join(',') },
+            [this, list, generation](const QString &line) {
+                const QJsonObject answer = QJsonDocument::fromJson(line.toUtf8()).object();
+                if (answer.value("cached").toBool()) {
+                    // Every cached answer is in: show the list now.
+                    QMetaObject::invokeMethod(this, [this, list, generation]() {
+                        releaseAiSlopHold(list, generation);
+                    }, Qt::QueuedConnection);
+                    return;
+                }
+                const int appId = answer.value("appid").toInt();
+                const QJsonValue slop = answer.value("slop");
+                if (appId <= 0 || !slop.isBool())
+                    return;
+                const bool isSlop = slop.toBool();
+                QMetaObject::invokeMethod(this, [this, appId, isSlop]() {
+                    m_aiSlopPending.remove(appId);
+                    (isSlop ? m_aiSlopAppIds : m_aiCleanAppIds).insert(appId);
+                    if (isSlop)
+                        dropAiSlopFromRails();
+                }, Qt::QueuedConnection);
+            },
+            &details, 20 * 60 * 1000);
+        QMetaObject::invokeMethod(this, [this, ids, ok, details, list, generation]() {
+            // Ids never answered (unreadable pages, a failed run) may be asked
+            // again next time.
+            for (const QString &id : ids)
+                m_aiSlopPending.remove(id.toInt());
+            releaseAiSlopHold(list, generation);
+            if (!ok)
+                vlog::line("Browse", "AI slop check failed: " + details.toStdString());
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+    return true;
+}
+
+void VortexBridge::releaseAiSlopHold(int list, int generation) {
+    // A later answer for the same list holds under a newer generation.
+    if (!m_aiSlopHeld.contains(list) || m_aiSlopHoldGen.value(list) != generation)
+        return;
+    m_aiSlopHeld.remove(list);
+    dropAiSlop(browseList(list));
+    emitBrowseList(list);
+}
+
+void VortexBridge::refetchBrowse() {
+    // As setBrowseHypedOnly(): each load bumps its rail's seq, so a reply
+    // still in flight under the old filter is dropped.
+    m_browseAnnouncedClock.invalidate();
+    m_browseAnnouncedLoading = false;
+    loadAnnounced();
+    m_browseNewReleasesClock.invalidate();
+    m_browseNewReleasesLoading = false;
+    loadNewReleases();
+    m_browseUpcomingClock.invalidate();
+    m_browseUpcomingLoading = false;
+    loadUpcoming();
+    if (!m_browseQuery.isEmpty())
+        searchCatalog(m_browseQuery);
+}
+
+void VortexBridge::setAiSlopFilter(bool enabled) {
+    if (enabled == m_aiSlopFilter)
+        return;
+    m_aiSlopFilter = enabled;
+    saveSettings();
+    emit aiSlopFilterChanged();
+    loadRecommendations();
+    refetchBrowse();
+}
+
+void VortexBridge::markAiSlop(qlonglong igdbId, const QString &name) {
+    const QString trimmed = name.trimmed();
+    if ((igdbId <= 0 && trimmed.isEmpty()) || isAiSlopMarked(igdbId))
+        return;
+    m_aiSlopMarks << QVariantMap{ { "igdbId", igdbId }, { "name", trimmed } };
+    // Marked after being unblocked: the mark is the newer word.
+    const qsizetype allowedBefore = m_aiSlopAllowed.size();
+    m_aiSlopAllowed.erase(std::remove_if(m_aiSlopAllowed.begin(), m_aiSlopAllowed.end(),
+        [igdbId](const QVariant &value) {
+            return igdbId > 0 && value.toMap().value("igdbId").toLongLong() == igdbId;
+        }), m_aiSlopAllowed.end());
+    saveSettings();
+    emit aiSlopMarksChanged();
+    if (m_aiSlopAllowed.size() != allowedBefore)
+        emit aiSlopAllowedChanged();
+    vlog::line("Browse", "Marked as AI slop: " + trimmed.toStdString());
+    dropAiSlopFromBrowse();
+    loadRecommendations();
+}
+
+void VortexBridge::unmarkAiSlop(qlonglong igdbId) {
+    const qsizetype before = m_aiSlopMarks.size();
+    m_aiSlopMarks.erase(std::remove_if(m_aiSlopMarks.begin(), m_aiSlopMarks.end(),
+        [igdbId](const QVariant &mark) {
+            return mark.toMap().value("igdbId").toLongLong() == igdbId;
+        }), m_aiSlopMarks.end());
+    if (m_aiSlopMarks.size() == before)
+        return;
+    saveSettings();
+    emit aiSlopMarksChanged();
+    loadRecommendations();
+    // The rows were dropped, not hidden; only a refetch brings the game back.
+    refetchBrowse();
+}
+
+qlonglong VortexBridge::igdbIdFor(const QString &name) const {
+    const std::string wanted = make_canonical(name.toStdString());
+    if (wanted.empty())
+        return 0;
+    for (const BridgeGame &bg : m_internalGames) {
+        if (bg.igdb_id > 0 && make_canonical(bg.name) == wanted)
+            return bg.igdb_id;
+    }
+    return igdb_cached_id_for(name.toStdString());
+}
+
+// A mark by id, or by name for one made where no id was known.
+static bool aiSlopMarkMatches(const QVariantMap &mark, qlonglong igdbId,
+                              const std::string &canonicalName) {
+    if (igdbId > 0 && mark.value("igdbId").toLongLong() == igdbId)
+        return true;
+    return !canonicalName.empty()
+        && make_canonical(mark.value("name").toString().toStdString()) == canonicalName;
+}
+
+bool VortexBridge::isAiSlopMarkedFor(qlonglong igdbId, const QString &name) const {
+    const std::string canonical = make_canonical(name.toStdString());
+    for (const QVariant &mark : m_aiSlopMarks)
+        if (aiSlopMarkMatches(mark.toMap(), igdbId, canonical))
+            return true;
+    return false;
+}
+
+void VortexBridge::unmarkAiSlopFor(qlonglong igdbId, const QString &name) {
+    const std::string canonical = make_canonical(name.toStdString());
+    const qsizetype before = m_aiSlopMarks.size();
+    m_aiSlopMarks.erase(std::remove_if(m_aiSlopMarks.begin(), m_aiSlopMarks.end(),
+        [igdbId, &canonical](const QVariant &mark) {
+            return aiSlopMarkMatches(mark.toMap(), igdbId, canonical);
+        }), m_aiSlopMarks.end());
+    if (m_aiSlopMarks.size() == before)
+        return;
+    saveSettings();
+    emit aiSlopMarksChanged();
+    vlog::line("Browse", "Unmarked as AI slop: " + name.trimmed().toStdString());
+    loadRecommendations();
+    refetchBrowse();
+}
+
+// â”€â”€ The blocked-games list (Settings â†’ Recommendations â†’ Hide AI slop) â”€â”€â”€â”€â”€
+
+void VortexBridge::scheduleAiSlopRefresh() {
+    const int generation = ++m_aiSlopRefreshGen;
+    QTimer::singleShot(1200, this, [this, generation]() {
+        if (generation != m_aiSlopRefreshGen)
+            return;
+        loadRecommendations();
+        // Rows were dropped, not hidden; only a refetch brings games back.
+        refetchBrowse();
+    });
+}
+
+void VortexBridge::loadAiSlopBlocked() {
+    const std::optional<fs::path> script =
+        existingPath(analyticsDir(m_baseDir) / "ai_disclosure.py");
+    if (!script) {
+        vlog::line("Settings", "AI slop list unavailable: ai_disclosure.py not found");
+        return;
+    }
+    const int generation = ++m_aiSlopBlockedGen;
+    m_aiSlopBlockedLoading = true;
+    emit aiSlopBlockedChanged();
+
+    const fs::path scriptPath = *script;
+    QThread *thread = QThread::create([this, scriptPath, generation]() {
+        QVariantList games;
+        QString details;
+        const bool ok = runPythonScriptStreaming(
+            scriptPath, { "--list" },
+            [&games](const QString &line) {
+                const QJsonObject game = QJsonDocument::fromJson(line.toUtf8()).object();
+                if (!game.isEmpty())
+                    games << game.toVariantMap();
+            },
+            &details, 3 * 60 * 1000);
+        QMetaObject::invokeMethod(this, [this, games, ok, details, generation]() {
+            if (generation != m_aiSlopBlockedGen)
+                return;
+            if (!ok)
+                vlog::line("Settings", "AI slop list failed: " + details.toStdString());
+
+            // What Steam or IGDB flag, less what the user unblocked, plus
+            // what the user marked -- which is what the filter hides.
+            QVariantList blocked;
+            QSet<qlonglong> listed;
+            for (const QVariant &value : games) {
+                QVariantMap game = value.toMap();
+                const int steamAppId = game.value("steamAppId").toInt();
+                const qlonglong igdbId = game.value("igdbId").toLongLong();
+                const bool marked = isAiSlopMarked(igdbId);
+                if (!marked && isAiSlopAllowed(steamAppId, igdbId))
+                    continue;
+                QStringList why;
+                const QStringList steam = game.value("steam").toStringList();
+                if (!steam.isEmpty())
+                    why << "Steam disclosure: " + steam.join(", ");
+                QStringList igdb;
+                for (const QString &keyword : game.value("igdb").toStringList())
+                    igdb << QString(keyword).remove("ai-generated ").trimmed();
+                if (!igdb.isEmpty())
+                    why << "IGDB: AI " + igdb.join(", ");
+                if (marked)
+                    why.prepend("Marked by you");
+                game["why"] = why.join("  Â·  ");
+                game["marked"] = marked;
+                game["flagged"] = true;
+                blocked << game;
+                if (igdbId > 0)
+                    listed.insert(igdbId);
+            }
+            // Marks for games neither source flags, first: the user's own.
+            QVariantList marks;
+            for (const QVariant &value : m_aiSlopMarks) {
+                const QVariantMap mark = value.toMap();
+                const qlonglong igdbId = mark.value("igdbId").toLongLong();
+                if (igdbId > 0 && listed.contains(igdbId))
+                    continue;
+                marks << QVariantMap{ { "steamAppId", 0 }, { "igdbId", igdbId },
+                                      { "name", mark.value("name") }, { "owned", false },
+                                      { "why", "Marked by you" }, { "marked", true },
+                                      { "flagged", false } };
+            }
+            m_aiSlopBlocked = marks + blocked;
+            m_aiSlopBlockedLoading = false;
+            emit aiSlopBlockedChanged();
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+void VortexBridge::unblockAiSlop(const QVariantMap &game) {
+    const int steamAppId = game.value("steamAppId").toInt();
+    const qlonglong igdbId = game.value("igdbId").toLongLong();
+    const QString name = game.value("name").toString();
+
+    if (isAiSlopMarked(igdbId)) {
+        m_aiSlopMarks.erase(std::remove_if(m_aiSlopMarks.begin(), m_aiSlopMarks.end(),
+            [igdbId](const QVariant &mark) {
+                return mark.toMap().value("igdbId").toLongLong() == igdbId;
+            }), m_aiSlopMarks.end());
+        emit aiSlopMarksChanged();
+    }
+    if (game.value("flagged").toBool() && !isAiSlopAllowed(steamAppId, igdbId)) {
+        QString why = game.value("why").toString();
+        why.remove(QStringLiteral("Marked by you  Â·  "));
+        m_aiSlopAllowed << QVariantMap{ { "steamAppId", steamAppId }, { "igdbId", igdbId },
+                                        { "name", name }, { "why", why } };
+        emit aiSlopAllowedChanged();
+    }
+    saveSettings();
+
+    const qsizetype before = m_aiSlopBlocked.size();
+    m_aiSlopBlocked.erase(std::remove_if(m_aiSlopBlocked.begin(), m_aiSlopBlocked.end(),
+        [steamAppId, igdbId, &name](const QVariant &value) {
+            const QVariantMap row = value.toMap();
+            return row.value("steamAppId").toInt() == steamAppId
+                && row.value("igdbId").toLongLong() == igdbId
+                && row.value("name").toString() == name;
+        }), m_aiSlopBlocked.end());
+    if (m_aiSlopBlocked.size() != before)
+        emit aiSlopBlockedChanged();
+
+    vlog::line("Settings", "Unblocked from the AI slop filter: " + name.toStdString());
+    scheduleAiSlopRefresh();
+}
+
+void VortexBridge::reblockAiSlop(const QVariantMap &entry) {
+    const int steamAppId = entry.value("steamAppId").toInt();
+    const qlonglong igdbId = entry.value("igdbId").toLongLong();
+    const qsizetype before = m_aiSlopAllowed.size();
+    m_aiSlopAllowed.erase(std::remove_if(m_aiSlopAllowed.begin(), m_aiSlopAllowed.end(),
+        [steamAppId, igdbId](const QVariant &value) {
+            const QVariantMap row = value.toMap();
+            return row.value("steamAppId").toInt() == steamAppId
+                && row.value("igdbId").toLongLong() == igdbId;
+        }), m_aiSlopAllowed.end());
+    if (m_aiSlopAllowed.size() == before)
+        return;
+    saveSettings();
+    emit aiSlopAllowedChanged();
+    vlog::line("Settings", "Blocked again by the AI slop filter: "
+                           + entry.value("name").toString().toStdString());
+    // Back on the blocked list, in its place there.
+    loadAiSlopBlocked();
+    // Browse rows already showing it are dropped now; the rest on refresh.
+    dropAiSlopFromBrowse();
+    scheduleAiSlopRefresh();
 }
 
 // A row taken off the wishlist keeps its "wishlisted" flag at false rather than
@@ -3931,14 +5449,14 @@ bool VortexBridge::toggleWishlist(QString name) {
     return true;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Browse — free search over the whole IGDB catalog
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Browse â€” free search over the whole IGDB catalog
 //
 // IGDB is queried through igdb_query(), which is blocking WinHTTP like every
 // other IGDB call here, so each request runs on its own thread and hands the
 // raw JSON back to the main thread to parse. Steam's reviews need no key and
 // go through m_network like the cover downloads do.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 static QString igdbImageUrl(const QString &imageId, const char *size) {
     if (imageId.isEmpty())
         return {};
@@ -3989,6 +5507,20 @@ static QString hoursLabel(qlonglong seconds) {
     return hours > 0 ? QString::number(hours) + " Hours" : QStringLiteral("< 1 Hour");
 }
 
+// Steam is external_game_source 1 -- the same mapping igdb_resolve_game()
+// uses for its appid lookup.
+static int igdbSteamAppId(const QJsonObject &game) {
+    for (const QJsonValue &entry : game.value("external_games").toArray()) {
+        const QJsonObject ext = entry.toObject();
+        if (ext.value("external_game_source").toInt() != 1)
+            continue;
+        const int appId = ext.value("uid").toString().toInt();
+        if (appId > 0)
+            return appId;
+    }
+    return 0;
+}
+
 // One grid card per game in an IGDB /games answer. Search results and new
 // releases share this shape, so either can open BrowseDetails.
 static QVariantList browseRows(const QByteArray &json, const QVariantList &library) {
@@ -4014,6 +5546,8 @@ static QVariantList browseRows(const QByteArray &json, const QVariantList &libra
         row["genres"]    = igdbNames(game.value("genres")).join(", ");
         row["rating"]    = game.value("total_rating").toDouble(0.0);
         row["owned"]     = !findGameByName(library, name).isEmpty();
+        // For the AI slop filter's Steam check (ai_disclosure.py --check).
+        row["steamAppId"] = igdbSteamAppId(game);
         rows << row;
     }
     return rows;
@@ -4029,7 +5563,7 @@ static QString browseErrorMessage(const QString &error) {
 }
 
 // The typed text in the shape of an IGDB slug: "Majora's Mask" ->
-// "majoras-mask", "Pokémon" -> "pokemon". Empty when nothing alphanumeric
+// "majoras-mask", "PokÃ©mon" -> "pokemon". Empty when nothing alphanumeric
 // is left.
 static QString igdbSlug(const QString &text) {
     QString slug;
@@ -4053,6 +5587,8 @@ void VortexBridge::searchCatalog(QString query) {
         return;
     }
     const int seq = ++m_browseSearchSeq;
+    m_browseQuery = query;
+    m_aiSlopHeld.remove(0);         // an older answer still waiting is stale
 
     m_browseSearching = true;
     m_browseStatus.clear();
@@ -4061,7 +5597,7 @@ void VortexBridge::searchCatalog(QString query) {
     // IGDB's `search` only matches whole words, so "zeld" or "hal" finds
     // nothing. Names that start with the text come first, then names that
     // contain it anywhere, most-rated first; the word search only tops the
-    // list up. Name matching is accent-sensitive ("pokemon" misses "Pokémon"),
+    // list up. Name matching is accent-sensitive ("pokemon" misses "PokÃ©mon"),
     // so each test also tries the slug, which IGDB keeps in plain ASCII.
     const std::string quoted = apicalypseQuoted(query);
     const std::string slug = apicalypseQuoted(igdbSlug(query));
@@ -4071,22 +5607,43 @@ void VortexBridge::searchCatalog(QString query) {
             test = "(" + test + " | slug ~ " + open + "\"" + slug + "\"" + close + ")";
         return test;
     };
+    // The AI slop filter's IGDB half: games tagged ai-generated never come
+    // back at all. Their Steam half is checked after the rows arrive.
+    const std::string slop = aiSlopWhere();
     const std::string fields =
         "fields id,name,cover.image_id,first_release_date,total_rating,"
-        "genres.name,involved_companies.company.name,involved_companies.developer; ";
+        "genres.name,involved_companies.company.name,involved_companies.developer,"
+        "external_games.uid,external_games.external_game_source; ";
     // `search` cannot go in a multiquery: IGDB answers the whole request
     // with an empty list if any part of it uses one.
     const std::string matchBody =
         "query games \"prefix\" { " + fields +
-        "where " + nameTest("", "*") + " & version_parent = null; "
+        "where " + nameTest("", "*") + " & version_parent = null" + slop + "; "
         "sort total_rating_count desc; limit 50; };"
         "query games \"contains\" { " + fields +
-        "where " + nameTest("*", "*") + " & version_parent = null; "
+        "where " + nameTest("*", "*") + " & version_parent = null" + slop + "; "
         "sort total_rating_count desc; limit 50; };";
+    // IGDB answers a `search` with HTTP 500 when its where clause has any "|"
+    // (checked 2026-12-11: even "(version_parent = null | id = 1)" fails), and
+    // aiSlopWhere() adds one as soon as the user unblocks a game. So the word
+    // search asks for keywords instead and the slop filter runs here.
     const std::string searchBody =
-        "search \"" + quoted + "\"; " + fields + "where version_parent = null; limit 50;";
+        "search \"" + quoted + "\"; " + fields.substr(0, fields.size() - 2) +
+        ",keywords; where version_parent = null; limit 50;";
+    QSet<qlonglong> slopKeywords;
+    QSet<qlonglong> slopAllowed;
+    if (m_aiSlopFilter) {
+        for (const QString &id : QString::fromLatin1(kAiSlopKeywordIds).split(','))
+            slopKeywords.insert(id.trimmed().toLongLong());
+        for (const QVariant &value : m_aiSlopAllowed) {
+            const qlonglong id = value.toMap().value("igdbId").toLongLong();
+            if (id > 0)
+                slopAllowed.insert(id);
+        }
+    }
 
-    QThread *thread = QThread::create([this, seq, matchBody, searchBody]() {
+    QThread *thread = QThread::create([this, seq, matchBody, searchBody,
+                                       slopKeywords, slopAllowed]() {
         QByteArray json;
         QString error;
         try {
@@ -4111,9 +5668,33 @@ void VortexBridge::searchCatalog(QString query) {
                         add(answer.toObject().value("result").toArray());
                 }
             }
-            if (games.size() < 50)
-                add(QJsonDocument::fromJson(
-                    QByteArray::fromStdString(igdb_query("games", searchBody))).array());
+            if (games.size() < 50) {
+                // Only a top-up: if it fails, the name matches above still
+                // stand, and only an empty list reports the error.
+                try {
+                    QJsonArray kept;
+                    const QJsonArray found = QJsonDocument::fromJson(QByteArray::fromStdString(
+                        igdb_query("games", searchBody))).array();
+                    for (const QJsonValue &value : found) {
+                        QJsonObject game = value.toObject();
+                        const qlonglong id = game.value("id").toVariant().toLongLong();
+                        bool slop = false;
+                        if (!slopAllowed.contains(id)) {
+                            for (const QJsonValue &kw : game.value("keywords").toArray())
+                                slop = slop || slopKeywords.contains(kw.toVariant().toLongLong());
+                        }
+                        if (slop)
+                            continue;
+                        game.remove("keywords");
+                        kept.append(game);
+                    }
+                    add(kept);
+                } catch (const std::exception &e) {
+                    if (games.isEmpty())
+                        throw;
+                    vlog::line("Browse", std::string("Word search top-up failed: ") + e.what());
+                }
+            }
             json = QJsonDocument(games).toJson(QJsonDocument::Compact);
         } catch (const std::exception &e) {
             error = QString::fromStdString(e.what());
@@ -4128,6 +5709,8 @@ void VortexBridge::searchCatalog(QString query) {
 
 void VortexBridge::clearBrowse() {
     ++m_browseSearchSeq;            // anything still in flight is now stale
+    m_browseQuery.clear();
+    m_aiSlopHeld.remove(0);
     m_browseResults.clear();
     m_browseSearching = false;
     m_browseStatus.clear();
@@ -4150,16 +5733,24 @@ void VortexBridge::applyBrowseResults(int seq, const QByteArray &json,
     }
 
     m_browseResults = browseRows(json, m_gameList);
+    dropAiSlop(m_browseResults);
     m_browseStatus = m_browseResults.isEmpty()
         ? QStringLiteral("No games found.") : QString();
-    emit browseResultsChanged();
+    if (!holdForAiSlop(0))
+        emit browseResultsChanged();
 }
 
 // Recent enough to count as new, and how many IGDB follows a game needs to
-// make the list. Without the hype floor the window is mostly untracked
-// shovelware released the same week.
+// make the list while Settings' hype switch is on. Without the floor the
+// window is mostly untracked shovelware released the same week.
 static constexpr qint64 kNewReleaseWindowDays = 45;
 static constexpr int    kNewReleaseMinHypes   = 3;
+// The most games one rail asks IGDB for (IGDB allows 500 a request). Enough
+// for every hyped game in each window as measured on 2026-12-08 -- 125 new
+// releases, 158 upcoming, 30 newly announced -- with room to spare; only
+// with the hype switch off does a rail still stop short. The list builds its
+// cards as they scroll into view, so a long rail costs little.
+static constexpr int    kBrowseRailLimit      = 200;
 // A good list is reused for this long before the next visit refetches it.
 static constexpr qint64 kNewReleaseRefreshMs  = 60LL * 60 * 1000;
 
@@ -4167,8 +5758,14 @@ void VortexBridge::loadNewReleases() {
     if (m_browseNewReleasesLoading)
         return;
     if (m_browseNewReleasesClock.isValid()
-        && m_browseNewReleasesClock.elapsed() < kNewReleaseRefreshMs)
+        && m_browseNewReleasesClock.elapsed() < kNewReleaseRefreshMs) {
+        // A revisit: the tab replays its pop-in anyway, so this is when the
+        // AI slop found since the rail was shown can leave it unnoticed.
+        if (!m_aiSlopHeld.contains(1) && dropAiSlop(browseList(1)))
+            emit browseNewReleasesChanged();
         return;
+    }
+    const int seq = ++m_browseNewReleasesSeq;
 
     m_browseNewReleasesLoading = true;
     m_browseNewReleasesStatus.clear();
@@ -4176,17 +5773,19 @@ void VortexBridge::loadNewReleases() {
 
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const qint64 since = now - kNewReleaseWindowDays * 24 * 60 * 60;
+    const std::string hypes = m_browseHypedOnly
+        ? " & hypes >= " + std::to_string(kNewReleaseMinHypes) : std::string();
     // game_type = 0 is "main game"; see igdb_catalog.py on why not `category`.
     const std::string body =
         "fields id,name,cover.image_id,first_release_date,total_rating,"
-        "genres.name,involved_companies.company.name,involved_companies.developer; "
+        "genres.name,involved_companies.company.name,involved_companies.developer,"
+        "external_games.uid,external_games.external_game_source; "
         "where first_release_date <= " + std::to_string(now) +
         " & first_release_date >= " + std::to_string(since) +
-        " & game_type = 0 & version_parent = null & cover != null"
-        " & hypes >= " + std::to_string(kNewReleaseMinHypes) + "; "
-        "sort first_release_date desc; limit 60;";
+        " & game_type = 0 & version_parent = null & cover != null" + hypes + aiSlopWhere() + "; "
+        "sort first_release_date desc; limit " + std::to_string(kBrowseRailLimit) + ";";
 
-    QThread *thread = QThread::create([this, body]() {
+    QThread *thread = QThread::create([this, seq, body]() {
         QByteArray json;
         QString error;
         try {
@@ -4194,15 +5793,17 @@ void VortexBridge::loadNewReleases() {
         } catch (const std::exception &e) {
             error = QString::fromStdString(e.what());
         }
-        QMetaObject::invokeMethod(this, [this, json, error]() {
-            applyNewReleases(json, error);
+        QMetaObject::invokeMethod(this, [this, seq, json, error]() {
+            applyNewReleases(seq, json, error);
         }, Qt::QueuedConnection);
     });
     connect(thread, &QThread::finished, thread, &QThread::deleteLater);
     thread->start();
 }
 
-void VortexBridge::applyNewReleases(const QByteArray &json, const QString &error) {
+void VortexBridge::applyNewReleases(int seq, const QByteArray &json, const QString &error) {
+    if (seq != m_browseNewReleasesSeq)
+        return;                     // asked before the hype filter changed
     m_browseNewReleasesLoading = false;
 
     if (!error.isEmpty()) {
@@ -4214,10 +5815,12 @@ void VortexBridge::applyNewReleases(const QByteArray &json, const QString &error
     }
 
     m_browseNewReleases = browseRows(json, m_gameList);
+    dropAiSlop(m_browseNewReleases);
     m_browseNewReleasesStatus = m_browseNewReleases.isEmpty()
         ? QStringLiteral("No new releases found.") : QString();
     m_browseNewReleasesClock.start();
-    emit browseNewReleasesChanged();
+    if (!holdForAiSlop(1))
+        emit browseNewReleasesChanged();
 }
 
 // Unreleased games run far thinner than recent ones -- most are placeholder
@@ -4228,8 +5831,13 @@ void VortexBridge::loadUpcoming() {
     if (m_browseUpcomingLoading)
         return;
     if (m_browseUpcomingClock.isValid()
-        && m_browseUpcomingClock.elapsed() < kNewReleaseRefreshMs)
+        && m_browseUpcomingClock.elapsed() < kNewReleaseRefreshMs) {
+        // A revisit: the tab replays its pop-in anyway, so this is when the
+        // AI slop found since the rail was shown can leave it unnoticed.
+        if (!m_aiSlopHeld.contains(2) && dropAiSlop(browseList(2)))
+            emit browseUpcomingChanged();
         return;
+    }
     const int seq = ++m_browseUpcomingSeq;
 
     m_browseUpcomingLoading = true;
@@ -4237,14 +5845,15 @@ void VortexBridge::loadUpcoming() {
     emit browseUpcomingChanged();
 
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    const std::string hypes = m_upcomingHypedOnly
+    const std::string hypes = m_browseHypedOnly
         ? " & hypes >= " + std::to_string(kUpcomingMinHypes) : std::string();
     const std::string body =
         "fields id,name,cover.image_id,first_release_date,total_rating,"
-        "genres.name,involved_companies.company.name,involved_companies.developer; "
+        "genres.name,involved_companies.company.name,involved_companies.developer,"
+        "external_games.uid,external_games.external_game_source; "
         "where first_release_date > " + std::to_string(now) +
-        " & game_type = 0 & version_parent = null & cover != null" + hypes + "; "
-        "sort first_release_date asc; limit 60;";
+        " & game_type = 0 & version_parent = null & cover != null" + hypes + aiSlopWhere() + "; "
+        "sort first_release_date asc; limit " + std::to_string(kBrowseRailLimit) + ";";
 
     QThread *thread = QThread::create([this, seq, body]() {
         QByteArray json;
@@ -4276,10 +5885,89 @@ void VortexBridge::applyUpcoming(int seq, const QByteArray &json, const QString 
     }
 
     m_browseUpcoming = browseRows(json, m_gameList);
+    dropAiSlop(m_browseUpcoming);
     m_browseUpcomingStatus = m_browseUpcoming.isEmpty()
         ? QStringLiteral("No upcoming games found.") : QString();
     m_browseUpcomingClock.start();
-    emit browseUpcomingChanged();
+    if (!holdForAiSlop(2))
+        emit browseUpcomingChanged();
+}
+
+// IGDB keeps no announce date, but its editors add a game when it is
+// revealed, so an unreleased game whose entry is recent was most likely just
+// announced. A fresh entry has had little time to gather follows, so the
+// floor sits lower than the other rails'; it still drops placeholder listings.
+// Like theirs, it applies only while Settings' hype switch is on.
+static constexpr qint64 kAnnouncedWindowDays = 30;
+static constexpr int    kAnnouncedMinHypes   = 2;
+
+void VortexBridge::loadAnnounced() {
+    if (m_browseAnnouncedLoading)
+        return;
+    if (m_browseAnnouncedClock.isValid()
+        && m_browseAnnouncedClock.elapsed() < kNewReleaseRefreshMs) {
+        // A revisit: the tab replays its pop-in anyway, so this is when the
+        // AI slop found since the rail was shown can leave it unnoticed.
+        if (!m_aiSlopHeld.contains(3) && dropAiSlop(browseList(3)))
+            emit browseAnnouncedChanged();
+        return;
+    }
+    const int seq = ++m_browseAnnouncedSeq;
+
+    m_browseAnnouncedLoading = true;
+    m_browseAnnouncedStatus.clear();
+    emit browseAnnouncedChanged();
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const qint64 since = now - kAnnouncedWindowDays * 24 * 60 * 60;
+    const std::string hypes = m_browseHypedOnly
+        ? " & hypes >= " + std::to_string(kAnnouncedMinHypes) : std::string();
+    // Unreleased means a future date or none yet (TBA).
+    const std::string body =
+        "fields id,name,cover.image_id,first_release_date,total_rating,"
+        "genres.name,involved_companies.company.name,involved_companies.developer,"
+        "external_games.uid,external_games.external_game_source; "
+        "where created_at >= " + std::to_string(since) +
+        " & (first_release_date > " + std::to_string(now) + " | first_release_date = null)"
+        " & game_type = 0 & version_parent = null & cover != null" + hypes + aiSlopWhere() + "; "
+        "sort created_at desc; limit " + std::to_string(kBrowseRailLimit) + ";";
+
+    QThread *thread = QThread::create([this, seq, body]() {
+        QByteArray json;
+        QString error;
+        try {
+            json = QByteArray::fromStdString(igdb_query("games", body));
+        } catch (const std::exception &e) {
+            error = QString::fromStdString(e.what());
+        }
+        QMetaObject::invokeMethod(this, [this, seq, json, error]() {
+            applyAnnounced(seq, json, error);
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+void VortexBridge::applyAnnounced(int seq, const QByteArray &json, const QString &error) {
+    if (seq != m_browseAnnouncedSeq)
+        return;                     // asked before the hype filter changed
+    m_browseAnnouncedLoading = false;
+
+    if (!error.isEmpty()) {
+        // The clock is left alone, so the next visit to the tab retries.
+        vlog::line("Browse", "Newly announced failed: " + error.toStdString());
+        m_browseAnnouncedStatus = browseErrorMessage(error);
+        emit browseAnnouncedChanged();
+        return;
+    }
+
+    m_browseAnnounced = browseRows(json, m_gameList);
+    dropAiSlop(m_browseAnnounced);
+    m_browseAnnouncedStatus = m_browseAnnounced.isEmpty()
+        ? QStringLiteral("No newly announced games found.") : QString();
+    m_browseAnnouncedClock.start();
+    if (!holdForAiSlop(3))
+        emit browseAnnouncedChanged();
 }
 
 void VortexBridge::loadBrowseDetails(qlonglong igdbId) {
@@ -4290,7 +5978,8 @@ void VortexBridge::loadBrowseDetails(qlonglong igdbId) {
     // The grid row stands in until the full answer lands, so the page opens
     // on a title and a cover rather than on nothing.
     QVariantMap seed;
-    for (const QVariantList *list : {&m_browseResults, &m_browseNewReleases, &m_browseUpcoming}) {
+    for (const QVariantList *list : {&m_browseResults, &m_browseNewReleases, &m_browseUpcoming,
+                                     &m_browseAnnounced}) {
         for (const QVariant &entry : *list) {
             const QVariantMap row = entry.toMap();
             if (row.value("igdbId").toLongLong() == igdbId) {
@@ -4469,7 +6158,7 @@ void VortexBridge::finishUnresolvedBrowseDetails(int seq) {
     loadBrowseTrailers(seq);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Details cache on disk, and the library prefetch
 //
 // A details page reads IGDB's facts, Steam's reviews and Steam's trailers.
@@ -4478,7 +6167,7 @@ void VortexBridge::finishUnresolvedBrowseDetails(int seq) {
 // time. A page uses an entry of any age -- an old review count beats a
 // spinner -- and after every library scan prefetchLibraryDetails() fetches
 // whatever an installed game is missing or has let go stale.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Everything a details page reads from IGDB's /games, for one game or a batch.
 static const char *const kIgdbDetailsFields =
@@ -4511,20 +6200,6 @@ static constexpr int kSteamPrefetchIntervalMs = 1500;
 static bool detailsEntryFresh(qint64 at, qint64 maxAge) {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     return at > 0 && now >= at && now - at < maxAge;
-}
-
-// Steam is external_game_source 1 -- the same mapping igdb_resolve_game()
-// uses for its appid lookup.
-static int igdbSteamAppId(const QJsonObject &game) {
-    for (const QJsonValue &entry : game.value("external_games").toArray()) {
-        const QJsonObject ext = entry.toObject();
-        if (ext.value("external_game_source").toInt() != 1)
-            continue;
-        const int appId = ext.value("uid").toString().toInt();
-        if (appId > 0)
-            return appId;
-    }
-    return 0;
 }
 
 fs::path VortexBridge::detailsCachePath() const {
@@ -5419,14 +7094,14 @@ bool VortexBridge::isFavorite(QString name) const {
     return !name.isEmpty() && get_game_preference(name.toStdString()) > 0.0;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Add to Played — history Vortex never saw
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Add to Played â€” history Vortex never saw
 //
 // The played ledger only ever learned about games from recorded playtime, so a
 // game finished on a console or a friend's PC could never appear. These rows
 // are flagged `manual`, carry no playtime, and are the only ledger rows that
 // can be taken back off: recorded play is history, a click is a claim.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QVariantMap VortexBridge::snapshotFromLists(const QString &name) const {
     QVariantMap snapshot = findGameByName(m_gameList, name);
     if (snapshot.isEmpty())
@@ -5557,9 +7232,9 @@ void VortexBridge::writeManualPlayed() const {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// initialize — called by the QML mood picker; stores mood then kicks off scan.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// initialize â€” called by the QML mood picker; stores mood then kicks off scan.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::initialize(int mood) {
     m_currentMood = mood;
     emit moodChanged();
@@ -5592,9 +7267,9 @@ void VortexBridge::initialize(int mood) {
     thread->start();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setMood — mood change from the settings panel, after startup.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setMood â€” mood change from the settings panel, after startup.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::setMood(int mood) {
     if (mood == m_currentMood)
         return;
@@ -5605,8 +7280,68 @@ void VortexBridge::setMood(int mood) {
     loadRecommendations();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// loadGames — full scan on a background QThread, in three passes.
+// Moves refreshArtwork()'s downloads from `staging` over the art in `live`,
+// slot by slot: a grid, hero or logo folder replaces the live one only when
+// SteamGridDB filled it, so a game it sent nothing for this time -- offline,
+// a refused key, or no art of that kind upstream -- keeps what it had. The
+// staging folder's state file (the "steam_appid" and "match" marks, and the
+// empty-answer stamps) goes with the art. Returns the games given new art;
+// `staging` is deleted either way.
+static int swapInRefreshedArt(const fs::path &staging, const fs::path &live,
+                              const std::vector<BridgeGame> &games) {
+    // steamgriddb_manager.cpp's kStateFileName.
+    static const char *const kSgdbStateFile = ".sgdb_state";
+    int replaced = 0;
+    std::set<std::string> seen;
+    for (const BridgeGame &bg : games) {
+        const std::string folder = steamgriddb_image_folder_name(bg.name);
+        if (!seen.insert(folder).second)
+            continue;
+        const fs::path from = staging / fs::u8path(folder);
+        const fs::path to   = live / fs::u8path(folder);
+        std::error_code ec;
+        if (!fs::is_directory(from, ec))
+            continue;
+
+        bool any = false;
+        for (const char *slot : { "grid", "logo", "hero" }) {
+            const fs::path src = from / slot;
+            if (!fs::is_directory(src, ec) || fs::is_empty(src, ec))
+                continue;
+            const fs::path dst = to / slot;
+            fs::create_directories(to, ec);
+            fs::remove_all(dst, ec);
+            ec.clear();
+            fs::rename(src, dst, ec);
+            if (ec) {
+                // Images/ on another volume than the staging folder, or a
+                // file held open: copy instead.
+                ec.clear();
+                fs::copy(src, dst, fs::copy_options::recursive
+                                       | fs::copy_options::overwrite_existing, ec);
+            }
+            if (ec) {
+                vlog::line("Artwork", bg.name + ": could not replace " + slot + ": "
+                                          + ec.message());
+                continue;
+            }
+            any = true;
+        }
+        if (!any)
+            continue;
+        ++replaced;
+        const fs::path state = from / kSgdbStateFile;
+        if (fs::exists(state, ec))
+            fs::copy_file(state, to / kSgdbStateFile,
+                          fs::copy_options::overwrite_existing, ec);
+    }
+    std::error_code ec;
+    fs::remove_all(staging, ec);
+    return replaced;
+}
+
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// loadGames â€” full scan on a background QThread, in three passes.
 //
 //  1. Filesystem only: Steam manifests + local_game_dirs.txt. Publishes the
 //     game list immediately, so the library is on screen and usable while the
@@ -5620,7 +7355,7 @@ void VortexBridge::setMood(int mood) {
 // This used to be one pass that fetched everything before showing anything,
 // behind a full-screen modal spinner. On a machine with cold caches that meant
 // minutes of an app that looked hung.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::loadGames() {
     // Guard: only one scan at a time. A request that arrives mid-scan (e.g. a
     // folder added from the settings panel) is queued instead of dropped --
@@ -5636,8 +7371,12 @@ void VortexBridge::loadGames() {
     }
     setLoading(true);
     setScanProgress(true, "Finding games", 0, 0);
+    refreshPs4Version();
     // The scan's end queues the prefetch again from the final rows.
     m_steamPrefetchQueue.clear();
+    // Taken here, past the queueing above, so a refresh asked for mid-scan
+    // goes to the rescan that scan queues.
+    const bool refreshArt = std::exchange(m_artRefreshRequested, false);
 
     const fs::path baseDir    = m_baseDir;   // capture by value for lambda
     const fs::path imagesRoot = baseDir / "Images";
@@ -5646,13 +7385,15 @@ void VortexBridge::loadGames() {
     // is picked up by the rescan removeFromLibrary() queues.
     const QVariantList removedSnapshot = m_removed;
 
-    QThread *thread = QThread::create([this, baseDir, imagesRoot, removedSnapshot]() {
+    QThread *thread = QThread::create([this, baseDir, imagesRoot, removedSnapshot,
+                                       refreshArt]() {
         // Whatever happens below -- an exception, or an early return added
         // later -- the UI must not be left with a progress strip that never
         // clears and a loading flag that never drops. A scope guard rather
         // than a call before each return, because the latter is what rots.
         struct ScanGuard {
             VortexBridge *bridge;
+            bool refreshArt;
             // Disarmed once the normal delivery below takes over clearing the
             // state. Without this the guard still fires after delivery, and
             // because delivery may start a queued rescan, its clean-up would
@@ -5662,12 +7403,16 @@ void VortexBridge::loadGames() {
 
             ~ScanGuard() {
                 if (!armed) return;
-                QMetaObject::invokeMethod(bridge, [b = bridge]() {
+                QMetaObject::invokeMethod(bridge, [b = bridge, art = refreshArt]() {
                     b->setScanProgress(false, QString(), 0, 0);
                     if (b->isLoading()) b->setLoading(false);
+                    if (art)
+                        b->finishArtworkRefresh(
+                            false, QStringLiteral("The scan stopped before the artwork "
+                                                  "was downloaded."));
                 }, Qt::QueuedConnection);
             }
-        } guard{ this };
+        } guard{ this, refreshArt };
 
         const auto scanStart = std::chrono::steady_clock::now();
 
@@ -5832,12 +7577,814 @@ void VortexBridge::loadGames() {
             }
         }
 
+        // 3DS games: the ROMs in the folders Azahar itself lists.
+        vlog::phase("3DS games");
+        int n3dsCount = 0;
+        {
+            const N3dsSettings n3dsSettings = load_n3ds_settings();
+            for (const emu::RomDir &dir : n3ds_rom_dirs(n3dsSettings))
+                vlog::line("3DS", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const N3dsRom &rom : collect_n3ds_roms(n3dsSettings)) {
+                BridgeGame bg;
+                bg.name        = rom.name;
+                bg.source      = "3DS";
+                bg.installDir  = rom.path;
+                bg.gamePath    = rom.path;
+                bg.n3dsTitleId = rom.titleId;
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++n3dsCount;
+            }
+        }
+
+        // DS games: the ROMs in the folders melonDS, DeSmuME and RetroArch
+        // point at, and the ones added in Settings. Each file is a game.
+        vlog::phase("DS games");
+        int dsCount = 0;
+        {
+            const DsSettings dsSettings = load_ds_settings();
+            for (const emu::RomDir &dir : ds_rom_dirs(dsSettings))
+                vlog::line("DS", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                     (dir.deep ? ", subfolders too)" : ")"));
+            for (const DsRom &rom : collect_ds_roms(dsSettings)) {
+                BridgeGame bg;
+                bg.name          = rom.name;
+                bg.source        = "DS";
+                bg.installDir    = rom.path;
+                bg.gamePath      = rom.path;
+                bg.dsGameCode    = rom.gameCode;
+                bg.dsBannerTitle = rom.bannerTitle;
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++dsCount;
+            }
+        }
+
+        // PS2 games: the images in the folders PCSX2 and RetroArch point at,
+        // and the ones added in Settings. Each image is a game.
+        vlog::phase("PS2 games");
+        int ps2Count = 0;
+        {
+            const Ps2Settings ps2Settings = load_ps2_settings();
+            for (const emu::RomDir &dir : ps2_rom_dirs(ps2Settings))
+                vlog::line("PS2", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const Ps2Rom &rom : collect_ps2_roms(ps2Settings)) {
+                BridgeGame bg;
+                bg.name           = rom.name;
+                bg.source         = "PS2";
+                bg.installDir     = rom.path;
+                bg.gamePath       = rom.path;
+                bg.ps2Serial      = rom.serial;
+                bg.ps2GameTitle   = !rom.title.empty() ? rom.title : rom.cacheTitle;
+                bg.ps2GameTitleEn = rom.titleEn;
+                vlog::line("PS2", rom.path.filename().u8string() + ": serial " +
+                                      (rom.serial.empty() ? std::string("unknown") : rom.serial) +
+                                      (bg.ps2GameTitle.empty() ? std::string()
+                                                               : ", \"" + bg.ps2GameTitle + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++ps2Count;
+            }
+        }
+
+        // PS1 games: the images in the folders DuckStation and RetroArch
+        // point at, and the ones added in Settings. Each image is a game.
+        vlog::phase("PS1 games");
+        int ps1Count = 0;
+        {
+            const Ps1Settings ps1Settings = load_ps1_settings();
+            for (const emu::RomDir &dir : ps1_rom_dirs(ps1Settings))
+                vlog::line("PS1", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const Ps1Rom &rom : collect_ps1_roms(ps1Settings)) {
+                BridgeGame bg;
+                bg.name           = rom.name;
+                bg.source         = "PS1";
+                bg.installDir     = rom.path;
+                bg.gamePath       = rom.path;
+                bg.ps1Serial      = rom.serial;
+                bg.ps1GameTitle   = !rom.title.empty() ? rom.title : rom.cacheTitle;
+                bg.ps1GameTitleOther = rom.titleOther;
+                vlog::line("PS1", rom.path.filename().u8string() + ": serial " +
+                                      (rom.serial.empty() ? std::string("unknown") : rom.serial) +
+                                      (bg.ps1GameTitle.empty() ? std::string()
+                                                               : ", \"" + bg.ps1GameTitle + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++ps1Count;
+            }
+        }
+
+        // N64 games: the ROMs in the folders Gopher64 and RetroArch point
+        // at, and the ones added in Settings. Each file is a game.
+        vlog::phase("N64 games");
+        int n64Count = 0;
+        {
+            const N64Settings n64Settings = load_n64_settings();
+            for (const emu::RomDir &dir : n64_rom_dirs(n64Settings))
+                vlog::line("N64", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const N64Rom &rom : collect_n64_roms(n64Settings)) {
+                BridgeGame bg;
+                bg.name            = rom.name;
+                bg.source          = "N64";
+                bg.installDir      = rom.path;
+                bg.gamePath        = rom.path;
+                bg.n64InternalName = rom.internalName;
+                bg.n64GameCode     = rom.gameCode;
+                vlog::line("N64", rom.path.filename().u8string() + ": " +
+                                      (rom.internalName.empty()
+                                           ? std::string("header unreadable")
+                                           : "\"" + rom.internalName + "\", code " +
+                                                 (rom.gameCode.empty() ? std::string("unknown")
+                                                                       : rom.gameCode)));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++n64Count;
+            }
+        }
+
+        // NES games: the ROMs in the folders Mesen and RetroArch point at, and
+        // the ones added in Settings. Each file is a game.
+        vlog::phase("NES games");
+        int nesCount = 0;
+        {
+            const NesSettings nesSettings = load_nes_settings();
+            for (const emu::RomDir &dir : nes_rom_dirs(nesSettings))
+                vlog::line("NES", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const NesRom &rom : collect_nes_roms(nesSettings)) {
+                BridgeGame bg;
+                bg.name        = rom.name;
+                bg.source      = "NES";
+                bg.installDir  = rom.path;
+                bg.gamePath    = rom.path;
+                bg.nesGameCode = rom.gameCode;
+                vlog::line("NES", rom.path.filename().u8string() + ": " +
+                                      (rom.fds ? "disk" + (rom.gameCode.empty()
+                                                               ? std::string()
+                                                               : ", code " + rom.gameCode)
+                                       : rom.mapper >= 0
+                                           ? "cartridge, mapper " + std::to_string(rom.mapper)
+                                           : std::string("header unreadable")));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++nesCount;
+            }
+        }
+
+        // Atari 2600 games: the ROMs in the folders Stella and RetroArch point
+        // at, and the ones added in Settings. Each file is a game.
+        vlog::phase("Atari 2600 games");
+        int a2600Count = 0;
+        {
+            const A2600Settings a2600Settings = load_a2600_settings();
+            for (const emu::RomDir &dir : a2600_rom_dirs(a2600Settings))
+                vlog::line("Atari 2600", "game folder " + dir.path.u8string() + " (from " +
+                                             dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<fs::path> severalInside;
+            const std::vector<A2600Rom> roms = collect_a2600_roms(a2600Settings, &severalInside);
+            for (const fs::path &zip : severalInside)
+                vlog::line("Atari 2600", zip.filename().u8string() +
+                                             ": holds more than one ROM -- left out");
+            for (const A2600Rom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Atari 2600";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Atari 2600", rom.path.filename().u8string() + ": " +
+                                             std::to_string(rom.size / 1024) + " KB ROM" +
+                                             (rom.inner.empty() ? std::string() : " in a zip"));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++a2600Count;
+            }
+        }
+
+        // Atari 5200 games: the ROMs in the folders Altirra and RetroArch point
+        // at, and the ones added in Settings. Each file is a game.
+        vlog::phase("Atari 5200 games");
+        int a5200Count = 0;
+        {
+            const A5200Settings a5200Settings = load_a5200_settings();
+            for (const emu::RomDir &dir : a5200_rom_dirs(a5200Settings))
+                vlog::line("Atari 5200", "game folder " + dir.path.u8string() + " (from " +
+                                             dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<fs::path> severalInside;
+            const std::vector<A5200Rom> roms = collect_a5200_roms(a5200Settings, &severalInside);
+            for (const fs::path &zip : severalInside)
+                vlog::line("Atari 5200", zip.filename().u8string() +
+                                             ": holds more than one ROM -- left out");
+            for (const A5200Rom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Atari 5200";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Atari 5200", rom.path.filename().u8string() + ": " +
+                                             std::to_string(rom.size / 1024) + " KB ROM" +
+                                             (rom.inner.empty() ? std::string() : " in a zip"));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++a5200Count;
+            }
+        }
+
+        // Atari 7800 games: the ROMs in the folders RetroArch points at, and
+        // the ones added in Settings. Each file or archive is a game.
+        vlog::phase("Atari 7800 games");
+        int a7800Count = 0;
+        {
+            const A7800Settings a7800Settings = load_a7800_settings();
+            for (const emu::RomDir &dir : a7800_rom_dirs(a7800Settings))
+                vlog::line("Atari 7800", "game folder " + dir.path.u8string() + " (from " +
+                                             dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<A7800LeftOut> leftOut;
+            const std::vector<A7800Rom> roms = collect_a7800_roms(a7800Settings, &leftOut);
+            for (const A7800LeftOut &archive : leftOut)
+                vlog::line("Atari 7800", archive.path.filename().u8string() + ": " +
+                                             archive.why + " -- left out");
+            for (const A7800Rom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Atari 7800";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Atari 7800", rom.path.filename().u8string() + ": " +
+                                             std::to_string(rom.size / 1024) + " KB ROM" +
+                                             (rom.inner.empty() ? std::string() : " in an archive"));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++a7800Count;
+            }
+        }
+
+        // Atari Jaguar games: the cartridges and Jaguar CD images in the folders
+        // BigPEmu and RetroArch point at, and the ones added in Settings. Each
+        // file, archive or disc is a game.
+        vlog::phase("Atari Jaguar games");
+        int jaguarCount = 0;
+        {
+            const JaguarSettings jaguarSettings = load_jaguar_settings();
+            for (const emu::RomDir &dir : jaguar_rom_dirs(jaguarSettings))
+                vlog::line("Atari Jaguar", "game folder " + dir.path.u8string() + " (from " +
+                                             dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<JaguarLeftOut> leftOut;
+            const std::vector<JaguarRom> roms = collect_jaguar_roms(jaguarSettings, &leftOut);
+            for (const JaguarLeftOut &archive : leftOut)
+                vlog::line("Atari Jaguar", archive.path.filename().u8string() + ": " +
+                                             archive.why + " -- left out");
+            for (const JaguarRom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Atari Jaguar";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Atari Jaguar", rom.path.filename().u8string() + ": " +
+                                             (rom.disc ? std::string("a Jaguar CD")
+                                                       : std::to_string(rom.size / 1024) + " KB ROM") +
+                                             (rom.inner.empty() ? "" : " in an archive") +
+                                             (rom.note.empty() ? "" : " -- " + rom.note));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++jaguarCount;
+            }
+        }
+
+        // Genesis, Sega 32X and Sega CD games: the ROMs and discs in the
+        // folders RetroArch and ares point at, and the ones added in Settings.
+        // What is in a file says which of the three it is.
+        vlog::phase("Genesis, 32X and Sega CD games");
+        std::map<SegaConsole, int> segaCounts;
+        {
+            const GenesisSettings genesisSettings = load_genesis_settings();
+            for (const emu::RomDir &dir : genesis_rom_dirs(genesisSettings))
+                vlog::line("Genesis", "game folder " + dir.path.u8string() + " (from " +
+                                          dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<GenesisLeftOut> leftOut;
+            const std::vector<GenesisRom> roms = collect_genesis_roms(genesisSettings, &leftOut);
+            for (const GenesisLeftOut &file : leftOut)
+                vlog::line("Genesis", file.path.filename().u8string() + ": " + file.why +
+                                          " -- left out");
+            for (const GenesisRom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = sega_source(rom.console);
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line(bg.source, rom.path.filename().u8string() + ": " +
+                                          (rom.console == SegaConsole::SegaCd
+                                               ? std::string("disc")
+                                               : std::to_string(rom.size / 1024) + " KB ROM") +
+                                          (rom.inner.empty() ? "" : " in an archive") +
+                                          (rom.note.empty() ? "" : " -- " + rom.note));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++segaCounts[rom.console];
+            }
+        }
+
+        // Saturn games: the discs in the folders RetroArch and Ymir point at, and
+        // the ones added in Settings. A game of several discs is one game.
+        vlog::phase("Saturn games");
+        int saturnCount = 0;
+        {
+            const SaturnSettings saturnSettings = load_saturn_settings();
+            for (const emu::RomDir &dir : saturn_rom_dirs(saturnSettings))
+                vlog::line("Saturn", "game folder " + dir.path.u8string() + " (from " +
+                                         dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<SaturnLeftOut> leftOut;
+            const std::vector<SaturnRom> roms = collect_saturn_roms(saturnSettings, &leftOut);
+            for (const SaturnLeftOut &file : leftOut)
+                vlog::line("Saturn", file.path.filename().u8string() + ": " + file.why +
+                                         " -- left out");
+            for (const SaturnRom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Saturn";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Saturn", rom.path.filename().u8string() + ": " +
+                                         (rom.discs == 1 ? std::string("disc")
+                                                         : std::to_string(rom.discs) + " discs") +
+                                         (rom.note.empty() ? "" : " -- " + rom.note));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++saturnCount;
+            }
+        }
+
+        // Dreamcast games: the discs in the folders Flycast and RetroArch point at,
+        // and the ones added in Settings. A game of several discs is one game.
+        vlog::phase("Dreamcast games");
+        int dreamcastCount = 0;
+        {
+            const DreamcastSettings dreamcastSettings = load_dreamcast_settings();
+            for (const emu::RomDir &dir : dreamcast_rom_dirs(dreamcastSettings))
+                vlog::line("Dreamcast", "game folder " + dir.path.u8string() + " (from " +
+                                         dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<DreamcastLeftOut> leftOut;
+            const std::vector<DreamcastRom> roms = collect_dreamcast_roms(dreamcastSettings, &leftOut);
+            for (const DreamcastLeftOut &file : leftOut)
+                vlog::line("Dreamcast", file.path.filename().u8string() + ": " + file.why +
+                                         " -- left out");
+            for (const DreamcastRom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "Dreamcast";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("Dreamcast", rom.path.filename().u8string() + ": " +
+                                         (rom.discs == 1 ? std::string("disc")
+                                                         : std::to_string(rom.discs) + " discs") +
+                                         (rom.note.empty() ? "" : " -- " + rom.note));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++dreamcastCount;
+            }
+        }
+
+        // CD-i games: the discs in the folders openCDi and RetroArch point at,
+        // and the ones added in Settings. A game of several discs is one game.
+        vlog::phase("CD-i games");
+        int cdiCount = 0;
+        {
+            const CdiSettings cdiSettings = load_cdi_settings();
+            for (const emu::RomDir &dir : cdi_rom_dirs(cdiSettings))
+                vlog::line("CD-i", "game folder " + dir.path.u8string() + " (from " +
+                                         dir.from + (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<CdiLeftOut> leftOut;
+            const std::vector<CdiRom> roms = collect_cdi_roms(cdiSettings, &leftOut);
+            for (const CdiLeftOut &file : leftOut)
+                vlog::line("CD-i", file.path.filename().u8string() + ": " + file.why +
+                                         " -- left out");
+            for (const CdiRom &rom : roms) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "CD-i";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                vlog::line("CD-i", rom.path.filename().u8string() + ": " +
+                                         (rom.discs == 1 ? std::string("disc")
+                                                         : std::to_string(rom.discs) + " discs") +
+                                         (rom.note.empty() ? "" : " -- " + rom.note));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++cdiCount;
+            }
+        }
+
+        // SNES games: the ROMs in the folders Snes9x, bsnes, Mesen and
+        // RetroArch point at, and the ones added in Settings. Each file is a game.
+        vlog::phase("SNES games");
+        int snesCount = 0;
+        {
+            const SnesSettings snesSettings = load_snes_settings();
+            for (const emu::RomDir &dir : snes_rom_dirs(snesSettings))
+                vlog::line("SNES", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                       (dir.deep ? ", subfolders too)" : ")"));
+            for (const SnesRom &rom : collect_snes_roms(snesSettings)) {
+                BridgeGame bg;
+                bg.name             = rom.name;
+                bg.source           = "SNES";
+                bg.installDir       = rom.path;
+                bg.gamePath         = rom.path;
+                bg.snesInternalName = rom.internalName;
+                vlog::line("SNES", rom.path.filename().u8string() + ": " +
+                                       (rom.satellaview ? std::string("Satellaview download")
+                                        : rom.internalName.empty()
+                                            ? std::string("header unreadable")
+                                            : "\"" + rom.internalName + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++snesCount;
+            }
+        }
+
+        // Game Boy, GBC and GBA games: the ROMs in the folders mGBA, Mesen and
+        // RetroArch point at, and the ones added in Settings. Each file is a
+        // game, under "Game Boy" (GB, GBC) or "GBA".
+        vlog::phase("Game Boy games");
+        int gbCount = 0;
+        int gbaCount = 0;
+        {
+            const GbSettings gbSettings = load_gb_settings();
+            for (const emu::RomDir &dir : gb_rom_dirs(gbSettings))
+                vlog::line("Game Boy", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                           (dir.deep ? ", subfolders too)" : ")"));
+            for (const GbRom &rom : collect_gb_roms(gbSettings)) {
+                BridgeGame bg;
+                bg.name           = rom.name;
+                bg.source         = gb_model_source(rom.model);
+                bg.installDir     = rom.path;
+                bg.gamePath       = rom.path;
+                bg.gbModel        = gb_model_name(rom.model);
+                bg.gbInternalName = rom.internalName;
+                vlog::line("Game Boy", rom.path.filename().u8string() + ": " + bg.gbModel + ", " +
+                                           (rom.internalName.empty()
+                                                ? std::string("header unreadable")
+                                                : "\"" + rom.internalName + "\"" +
+                                                      (rom.gameCode.empty() ? std::string()
+                                                                            : " " + rom.gameCode)));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                if (rom.model == GbModel::GBA)
+                    ++gbaCount;
+                else
+                    ++gbCount;
+            }
+        }
+
+        // GameCube games: the discs in the folders Dolphin and RetroArch point
+        // at, and the ones added in Settings. One game per id, however many
+        // discs it has.
+        vlog::phase("GameCube games");
+        int gcCount = 0;
+        {
+            const GcSettings gcSettings = load_gc_settings();
+            for (const emu::RomDir &dir : gc_rom_dirs(gcSettings))
+                vlog::line("GameCube", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                           (dir.deep ? ", subfolders too)" : ")"));
+            for (const GcRom &rom : collect_gc_roms(gcSettings)) {
+                BridgeGame bg;
+                bg.name        = rom.name;
+                bg.source      = "GameCube";
+                bg.installDir  = rom.path;
+                bg.gamePath    = rom.path;
+                bg.gcGameId    = rom.gameId;
+                bg.gcGameTitle = !rom.title.empty() ? rom.title : rom.internalName;
+                vlog::line("GameCube", rom.path.filename().u8string() + ": game id " +
+                                           (rom.gameId.empty() ? std::string("unknown") : rom.gameId) +
+                                           (bg.gcGameTitle.empty() ? std::string()
+                                                                   : ", \"" + bg.gcGameTitle + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++gcCount;
+            }
+        }
+
+        // Wii games: the Wii discs in the folders Dolphin points at and the
+        // ones added in Settings. One game per id.
+        vlog::phase("Wii games");
+        int wiiCount = 0;
+        {
+            const WiiSettings wiiSettings = load_wii_settings();
+            for (const emu::RomDir &dir : wii_rom_dirs(wiiSettings))
+                vlog::line("Wii", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const WiiRom &rom : collect_wii_roms(wiiSettings)) {
+                BridgeGame bg;
+                bg.name         = rom.name;
+                bg.source       = "Wii";
+                bg.installDir   = rom.path;
+                bg.gamePath     = rom.path;
+                bg.wiiGameId    = rom.gameId;
+                bg.wiiGameTitle = !rom.title.empty() ? rom.title : rom.internalName;
+                vlog::line("Wii", rom.path.filename().u8string() + ": game id " +
+                                      (rom.gameId.empty() ? std::string("unknown") : rom.gameId) +
+                                      (bg.wiiGameTitle.empty() ? std::string()
+                                                               : ", \"" + bg.wiiGameTitle + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++wiiCount;
+            }
+        }
+
+        // Wii U games: the game folders, archives and images in the folders
+        // Cemu points at and the ones added in Settings, and the games
+        // installed to Cemu's storage. One game per title id.
+        vlog::phase("Wii U games");
+        int wiiuCount = 0;
+        {
+            const WiiUSettings wiiuSettings = load_wiiu_settings();
+            for (const emu::RomDir &dir : wiiu_rom_dirs(wiiuSettings))
+                vlog::line("Wii U", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                        (dir.deep ? ", subfolders too)" : ")"));
+            for (const WiiURom &rom : collect_wiiu_roms(wiiuSettings)) {
+                BridgeGame bg;
+                bg.name        = rom.name;
+                bg.source      = "Wii U";
+                bg.installDir  = rom.path;
+                bg.gamePath    = rom.path;
+                bg.wiiuTitleId = rom.titleId;
+                bg.wiiuTitle   = rom.title;
+                vlog::line("Wii U", rom.path.u8string() + ": title id " +
+                                        (rom.titleId.empty() ? std::string("unknown") : rom.titleId) +
+                                        (rom.title.empty() ? std::string()
+                                                           : ", \"" + rom.title + "\"") +
+                                        ", boots " + rom.boot.filename().u8string());
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++wiiuCount;
+            }
+        }
+
+        // Xbox games: the XISO images in xemu's games_dir and the folders
+        // added in Settings, one per title id. A Redump image is left out:
+        // xemu cannot boot one.
+        vlog::phase("Xbox games");
+        int xboxCount = 0;
+        {
+            const XboxSettings xboxSettings = load_xbox_settings();
+            for (const emu::RomDir &dir : xbox_rom_dirs(xboxSettings))
+                vlog::line("Xbox", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                       (dir.deep ? ", subfolders too)" : ")"));
+            std::vector<fs::path> redumpOnly;
+            for (const XboxRom &rom : collect_xbox_roms(xboxSettings, &redumpOnly)) {
+                BridgeGame bg;
+                bg.name          = rom.name;
+                bg.source        = "Xbox";
+                bg.installDir    = rom.path;
+                bg.gamePath      = rom.path;
+                bg.xboxTitleId   = rom.titleId;
+                bg.xboxGameTitle = rom.titleName;
+                vlog::line("Xbox", rom.path.filename().u8string() + ": title id " +
+                                       (rom.titleId.empty() ? std::string("unknown") : rom.titleId) +
+                                       (rom.titleName.empty() ? std::string()
+                                                              : ", \"" + rom.titleName + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++xboxCount;
+            }
+            for (const fs::path &p : redumpOnly)
+                vlog::line("Xbox", p.filename().u8string() + ": a Redump image, which xemu cannot "
+                                   "boot -- left out; convert it to an XISO with extract-xiso");
+        }
+
+        // Xbox 360 games: disc images, extracted default.xex and GOD/Arcade
+        // packages in Xenia Manager's and Xenia's folders and the ones added in
+        // Settings, one per title id.
+        vlog::phase("Xbox 360 games");
+        int x360Count = 0;
+        {
+            const Xbox360Settings x360Settings = load_xbox360_settings();
+            for (const emu::RomDir &dir : xbox360_rom_dirs(x360Settings))
+                vlog::line("Xbox 360", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                           (dir.deep ? ", subfolders too)" : ")"));
+            // Which games Xenia Manager lists already, for the log.
+            std::set<std::wstring> managed;
+            std::set<std::string> managedIds;
+            if (x360Settings.emulator)
+                for (const XeniaManagerGame &g :
+                     read_xenia_manager_games(x360Settings.emulator->manager)) {
+                    managed.insert(emu::tidy_rom(g.path));
+                    managedIds.insert(g.gameId);
+                }
+            for (const Xbox360Rom &rom : collect_xbox360_roms(x360Settings)) {
+                BridgeGame bg;
+                bg.name          = rom.name;
+                bg.source        = "Xbox 360";
+                bg.installDir    = rom.path;
+                bg.gamePath      = rom.path;
+                bg.x360TitleId   = rom.titleId;
+                bg.x360GameTitle = rom.titleName;
+                bg.x360AltNames  = rom.altNames;
+                const char *kind = rom.kind == X360Kind::Package ? "package"
+                                 : rom.kind == X360Kind::Xex     ? "extracted game"
+                                                                 : "disc image";
+                std::string route;
+                if (x360Settings.emulator && !x360Settings.emulator->manager.empty())
+                    route = managed.count(emu::tidy_rom(rom.path)) ||
+                                    (!rom.titleId.empty() && managedIds.count(rom.titleId))
+                                ? "in Xenia Manager's list"
+                                : "added to Xenia Manager's list on first PLAY";
+                vlog::line("Xbox 360", rom.path.filename().u8string() + " (" + kind + "): title id " +
+                                           (rom.titleId.empty() ? std::string("unknown") : rom.titleId) +
+                                           (rom.titleName.empty() ? std::string()
+                                                                  : ", \"" + rom.titleName + "\"") +
+                                           (route.empty() ? std::string() : " -- " + route));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++x360Count;
+            }
+        }
+
+        // PS3 games: RPCS3's own list, disc folders and images in its games
+        // folder and the ones added in Settings, and the games installed to
+        // its hard drive, one per serial.
+        vlog::phase("PS3 games");
+        int ps3Count = 0;
+        {
+            const Ps3Settings ps3Settings = load_ps3_settings();
+            if (ps3Settings.emulator)
+                vlog::line("PS3", "RPCS3 " + ps3Settings.emulator->version + " -- " +
+                                      ps3Settings.emulator->exe.u8string() +
+                                      " (its game list and dev_hdd0)");
+            for (const emu::RomDir &dir : ps3_rom_dirs(ps3Settings))
+                vlog::line("PS3", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const Ps3Rom &rom : collect_ps3_roms(ps3Settings)) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "PS3";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                bg.ps3Serial  = rom.serial;
+                bg.ps3Title   = rom.title;
+                const char *kind = rom.kind == Ps3Kind::Iso ? "disc image"
+                                 : rom.kind == Ps3Kind::Hdd ? "installed game"
+                                                            : "disc folder";
+                vlog::line("PS3", rom.path.u8string() + " (" + kind + "): " + rom.serial +
+                                      (rom.title.empty() ? std::string()
+                                                         : ", \"" + rom.title + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++ps3Count;
+            }
+        }
+
+        // PS4 games: the folders in shadPS4's own game folders and the ones
+        // added in Settings, once per title id.
+        vlog::phase("PS4 games");
+        int ps4Count = 0;
+        {
+            const Ps4Settings ps4Settings = load_ps4_settings();
+            if (ps4Settings.emulator) {
+                const std::optional<Ps4Core> core = resolve_ps4_core(*ps4Settings.emulator);
+                vlog::line("PS4", (core ? "shadPS4 " + core->version + " -- " + core->exe.u8string()
+                                        : "no shadPS4 to start in " +
+                                              ps4Settings.emulator->exe.u8string()) +
+                                      " (its data in " + ps4_user_dir(ps4Settings).u8string() + ")");
+            }
+            for (const emu::RomDir &dir : ps4_rom_dirs(ps4Settings))
+                vlog::line("PS4", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const Ps4Rom &rom : collect_ps4_roms(ps4Settings)) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "PS4";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                bg.ps4TitleId = rom.titleId;
+                vlog::line("PS4", rom.path.u8string() + ": " + rom.titleId + ", \"" + rom.name +
+                                      "\"");
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++ps4Count;
+            }
+        }
+
+        // PS Vita games: the ones installed in Vita3K, once per title id.
+        vlog::phase("PS Vita games");
+        int vitaCount = 0;
+        {
+            const VitaSettings vitaSettings = load_vita_settings();
+            if (vitaSettings.emulator)
+                vlog::line("PS Vita", "Vita3K " + vitaSettings.emulator->version + " -- " +
+                                          vitaSettings.emulator->exe.u8string() +
+                                          " (games installed in " +
+                                          vita_storage_dir(vitaSettings).u8string() + ")");
+            for (const VitaRom &rom : collect_vita_roms(vitaSettings)) {
+                BridgeGame bg;
+                bg.name           = rom.name;
+                bg.source         = "PS Vita";
+                bg.installDir     = rom.path;
+                bg.gamePath       = rom.path;
+                bg.vitaTitleId    = rom.titleId;
+                bg.vitaShortTitle = rom.shortTitle;
+                vlog::line("PS Vita", rom.path.u8string() + ": " + rom.titleId + ", \"" +
+                                          rom.name + "\"");
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++vitaCount;
+            }
+        }
+
+        // PSP games: the images and .pbp files in the folders PPSSPP and
+        // RetroArch point at and the ones added in Settings, and the games
+        // installed on PPSSPP's memory stick, once per serial.
+        vlog::phase("PSP games");
+        int pspCount = 0;
+        {
+            const PspSettings pspSettings = load_psp_settings();
+            for (const fs::path &memstick : psp_memsticks(pspSettings))
+                vlog::line("PSP", "PPSSPP memory stick " + memstick.u8string());
+            for (const emu::RomDir &dir : psp_rom_dirs(pspSettings))
+                vlog::line("PSP", "game folder " + dir.path.u8string() + " (from " + dir.from +
+                                      (dir.deep ? ", subfolders too)" : ")"));
+            for (const PspRom &rom : collect_psp_roms(pspSettings)) {
+                BridgeGame bg;
+                bg.name       = rom.name;
+                bg.source     = "PSP";
+                bg.installDir = rom.path;
+                bg.gamePath   = rom.path;
+                bg.pspSerial  = rom.serial;
+                bg.pspTitle   = rom.title;
+                vlog::line("PSP", rom.path.u8string() +
+                                      (rom.kind == PspRomKind::Installed ? " (installed): "
+                                                                         : ": ") +
+                                      (rom.serial.empty() ? std::string("serial unknown")
+                                                          : rom.serial) +
+                                      (rom.title.empty() ? std::string()
+                                                         : ", \"" + rom.title + "\""));
+                if (isRemovedIn(removedSnapshot, bg)) continue;
+                applyOverride(bg);
+                internalGames.push_back(std::move(bg));
+                ++pspCount;
+            }
+        }
+
         const int total = static_cast<int>(internalGames.size());
         vlog::line("Scan", std::to_string(steamGames.size()) + " Steam + " +
                            std::to_string(localEntries.size()) + " local + " +
                            std::to_string(riotCount) + " Riot + " +
                            std::to_string(epicCount) + " Epic + " +
-                           std::to_string(switchCount) + " Switch = " +
+                           std::to_string(switchCount) + " Switch + " +
+                           std::to_string(n3dsCount) + " 3DS + " +
+                           std::to_string(dsCount) + " DS + " +
+                           std::to_string(ps1Count) + " PS1 + " +
+                           std::to_string(ps2Count) + " PS2 + " +
+                           std::to_string(n64Count) + " N64 + " +
+                           std::to_string(nesCount) + " NES + " +
+                           std::to_string(snesCount) + " SNES + " +
+                           std::to_string(a2600Count) + " Atari 2600 + " +
+                           std::to_string(a5200Count) + " Atari 5200 + " +
+                           std::to_string(a7800Count) + " Atari 7800 + " +
+                           std::to_string(jaguarCount) + " Atari Jaguar + " +
+                           std::to_string(segaCounts[SegaConsole::Genesis]) + " Genesis + " +
+                           std::to_string(segaCounts[SegaConsole::Sega32x]) + " Sega 32X + " +
+                           std::to_string(segaCounts[SegaConsole::SegaCd]) + " Sega CD + " +
+                           std::to_string(saturnCount) + " Saturn + " +
+                           std::to_string(dreamcastCount) + " Dreamcast + " +
+                           std::to_string(cdiCount) + " CD-i + " +
+                           std::to_string(gbCount) + " Game Boy + " +
+                           std::to_string(gbaCount) + " GBA + " +
+                           std::to_string(gcCount) + " GameCube + " +
+                           std::to_string(wiiCount) + " Wii + " +
+                           std::to_string(wiiuCount) + " Wii U + " +
+                           std::to_string(xboxCount) + " Xbox + " +
+                           std::to_string(x360Count) + " Xbox 360 + " +
+                           std::to_string(ps3Count) + " PS3 + " +
+                           std::to_string(ps4Count) + " PS4 + " +
+                           std::to_string(pspCount) + " PSP + " +
+                           std::to_string(vitaCount) + " PS Vita = " +
                            std::to_string(total) + " games");
 
         // Publish now. From here the library is on screen and usable; the two
@@ -5870,6 +8417,12 @@ void VortexBridge::loadGames() {
         // --- Pass 2: IGDB resolution and metadata -------------------------
         reportScanProgress("Fetching details", 0, total);
         vlog::phase("Game details (IGDB)", total);
+
+        // What a PLAY pressed during this scan files a new game under.
+        std::vector<std::string> scanKeys;
+        scanKeys.reserve(internalGames.size());
+        for (const BridgeGame &bg : internalGames)
+            scanKeys.push_back(makePtKey(bg));
 
         for (int i = 0; i < total; ++i) {
             BridgeGame &bg = internalGames[i];
@@ -5954,6 +8507,9 @@ void VortexBridge::loadGames() {
                 }
             }
 
+            // A new game played, and closed, before this point.
+            movedFrom << moveScanPlaytime(internalGames, scanKeys, false);
+
             // Queued ahead of the delivery below, whose syncPlayedLedger()
             // then writes each game's row under its new key.
             if (!movedFrom.isEmpty()) {
@@ -6010,7 +8566,7 @@ void VortexBridge::loadGames() {
             if (!fs::exists(bg.installDir / "prismlauncher.exe", ec)) continue;
 
             const std::string key = makePtKey(bg);
-            if (key.empty() || launcher_history_imported(key)) continue;
+            if (key.empty() || launcher_history_imported(key) || play_run_open(key)) continue;
 
             QString details, output;
             const fs::path script = analyticsDir(m_baseDir) / "prism_history.py";
@@ -6086,7 +8642,7 @@ void VortexBridge::loadGames() {
             for (const BridgeGame &bg : internalGames) {
                 if (bg.source != "Switch" || bg.switchTitleId.empty()) continue;
                 const std::string key = makePtKey(bg);
-                if (launcher_history_imported(key)) continue;
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
 
                 // Mid-run, the emulator's figure already holds part of a
                 // session Vortex is about to record: the next scan takes it.
@@ -6129,6 +8685,1136 @@ void VortexBridge::loadGames() {
             }
         }
 
+        // --- Azahar playtime import ----------------------------------------
+        // The same, once per 3DS game, from Azahar's own play_time.bin.
+        {
+            std::map<std::string, long long> n3dsHours;
+            bool n3dsHoursRead = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "3DS" || bg.n3dsTitleId.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_n3ds_game_running(n3dsRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- Azahar playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!n3dsHoursRead) {
+                    n3dsHours     = read_n3ds_playtimes(load_n3ds_settings());
+                    n3dsHoursRead = true;
+                }
+                const auto found = n3dsHours.find(bg.n3dsTitleId);
+                const long long before = get_play_stat(key).seconds;
+                if (found != n3dsHours.end())
+                    import_steam_baseline(key, bg.name, found->second);
+                mark_launcher_history_imported(key, "3ds");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": Azahar playtime " +
+                                   (found == n3dsHours.end()
+                                        ? std::string("none found")
+                                        : vlog::duration(found->second)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (DS) --------------------------------
+        // The same, once per DS game, from RetroArch's runtime logs -- the only
+        // DS emulator that counts. They are filed by the ROM's file name.
+        // With no RetroArch to read yet the import waits: someone on melonDS
+        // who sets RetroArch up later still gets its hours, less Vortex's own.
+        {
+            std::map<std::string, DsPlaytime> dsHours;
+            bool dsHoursRead = false;
+            bool dsReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "DS" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_ds_game_running(dsRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!dsHoursRead) {
+                    const DsSettings settings = load_ds_settings();
+                    dsHours     = read_ds_playtimes(settings);
+                    dsReadable  = ds_playtimes_readable(settings);
+                    dsHoursRead = true;
+                }
+                const auto found = dsHours.find(ds_playtime_key(bg.gamePath));
+                if (found == dsHours.end() && !dsReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != dsHours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "ds");
+
+                std::string from;
+                if (found != dsHours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RPCS3 playtime import (PS3) ------------------------------------
+        // The same, once per PS3 game: RPCS3's persistent_settings.dat,
+        // filed by serial. With no file to read yet the import waits.
+        {
+            std::map<std::string, long long> ps3Hours;
+            bool ps3HoursRead = false;
+            bool ps3Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PS3" || bg.ps3Serial.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_ps3_game_running(ps3RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!ps3HoursRead) {
+                    const Ps3Settings settings = load_ps3_settings();
+                    ps3Hours     = read_ps3_playtimes(settings);
+                    ps3Readable  = ps3_playtimes_readable(settings);
+                    ps3HoursRead = true;
+                }
+                const auto found = ps3Hours.find(bg.ps3Serial);
+                if (found == ps3Hours.end() && !ps3Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != ps3Hours.end())
+                    import_steam_baseline(key, bg.name, found->second);
+                mark_launcher_history_imported(key, "ps3");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (found == ps3Hours.end()
+                                        ? std::string("none found")
+                                        : "RPCS3 " + vlog::duration(found->second)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- Vita3K playtime import (PS Vita) -------------------------------
+        // The same, once per PS Vita game: Vita3K's time.xml, filed by title
+        // id. With no file to read yet the import waits.
+        {
+            std::map<std::string, long long> vitaHours;
+            bool vitaHoursRead = false;
+            bool vitaReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PS Vita" || bg.vitaTitleId.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_vita_game_running(vitaRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!vitaHoursRead) {
+                    const VitaSettings settings = load_vita_settings();
+                    vitaHours     = read_vita_playtimes(settings);
+                    vitaReadable  = vita_playtimes_readable(settings);
+                    vitaHoursRead = true;
+                }
+                const auto found = vitaHours.find(bg.vitaTitleId);
+                if (found == vitaHours.end() && !vitaReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != vitaHours.end())
+                    import_steam_baseline(key, bg.name, found->second);
+                mark_launcher_history_imported(key, "vita");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (found == vitaHours.end()
+                                        ? std::string("none found")
+                                        : "Vita3K " + vlog::duration(found->second)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- shadPS4 playtime import (PS4) ----------------------------------
+        // The same, once per PS4 game: shadPS4's play_time.txt, filed by title
+        // id. With no file to read yet the import waits.
+        {
+            std::map<std::string, long long> ps4Hours;
+            bool ps4HoursRead = false;
+            bool ps4Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PS4" || bg.ps4TitleId.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_ps4_game_running(ps4RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!ps4HoursRead) {
+                    const Ps4Settings settings = load_ps4_settings();
+                    ps4Hours     = read_ps4_playtimes(settings);
+                    ps4Readable  = ps4_playtimes_readable(settings);
+                    ps4HoursRead = true;
+                }
+                const auto found = ps4Hours.find(bg.ps4TitleId);
+                if (found == ps4Hours.end() && !ps4Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != ps4Hours.end())
+                    import_steam_baseline(key, bg.name, found->second);
+                mark_launcher_history_imported(key, "ps4");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (found == ps4Hours.end()
+                                        ? std::string("none found")
+                                        : "shadPS4 " + vlog::duration(found->second)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- PCSX2 / RetroArch playtime import (PS2) ------------------------
+        // The same, once per PS2 game: PCSX2's playtime.dat, filed by the
+        // disc's serial, plus RetroArch's runtime logs, filed by the file
+        // name. With neither there to read yet the import waits.
+        {
+            Ps2Playtimes ps2Hours;
+            bool ps2HoursRead = false;
+            bool ps2Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PS2" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_ps2_game_running(ps2RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!ps2HoursRead) {
+                    const Ps2Settings settings = load_ps2_settings();
+                    ps2Hours     = read_ps2_playtimes(settings);
+                    ps2Readable  = ps2_playtimes_readable(settings);
+                    ps2HoursRead = true;
+                }
+                bool found = false;
+                const Ps2Playtime hours = ps2_playtime_of(ps2Hours, bg.ps2Serial, bg.gamePath, &found);
+                if (!found && !ps2Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, hours.seconds);
+                mark_launcher_history_imported(key, "ps2");
+
+                std::string from;
+                for (const auto &e : hours.byEmulator)
+                    from += (from.empty() ? "" : ", ") + e.first + " " + vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(hours.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- DuckStation / RetroArch playtime import (PS1) ------------------
+        // The same, once per PS1 game: DuckStation's playtime.dat, filed by the
+        // disc's serial, plus RetroArch's runtime logs, filed by the file
+        // name. With neither there to read yet the import waits.
+        {
+            Ps1Playtimes ps1Hours;
+            bool ps1HoursRead = false;
+            bool ps1Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PS1" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_ps1_game_running(ps1RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!ps1HoursRead) {
+                    const Ps1Settings settings = load_ps1_settings();
+                    ps1Hours     = read_ps1_playtimes(settings);
+                    ps1Readable  = ps1_playtimes_readable(settings);
+                    ps1HoursRead = true;
+                }
+                bool found = false;
+                const Ps1Playtime hours = ps1_playtime_of(ps1Hours, bg.ps1Serial, bg.gamePath, &found);
+                if (!found && !ps1Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, hours.seconds);
+                mark_launcher_history_imported(key, "ps1");
+
+                std::string from;
+                for (const auto &e : hours.byEmulator)
+                    from += (from.empty() ? "" : ", ") + e.first + " " + vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(hours.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- PPSSPP / RetroArch playtime import (PSP) ------------------------
+        // The same, once per PSP game: PPSSPP's [PlayTime] in ppsspp.ini, filed
+        // by serial, plus RetroArch's runtime logs, filed by the file name.
+        // With neither there to read yet the import waits.
+        {
+            PspPlaytimes pspHours;
+            bool pspHoursRead = false;
+            bool pspReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "PSP" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_psp_game_running(pspRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!pspHoursRead) {
+                    const PspSettings settings = load_psp_settings();
+                    pspHours     = read_psp_playtimes(settings);
+                    pspReadable  = psp_playtimes_readable(settings);
+                    pspHoursRead = true;
+                }
+                bool found = false;
+                const PspPlaytime hours = psp_playtime_of(pspHours, bg.pspSerial, bg.gamePath, &found);
+                if (!found && !pspReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, hours.seconds);
+                mark_launcher_history_imported(key, "psp");
+
+                std::string from;
+                for (const auto &e : hours.byEmulator)
+                    from += (from.empty() ? "" : ", ") + e.first + " " + vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(hours.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (N64) -------------------------------
+        // The same, once per N64 game, from RetroArch's runtime logs -- the
+        // only N64 emulator that counts. Filed by the ROM's file name. With no
+        // RetroArch to read yet the import waits.
+        {
+            std::map<std::string, N64Playtime> n64Hours;
+            bool n64HoursRead = false;
+            bool n64Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "N64" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_n64_game_running(n64RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!n64HoursRead) {
+                    const N64Settings settings = load_n64_settings();
+                    n64Hours     = read_n64_playtimes(settings);
+                    n64Readable  = n64_playtimes_readable(settings);
+                    n64HoursRead = true;
+                }
+                const auto found = n64Hours.find(n64_playtime_key(bg.gamePath));
+                if (found == n64Hours.end() && !n64Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != n64Hours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "n64");
+
+                std::string from;
+                if (found != n64Hours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Atari 2600) ------------------------
+        // The same, once per Atari 2600 game, from RetroArch's runtime logs;
+        // Stella counts nothing. A zip may be logged under its own name or
+        // the ROM's inside it. With no RetroArch to read yet the import waits.
+        {
+            std::map<std::string, A2600Playtime> a2600Hours;
+            bool a2600HoursRead = false;
+            bool a2600Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Atari 2600" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_a2600_game_running(a2600RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!a2600HoursRead) {
+                    const A2600Settings settings = load_a2600_settings();
+                    a2600Hours     = read_a2600_playtimes(settings);
+                    a2600Readable  = a2600_playtimes_readable(settings);
+                    a2600HoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : a2600_playtime_keys(bg.gamePath)) {
+                    const auto found = a2600Hours.find(name);
+                    if (found == a2600Hours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !a2600Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "atari2600");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Atari 5200) ------------------------
+        // The same, once per Atari 5200 game, from RetroArch's runtime logs;
+        // Altirra counts nothing. A zip may be logged under its own name or
+        // the ROM's inside it. With no RetroArch to read yet the import waits.
+        {
+            std::map<std::string, A5200Playtime> a5200Hours;
+            bool a5200HoursRead = false;
+            bool a5200Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Atari 5200" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_a5200_game_running(a5200RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!a5200HoursRead) {
+                    const A5200Settings settings = load_a5200_settings();
+                    a5200Hours     = read_a5200_playtimes(settings);
+                    a5200Readable  = a5200_playtimes_readable(settings);
+                    a5200HoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : a5200_playtime_keys(bg.gamePath)) {
+                    const auto found = a5200Hours.find(name);
+                    if (found == a5200Hours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !a5200Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "atari5200");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Atari 7800) ------------------------
+        // The same, once per Atari 7800 game, from RetroArch's runtime logs;
+        // A7800 counts nothing. An archive may be logged under its own name or
+        // the ROM's inside it. With no RetroArch to read yet the import waits.
+        {
+            std::map<std::string, A7800Playtime> a7800Hours;
+            bool a7800HoursRead = false;
+            bool a7800Readable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Atari 7800" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_a7800_game_running(a7800RefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!a7800HoursRead) {
+                    const A7800Settings settings = load_a7800_settings();
+                    a7800Hours     = read_a7800_playtimes(settings);
+                    a7800Readable  = a7800_playtimes_readable(settings);
+                    a7800HoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : a7800_playtime_keys(bg.gamePath)) {
+                    const auto found = a7800Hours.find(name);
+                    if (found == a7800Hours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !a7800Readable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "atari7800");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Atari Jaguar) ------------------------
+        // The same, once per Atari Jaguar game, from RetroArch's runtime logs;
+        // BigPEmu counts nothing. An archive may be logged under its own name or
+        // the ROM's inside it. With no RetroArch to read yet the import waits.
+        {
+            std::map<std::string, JaguarPlaytime> jaguarHours;
+            bool jaguarHoursRead = false;
+            bool jaguarReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Atari Jaguar" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_jaguar_game_running(jaguarRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!jaguarHoursRead) {
+                    const JaguarSettings settings = load_jaguar_settings();
+                    jaguarHours     = read_jaguar_playtimes(settings);
+                    jaguarReadable  = jaguar_playtimes_readable(settings);
+                    jaguarHoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : jaguar_playtime_keys(bg.gamePath)) {
+                    const auto found = jaguarHours.find(name);
+                    if (found == jaguarHours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !jaguarReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "atarijaguar");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Genesis, 32X, Sega CD) --------------
+        // The same, once per game of the three, from RetroArch's runtime logs;
+        // the other emulators count nothing. An archive may be logged under its
+        // own name or the ROM's inside it. With no RetroArch to read yet the
+        // import waits.
+        {
+            std::map<std::string, GenesisPlaytime> genesisHours;
+            bool genesisHoursRead = false;
+            bool genesisReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (!is_sega_source(bg.source) || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_genesis_game_running(genesisRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!genesisHoursRead) {
+                    const GenesisSettings settings = load_genesis_settings();
+                    genesisHours     = read_genesis_playtimes(settings);
+                    genesisReadable  = genesis_playtimes_readable(settings);
+                    genesisHoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : genesis_playtime_keys(bg.gamePath)) {
+                    const auto found = genesisHours.find(name);
+                    if (found == genesisHours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !genesisReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "genesis");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Saturn) -----------------------------
+        // The same, once per Saturn game, over all its discs; the other
+        // emulators count nothing Vortex can use.
+        {
+            std::map<std::string, SaturnPlaytime> saturnHours;
+            bool saturnHoursRead = false;
+            bool saturnReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Saturn" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_saturn_game_running(saturnRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!saturnHoursRead) {
+                    const SaturnSettings settings = load_saturn_settings();
+                    saturnHours     = read_saturn_playtimes(settings);
+                    saturnReadable  = saturn_playtimes_readable(settings);
+                    saturnHoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : saturn_playtime_keys(bg.gamePath)) {
+                    const auto found = saturnHours.find(name);
+                    if (found == saturnHours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !saturnReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "saturn");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Dreamcast) --------------------------
+        // The same, once per Dreamcast game, over all its discs;
+        // Flycast itself counts nothing.
+        {
+            std::map<std::string, DreamcastPlaytime> dreamcastHours;
+            bool dreamcastHoursRead = false;
+            bool dreamcastReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Dreamcast" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_dreamcast_game_running(dreamcastRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!dreamcastHoursRead) {
+                    const DreamcastSettings settings = load_dreamcast_settings();
+                    dreamcastHours     = read_dreamcast_playtimes(settings);
+                    dreamcastReadable  = dreamcast_playtimes_readable(settings);
+                    dreamcastHoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : dreamcast_playtime_keys(bg.gamePath)) {
+                    const auto found = dreamcastHours.find(name);
+                    if (found == dreamcastHours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !dreamcastReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "dreamcast");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (CD-i) -------------------------------
+        // The same, once per CD-i game, over all its discs;
+        // openCDi itself counts nothing.
+        {
+            std::map<std::string, CdiPlaytime> cdiHours;
+            bool cdiHoursRead = false;
+            bool cdiReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "CD-i" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_cdi_game_running(cdiRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!cdiHoursRead) {
+                    const CdiSettings settings = load_cdi_settings();
+                    cdiHours     = read_cdi_playtimes(settings);
+                    cdiReadable  = cdi_playtimes_readable(settings);
+                    cdiHoursRead = true;
+                }
+                long long seconds = 0;
+                std::string from;
+                for (const std::string &name : cdi_playtime_keys(bg.gamePath)) {
+                    const auto found = cdiHours.find(name);
+                    if (found == cdiHours.end()) continue;
+                    seconds += found->second.seconds;
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                }
+                if (from.empty() && !cdiReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (seconds > 0)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "cdi");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (NES) -------------------------------
+        // The same, once per NES game, from RetroArch's runtime logs -- the
+        // only NES emulator that counts. Filed by the ROM's file name. With no
+        // RetroArch to read yet the import waits.
+        {
+            std::map<std::string, NesPlaytime> nesHours;
+            bool nesHoursRead = false;
+            bool nesReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "NES" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_nes_game_running(nesRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!nesHoursRead) {
+                    const NesSettings settings = load_nes_settings();
+                    nesHours     = read_nes_playtimes(settings);
+                    nesReadable  = nes_playtimes_readable(settings);
+                    nesHoursRead = true;
+                }
+                const auto found = nesHours.find(nes_playtime_key(bg.gamePath));
+                if (found == nesHours.end() && !nesReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != nesHours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "nes");
+
+                std::string from;
+                if (found != nesHours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (SNES) ------------------------------
+        // The same, once per SNES game, from RetroArch's runtime logs -- the
+        // only SNES emulator that counts. Filed by the ROM's file name. With no
+        // RetroArch to read yet the import waits.
+        {
+            std::map<std::string, SnesPlaytime> snesHours;
+            bool snesHoursRead = false;
+            bool snesReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "SNES" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_snes_game_running(snesRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!snesHoursRead) {
+                    const SnesSettings settings = load_snes_settings();
+                    snesHours     = read_snes_playtimes(settings);
+                    snesReadable  = snes_playtimes_readable(settings);
+                    snesHoursRead = true;
+                }
+                const auto found = snesHours.find(snes_playtime_key(bg.gamePath));
+                if (found == snesHours.end() && !snesReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != snesHours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "snes");
+
+                std::string from;
+                if (found != snesHours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- RetroArch playtime import (Game Boy, GBA) ----------------------
+        // The same, once per Game Boy or GBA game, from RetroArch's runtime
+        // logs -- the only Game Boy emulator that counts. Filed by the ROM's
+        // file name. With no RetroArch to read yet the import waits.
+        {
+            std::map<std::string, GbPlaytime> gbHours;
+            bool gbHoursRead = false;
+            bool gbReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if ((bg.source != "Game Boy" && bg.source != "GBA") || bg.gamePath.empty())
+                    continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_gb_game_running(gbRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- RetroArch playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!gbHoursRead) {
+                    const GbSettings settings = load_gb_settings();
+                    gbHours     = read_gb_playtimes(settings);
+                    gbReadable  = gb_playtimes_readable(settings);
+                    gbHoursRead = true;
+                }
+                const auto found = gbHours.find(gb_playtime_key(bg.gamePath));
+                if (found == gbHours.end() && !gbReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found != gbHours.end())
+                    import_steam_baseline(key, bg.name, found->second.seconds);
+                mark_launcher_history_imported(key, "gb");
+
+                std::string from;
+                if (found != gbHours.end())
+                    for (const auto &e : found->second.byEmulator)
+                        from += (from.empty() ? "" : ", ") + e.first + " " +
+                                vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " +
+                                                       vlog::duration(found->second.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- Dolphin / RetroArch playtime import (GameCube) -----------------
+        // The same, once per GameCube game: Dolphin's TimePlayed.ini, filed by
+        // the game id, plus RetroArch's runtime logs, filed by the file name.
+        // With neither there to read yet the import waits.
+        {
+            GcPlaytimes gcHours;
+            bool gcHoursRead = false;
+            bool gcReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "GameCube" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_gc_game_running(gcRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!gcHoursRead) {
+                    const GcSettings settings = load_gc_settings();
+                    gcHours     = read_gc_playtimes(settings);
+                    gcReadable  = gc_playtimes_readable(settings);
+                    gcHoursRead = true;
+                }
+                bool found = false;
+                const GcPlaytime hours = gc_playtime_of(gcHours, bg.gcGameId, bg.gamePath, &found);
+                if (!found && !gcReadable) continue;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, hours.seconds);
+                mark_launcher_history_imported(key, "gamecube");
+
+                std::string from;
+                for (const auto &e : hours.byEmulator)
+                    from += (from.empty() ? "" : ", ") + e.first + " " + vlog::duration(e.second);
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (from.empty() ? std::string("none found")
+                                                 : from + " = " + vlog::duration(hours.seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- Dolphin playtime import (Wii) ------------------------------------
+        // The same, once per Wii game: Dolphin's TimePlayed.ini, filed by the
+        // game id. With no Dolphin data folder to read yet the import waits.
+        {
+            std::map<std::string, long long> wiiHours;
+            bool wiiHoursRead = false;
+            bool wiiReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Wii" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_wii_game_running(wiiRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!wiiHoursRead) {
+                    const WiiSettings settings = load_wii_settings();
+                    wiiHours     = read_wii_playtimes(settings);
+                    wiiReadable  = wii_playtimes_readable(settings);
+                    wiiHoursRead = true;
+                }
+                const auto it = bg.wiiGameId.empty() ? wiiHours.end()
+                                                     : wiiHours.find(bg.wiiGameId);
+                const bool found = it != wiiHours.end();
+                if (!found && !wiiReadable) continue;
+                const long long seconds = found ? it->second : 0;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "wii");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (!found ? std::string("none found")
+                                           : "Dolphin " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
+        // --- Cemu playtime import (Wii U) -------------------------------------
+        // The same, once per Wii U game: Cemu's PlayStats.dat, filed by the
+        // title id, in whole minutes. With no Cemu storage folder to read yet
+        // the import waits.
+        {
+            std::map<std::string, long long> wiiuHours;
+            bool wiiuHoursRead = false;
+            bool wiiuReadable  = false;
+            for (const BridgeGame &bg : internalGames) {
+                if (bg.source != "Wii U" || bg.gamePath.empty()) continue;
+                const std::string key = makePtKey(bg);
+                if (launcher_history_imported(key) || play_run_open(key)) continue;
+
+                if (is_wiiu_game_running(wiiuRefOf(bg))) {
+                    vlog::line("Scan", bg.name + ": running -- emulator playtime is imported "
+                                       "on the next scan");
+                    continue;
+                }
+
+                if (!wiiuHoursRead) {
+                    const WiiUSettings settings = load_wiiu_settings();
+                    wiiuHours     = read_wiiu_playtimes(settings);
+                    wiiuReadable  = wiiu_playtimes_readable(settings);
+                    wiiuHoursRead = true;
+                }
+                const auto it = bg.wiiuTitleId.empty() ? wiiuHours.end()
+                                                       : wiiuHours.find(bg.wiiuTitleId);
+                const bool found = it != wiiuHours.end();
+                if (!found && !wiiuReadable) continue;
+                const long long seconds = found ? it->second : 0;
+                const long long before = get_play_stat(key).seconds;
+                if (found)
+                    import_steam_baseline(key, bg.name, seconds);
+                mark_launcher_history_imported(key, "wiiu");
+
+                const long long added = get_play_stat(key).seconds - before;
+                vlog::line("Scan", bg.name + ": emulator playtime " +
+                                   (!found ? std::string("none found")
+                                           : "Cemu " + vlog::duration(seconds)) +
+                                   (added > 0 ? " -- imported " + vlog::duration(added) +
+                                                    " beyond what Vortex recorded"
+                                              : std::string(" -- nothing beyond what Vortex "
+                                                            "recorded")) +
+                                   "; Vortex tracks it from here");
+            }
+        }
+
         // Real outcomes, not a separate poll: whether the keys WORK is a
         // different question from whether they are present, and only the
         // calls that actually went out can answer it.
@@ -6148,15 +9834,46 @@ void VortexBridge::loadGames() {
         std::vector<SgdbArtRequest> allNames;
         allNames.reserve(internalGames.size());
         for (const BridgeGame &bg : internalGames)
-            allNames.push_back({ bg.name, bg.source == "Steam" ? bg.appid : 0 });
+            allNames.push_back(artRequestOf(bg));
 
-        reportScanProgress("Downloading artwork", 0, total);
+        // A refresh downloads everything again into a folder of its own,
+        // then swaps in what came back (swapInRefreshedArt), so the cards keep
+        // their art throughout and lose none to a failed request.
+        const fs::path stagingRoot = baseDir / "Images.refresh";
+        const char *artPhase = refreshArt ? "Refreshing artwork" : "Downloading artwork";
+        if (refreshArt) {
+            std::error_code ec;
+            fs::remove_all(stagingRoot, ec);   // a refresh cut short last time
+            vlog::phase("Refreshing artwork");
+        }
+        reportScanProgress(artPhase, 0, total);
         if (!allNames.empty()) {
             ensure_steamgriddb_images(
-                allNames, imagesRoot.string(),
-                [this](int done, int count, const std::string &) {
-                    reportScanProgress("Downloading artwork", done, count);
+                allNames, (refreshArt ? stagingRoot : imagesRoot).string(),
+                [this, artPhase](int done, int count, const std::string &) {
+                    reportScanProgress(artPhase, done, count);
                 });
+        }
+        if (refreshArt) {
+            const bool authOk = steamgriddb_last_auth_ok();
+            const int replaced = swapInRefreshedArt(stagingRoot, imagesRoot, internalGames);
+            vlog::line("Artwork", "refresh: new art for " + std::to_string(replaced) + " of "
+                                      + std::to_string(total) + " games");
+            if (replaced > 0)
+                g_artUrlRevision.fetch_add(1);
+            QString details;
+            if (replaced > 0)
+                details = QStringLiteral("New artwork for %1 of %2 games.")
+                              .arg(replaced).arg(total);
+            else if (!authOk)
+                details = QStringLiteral("SteamGridDB refused the key, so no artwork "
+                                         "was replaced. Check it under Connections.");
+            else
+                details = QStringLiteral("SteamGridDB sent nothing new. Check your "
+                                         "connection; the old artwork is kept.");
+            QMetaObject::invokeMethod(this, [this, ok = replaced > 0, details]() {
+                finishArtworkRefresh(ok, details);
+            }, Qt::QueuedConnection);
         }
 
         // SteamGridDB has no hero for some games that Steam itself ships one
@@ -6195,6 +9912,11 @@ void VortexBridge::loadGames() {
         // on the scan thread, because the delivery below is on the main thread
         // and this spawns an interpreter.
         //
+        // First what was played, and closed, since the imports: a session's id
+        // in the database holds its key, so one synced under the provisional
+        // key and moved afterwards would be in there twice.
+        moveScanPlaytime(internalGames, scanKeys, true);
+
         // writeInstalledGames() has to precede it -- sync_local_data.py reads
         // installed_games.txt to decide what is still installed.
         writeInstalledGames(baseDir, internalGames);
@@ -6229,10 +9951,11 @@ void VortexBridge::loadGames() {
         // exists only for the paths that never reach this point.
         guard.armed = false;
 
-        QMetaObject::invokeMethod(this, [this, internalGames]() mutable {
+        QMetaObject::invokeMethod(this, [this, internalGames, scanKeys]() mutable {
             m_internalGames = std::move(internalGames);
             m_libraryResolved = true;
             followPlayKeys();
+            finishScanPlays(scanKeys);
             updateWatchRunning();
             if (!m_launchingGames.isEmpty() || !m_playRunning.isEmpty())
                 emit launchStateChanged();
@@ -6380,6 +10103,14 @@ QVariantMap VortexBridge::gameDetailsFor(QString name) const {
     return m_gameList[*found].toMap();
 }
 
+qreal VortexBridge::usableScreenBottom(qreal x, qreal y) const {
+    const QScreen* screen = QGuiApplication::screenAt(QPoint(qRound(x), qRound(y)));
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (!screen) return 1e6;
+    const QRect usable = screen->availableGeometry();
+    return usable.y() + usable.height();
+}
+
 // Keyed on install directory, which -- unlike the title -- is decided in pass 1
 // and never changes afterwards. Delegates hold the pass-1 snapshot of a row
 // (the grid is deliberately not rebuilt when artwork lands, see updateGameRow),
@@ -6398,7 +10129,7 @@ QVariantMap VortexBridge::gameDetailsForInstallDir(QString installDir) const {
 
 // Append one feedback event as NDJSON.
 //
-// The launcher links only Qt and winhttp — there is no libpq here — so C++
+// The launcher links only Qt and winhttp â€” there is no libpq here â€” so C++
 // writes a line-delimited log and sync_local_data.py folds it into
 // recommendation_events on its next run. Keeping every database access on the
 // Python side matches how the rest of the analytics pipeline already works.
@@ -6430,7 +10161,7 @@ static std::string joinLabels(const std::vector<std::string> &labels) {
 }
 
 void VortexBridge::logGameClick(QString name, QString genres, QString tags) {
-    // Previously this only printed to stdout — including a line claiming the
+    // Previously this only printed to stdout â€” including a line claiming the
     // genres were "being utilized for model training", which nothing read.
     appendFeedbackEvent({
         { "event_type", "click" },
@@ -6564,7 +10295,7 @@ void VortexBridge::explainGameToLog(const QString &name,
 // Looks up the real path in m_internalGames, launches on a background thread,
 // waits for the game to close while each run records itself (GameRun), then
 // refreshes the list so the playtime display updates.
-void VortexBridge::launchGameFrom(QString name, QString origin) {
+void VortexBridge::launchGameFrom(QString name, QString origin, QString installDir) {
     // A second press while the first launch is still going would start the
     // game twice and record two overlapping sessions.
     // Running however it was started: the button reads QUIT.
@@ -6580,10 +10311,24 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
         { "origin", origin },
     });
 
-    // Find game in internal list
+    // Find game in internal list, by the card's own folder when it has one: the
+    // same game installed twice is two cards with one title.
     BridgeGame found;
     bool ok = false;
+    if (!installDir.isEmpty()) {
+        const int index = uninstallIndex(name, installDir);
+        if (index < 0) {
+            vlog::item("Play", name.toStdString(), vlog::Status::Skipped,
+                       "not in the library any more: " + installDir.toStdString());
+            return;
+        }
+        found      = m_internalGames[index];
+        found.name = name.toStdString();
+        ok         = true;
+    }
     for (const BridgeGame &bg : m_internalGames) {
+        if (ok)
+            break;
         if (QString::fromStdString(bg.name) == name) {
             found = bg;
             ok    = true;
@@ -6621,6 +10366,520 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
         }
         switchEmu = *emu;
     }
+    // A 3DS game in Azahar, likewise.
+    N3dsEmulator n3dsEmu;
+    if (found.source == "3DS") {
+        std::error_code ec;
+        if (!m_n3ds.emulator || !fs::exists(m_n3ds.emulator->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       m_n3ds.emulator
+                           ? "Azahar is gone: " + m_n3ds.emulator->exe.u8string()
+                           : std::string("Azahar is not set up -- Settings > Emulators"));
+            emit n3dsEmulatorMissing(name);
+            return;
+        }
+        n3dsEmu = *m_n3ds.emulator;
+    }
+    // A DS game in melonDS, DeSmuME or a RetroArch core, likewise.
+    DsEmulator dsEmu;
+    if (found.source == "DS") {
+        const DsEmulator *emu = m_ds.emulator_for(ds_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == DsKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no DS emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit dsEmulatorMissing(name);
+            return;
+        }
+        dsEmu = *emu;
+    }
+    // A PS2 game in PCSX2 or RetroArch's PS2 core, likewise.
+    Ps2Emulator ps2Emu;
+    if (found.source == "PS2") {
+        const Ps2Emulator *emu = m_ps2.emulator_for(ps2_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == Ps2Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no PS2 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit ps2EmulatorMissing(name);
+            return;
+        }
+        ps2Emu = *emu;
+    }
+    // A PS1 game in DuckStation or a RetroArch PS1 core, likewise.
+    Ps1Emulator ps1Emu;
+    if (found.source == "PS1") {
+        const Ps1Emulator *emu = m_ps1.emulator_for(ps1_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == Ps1Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no PS1 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit ps1EmulatorMissing(name);
+            return;
+        }
+        ps1Emu = *emu;
+    }
+    // An N64 game in Gopher64 or a RetroArch N64 core, likewise.
+    N64Emulator n64Emu;
+    if (found.source == "N64") {
+        const N64Emulator *emu = m_n64.emulator_for(n64_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == N64Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no N64 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit n64EmulatorMissing(name);
+            return;
+        }
+        n64Emu = *emu;
+    }
+    // An NES game in Mesen or a RetroArch NES core, likewise.
+    NesEmulator nesEmu;
+    if (found.source == "NES") {
+        const NesEmulator *emu = m_nes.emulator_for(nes_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == NesKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no NES emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit nesEmulatorMissing(name);
+            return;
+        }
+        nesEmu = *emu;
+    }
+
+    // An Atari 2600 game in Stella or RetroArch's Stella core, likewise.
+    A2600Emulator a2600Emu;
+    if (found.source == "Atari 2600") {
+        const A2600Emulator *emu = m_a2600.emulator_for(a2600_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == A2600Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Atari 2600 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit a2600EmulatorMissing(name);
+            return;
+        }
+        a2600Emu = *emu;
+    }
+
+    // An Atari 5200 game in Altirra or RetroArch's a5200 core, likewise.
+    A5200Emulator a5200Emu;
+    if (found.source == "Atari 5200") {
+        const A5200Emulator *emu = m_a5200.emulator_for(a5200_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == A5200Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Atari 5200 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit a5200EmulatorMissing(name);
+            return;
+        }
+        a5200Emu = *emu;
+    }
+
+    // An Atari 7800 game in A7800 or RetroArch's ProSystem core, likewise.
+    A7800Emulator a7800Emu;
+    if (found.source == "Atari 7800") {
+        const A7800Emulator *emu = m_a7800.emulator_for(a7800_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == A7800Kind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Atari 7800 emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit a7800EmulatorMissing(name);
+            return;
+        }
+        a7800Emu = *emu;
+    }
+
+    // An Atari Jaguar game in BigPEmu or RetroArch's Virtual Jaguar core, likewise.
+    JaguarEmulator jaguarEmu;
+    JaguarLaunch jaguarLaunch;
+    if (found.source == "Atari Jaguar") {
+        const JaguarEmulator *emu = m_jaguar.emulator_for(jaguar_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == JaguarKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Atari Jaguar emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit jaguarEmulatorMissing(name);
+            return;
+        }
+        jaguarEmu = *emu;
+        // It may need a copy of the ROM, or not play this game at all
+        // (jaguar_launch); not when it is already up, which is only timed.
+        if (!is_jaguar_game_running(jaguarRefOf(found))) {
+            jaguarLaunch = jaguar_launch(jaguarEmu, found.gamePath);
+            if (!jaguarLaunch.note.empty())
+                vlog::line("Atari Jaguar", jaguarLaunch.note);
+            if (!jaguarLaunch.error.empty()) {
+                vlog::item("Play", found.name, vlog::Status::Skipped, jaguarLaunch.error);
+                emit jaguarLaunchBlocked(name, QString::fromStdString(jaguarLaunch.error));
+                return;
+            }
+        }
+    }
+
+    // A Genesis, 32X or Sega CD game in BlastEm, ares, Kega Fusion or a
+    // RetroArch core. Its emulator may need a copy of the ROM, a .cue put right
+    // or a BIOS first (genesis_launch); not when the game is already up, which
+    // is only timed.
+    GenesisEmulator genesisEmu;
+    GenesisLaunch genesisLaunch;
+    if (is_sega_source(found.source)) {
+        const SegaConsole console = sega_console_of(found.source);
+        const GenesisEmulator *emu =
+            m_genesis.emulator_for(genesis_game_key(found.gamePath), console);
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == GenesisKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? "no " + found.source + " emulator set up -- Settings > Emulators"
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit genesisEmulatorMissing(name, QString::fromStdString(found.source));
+            return;
+        }
+        genesisEmu = *emu;
+        if (!is_genesis_game_running(genesisRefOf(found))) {
+            genesisLaunch = genesis_launch(genesisEmu, console, found.gamePath);
+            for (const std::string &note : genesisLaunch.notes)
+                vlog::line(found.source, note);
+            if (!genesisLaunch.error.empty()) {
+                vlog::item("Play", found.name, vlog::Status::Skipped, genesisLaunch.error);
+                emit genesisLaunchBlocked(name, QString::fromStdString(genesisLaunch.error));
+                return;
+            }
+        }
+    }
+
+    // A Saturn game in Ymir, YabaSanshiro, Mednafen or a RetroArch core. It may
+    // need its .cue put right or a BIOS first (saturn_launch); not when it is
+    // already up, which is only timed.
+    SaturnEmulator saturnEmu;
+    SaturnLaunch saturnLaunch;
+    if (found.source == "Saturn") {
+        const SaturnEmulator *emu = m_saturn.emulator_for(saturn_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == SaturnKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Saturn emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit saturnEmulatorMissing(name);
+            return;
+        }
+        saturnEmu = *emu;
+        if (!is_saturn_game_running(saturnRefOf(found))) {
+            saturnLaunch = saturn_launch(saturnEmu, found.gamePath);
+            for (const std::string &note : saturnLaunch.notes)
+                vlog::line("Saturn", note);
+            if (!saturnLaunch.error.empty()) {
+                vlog::item("Play", found.name, vlog::Status::Skipped, saturnLaunch.error);
+                emit saturnLaunchBlocked(name, QString::fromStdString(saturnLaunch.error));
+                return;
+            }
+        }
+    }
+
+    // A Dreamcast game in Flycast or RetroArch's Flycast core. It may need its
+    // .cue put right first (dreamcast_launch); not when it is already up, which
+    // is only timed.
+    DreamcastEmulator dreamcastEmu;
+    DreamcastLaunch dreamcastLaunch;
+    if (found.source == "Dreamcast") {
+        const DreamcastEmulator *emu = m_dreamcast.emulator_for(dreamcast_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == DreamcastKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Dreamcast emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit dreamcastEmulatorMissing(name);
+            return;
+        }
+        dreamcastEmu = *emu;
+        if (!is_dreamcast_game_running(dreamcastRefOf(found))) {
+            dreamcastLaunch = dreamcast_launch(dreamcastEmu, found.gamePath);
+            for (const std::string &note : dreamcastLaunch.notes)
+                vlog::line("Dreamcast", note);
+            if (!dreamcastLaunch.error.empty()) {
+                vlog::item("Play", found.name, vlog::Status::Skipped, dreamcastLaunch.error);
+                emit dreamcastLaunchBlocked(name, QString::fromStdString(dreamcastLaunch.error));
+                return;
+            }
+        }
+    }
+
+    // A CD-i game in openCDi or a RetroArch core. It may need its .cue put right
+    // or a BIOS first (cdi_launch); not when it is already up, which is only
+    // timed.
+    CdiEmulator cdiEmu;
+    CdiLaunch cdiLaunch;
+    if (found.source == "CD-i") {
+        const CdiEmulator *emu = m_cdi.emulator_for(cdi_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == CdiKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no CD-i emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit cdiEmulatorMissing(name);
+            return;
+        }
+        cdiEmu = *emu;
+        if (!is_cdi_game_running(cdiRefOf(found))) {
+            cdiLaunch = cdi_launch(cdiEmu, found.gamePath);
+            for (const std::string &note : cdiLaunch.notes)
+                vlog::line("CD-i", note);
+            if (!cdiLaunch.error.empty()) {
+                vlog::item("Play", found.name, vlog::Status::Skipped, cdiLaunch.error);
+                emit cdiLaunchBlocked(name, QString::fromStdString(cdiLaunch.error));
+                return;
+            }
+        }
+    }
+
+    // An SNES game in Snes9x, bsnes, Mesen or a RetroArch SNES core, likewise.
+    SnesEmulator snesEmu;
+    if (found.source == "SNES") {
+        const SnesEmulator *emu = m_snes.emulator_for(snes_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == SnesKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no SNES emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit snesEmulatorMissing(name);
+            return;
+        }
+        snesEmu = *emu;
+    }
+
+    // A Game Boy or GBA game in mGBA, SameBoy, Mesen or a RetroArch Game Boy
+    // core, likewise -- one that plays its model.
+    GbEmulator gbEmu;
+    if (found.source == "Game Boy" || found.source == "GBA") {
+        const GbModel model = found.source == "GBA" ? GbModel::GBA : GbModel::GB;
+        const GbEmulator *emu = m_gb.emulator_for(gb_game_key(found.gamePath), model);
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == GbKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? "no " + found.source + " emulator set up -- Settings > Emulators"
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit gbEmulatorMissing(name, model == GbModel::GBA);
+            return;
+        }
+        gbEmu = *emu;
+    }
+
+    // A GameCube game in Dolphin or RetroArch's Dolphin core, likewise.
+    GcEmulator gcEmu;
+    if (found.source == "GameCube") {
+        const GcEmulator *emu = m_gc.emulator_for(gc_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == GcKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no GameCube emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit gcEmulatorMissing(name);
+            return;
+        }
+        if (!gc_core_files_present(*emu))
+            vlog::line("Play", "RetroArch's Dolphin core has no dolphin-emu\\Sys in its system "
+                               "folder -- the game may not boot");
+        gcEmu = *emu;
+    }
+
+    // A Wii game in Dolphin, likewise.
+    WiiEmulator wiiEmu;
+    if (found.source == "Wii") {
+        const WiiEmulator *emu = m_wii.emulator_for();
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Wii emulator set up -- Settings > Emulators")
+                            : "its emulator is gone: " + emu->exe.u8string());
+            emit wiiEmulatorMissing(name);
+            return;
+        }
+        wiiEmu = *emu;
+    }
+
+    // A Wii U game in Cemu, likewise.
+    WiiUEmulator wiiuEmu;
+    if (found.source == "Wii U") {
+        const WiiUEmulator *emu = m_wiiu.emulator_for();
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no Wii U emulator set up -- Settings > Emulators")
+                            : "its emulator is gone: " + emu->exe.u8string());
+            emit wiiuEmulatorMissing(name);
+            return;
+        }
+        wiiuEmu = *emu;
+    }
+
+    // An Xbox game in xemu, likewise.
+    XboxEmulator xboxEmu;
+    if (found.source == "Xbox") {
+        std::error_code ec;
+        if (!m_xbox.emulator || !fs::exists(m_xbox.emulator->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       m_xbox.emulator
+                           ? "xemu is gone: " + m_xbox.emulator->exe.u8string()
+                           : std::string("xemu is not set up -- Settings > Emulators"));
+            emit xboxEmulatorMissing(name);
+            return;
+        }
+        xboxEmu = *m_xbox.emulator;
+    }
+
+    // An Xbox 360 game in Xenia, started through Xenia Manager when Xenia sits
+    // in one: added to its list first when it is not there yet. Neither when
+    // the game is already up, which is only timed.
+    Xbox360Emulator x360Emu;
+    Xbox360Launch x360Launch;
+    if (found.source == "Xbox 360") {
+        std::error_code ec;
+        if (!m_x360.emulator || !fs::exists(m_x360.emulator->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       m_x360.emulator
+                           ? "Xenia is gone: " + m_x360.emulator->exe.u8string()
+                           : std::string("Xenia is not set up -- Settings > Emulators"));
+            emit xbox360EmulatorMissing(name);
+            return;
+        }
+        x360Emu = *m_x360.emulator;
+        if (is_xbox360_game_running(x360RefOf(found))) {
+            x360Launch.ok    = true;
+            x360Launch.exe   = x360Emu.exe;
+            x360Launch.route = "the Xenia already running it";
+        } else {
+            x360Launch = xbox360_launch(x360Emu, found.gamePath, found.x360TitleId, found.name);
+        }
+        if (!x360Launch.ok) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       "could not add it to Xenia Manager's list: " + x360Launch.why);
+            emit xbox360LaunchBlocked(name, QString::fromStdString(x360Launch.why));
+            return;
+        }
+        if (x360Launch.added)
+            vlog::line("Xbox 360", "added " + found.name + " to Xenia Manager's list as " +
+                                   x360Launch.route.substr(std::string("Xenia Manager ").size()) +
+                                   " (" + found.gamePath.u8string() + ")");
+    }
+
+    // A PS3 game in RPCS3, likewise.
+    Ps3Emulator ps3Emu;
+    if (found.source == "PS3") {
+        std::error_code ec;
+        if (!m_ps3.emulator || !fs::exists(m_ps3.emulator->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       m_ps3.emulator
+                           ? "RPCS3 is gone: " + m_ps3.emulator->exe.u8string()
+                           : std::string("RPCS3 is not set up -- Settings > Emulators"));
+            emit ps3EmulatorMissing(name);
+            return;
+        }
+        ps3Emu = *m_ps3.emulator;
+    }
+    // A PS4 game in shadPS4: for a QtLauncher, in the version selected in it now.
+    Ps4Core ps4Core;
+    if (found.source == "PS4") {
+        const std::optional<Ps4Core> core =
+            m_ps4.emulator ? resolve_ps4_core(*m_ps4.emulator) : std::nullopt;
+        if (!core) {
+            std::error_code ec;
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !m_ps4.emulator ? std::string("shadPS4 is not set up -- Settings > Emulators")
+                       : fs::exists(m_ps4.emulator->exe, ec)
+                           ? "no shadPS4 version is installed in " + m_ps4.emulator->exe.u8string()
+                           : "shadPS4 is gone: " + m_ps4.emulator->exe.u8string());
+            emit ps4EmulatorMissing(name);
+            return;
+        }
+        ps4Core = *core;
+        refreshPs4Version();
+    }
+    // A PS Vita game in Vita3K, likewise.
+    VitaEmulator vitaEmu;
+    if (found.source == "PS Vita") {
+        std::error_code ec;
+        if (!m_vita.emulator || !fs::exists(m_vita.emulator->exe, ec)) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       m_vita.emulator
+                           ? "Vita3K is gone: " + m_vita.emulator->exe.u8string()
+                           : std::string("Vita3K is not set up -- Settings > Emulators"));
+            emit vitaEmulatorMissing(name);
+            return;
+        }
+        vitaEmu = *m_vita.emulator;
+    }
+    // A PSP game in PPSSPP or RetroArch's PPSSPP core, as for PS1.
+    PspEmulator pspEmu;
+    if (found.source == "PSP") {
+        const PspEmulator *emu = m_psp.emulator_for(psp_game_key(found.gamePath));
+        std::error_code ec;
+        if (!emu || !fs::exists(emu->exe, ec)
+            || (emu->kind == PspKind::RetroArch && !fs::exists(emu->core, ec))) {
+            vlog::item("Play", found.name, vlog::Status::Skipped,
+                       !emu ? std::string("no PSP emulator set up -- Settings > Emulators")
+                       : !fs::exists(emu->exe, ec)
+                           ? "its emulator is gone: " + emu->exe.u8string()
+                           : "its RetroArch core is gone: " + emu->core.u8string());
+            emit pspEmulatorMissing(name);
+            return;
+        }
+        pspEmu = *emu;
+    }
 
     std::string ptKey = makePtKey(found);
     // Mid-scan the row still has its folder's name and key. The saved library
@@ -6639,11 +10898,16 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
 
     vlog::phase("Play session");
     vlog::line("Play", "launching " + found.name + " (" + found.source +
-                       ", from " + origin.toStdString() + ")");
+                       ", from " + origin.toStdString() + ") in " +
+                       found.installDir.u8string());
 
     m_launchDirs[name] = QString::fromStdString(found.installDir.u8string());
     const QString playDir = m_launchDirs[name].toLower();
     m_playKeys[playDir] = QString::fromStdString(ptKey);
+    if (!m_libraryResolved) {
+        std::lock_guard<std::mutex> lock(m_scanPlayMutex);
+        m_scanPlayKeys.insert(QString::fromStdString(ptKey));
+    }
     setLaunchState(name, true, false);
     const auto markRunning = [this, name]() {
         QMetaObject::invokeMethod(this, [this, name]() {
@@ -6653,7 +10917,9 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
 
     const std::shared_ptr<LibraryWatch> watch = m_watch;
     QThread *thread = QThread::create([this, watch, found, ptKey, name, markRunning, playDir,
-                                       switchEmu]() {
+                                       switchEmu, n3dsEmu, dsEmu, ps2Emu, ps1Emu, n64Emu,
+                                       nesEmu, snesEmu, a2600Emu, a5200Emu, a7800Emu, jaguarEmu, jaguarLaunch, genesisEmu, genesisLaunch, saturnEmu, saturnLaunch, dreamcastEmu, dreamcastLaunch, cdiEmu, cdiLaunch, gbEmu, gcEmu, wiiEmu, xboxEmu, x360Emu, x360Launch,
+                                       ps3Emu, ps4Core, pspEmu, vitaEmu, wiiuEmu]() {
         // This thread times the game from here; the watch leaves it alone until
         // the last run is recorded.
         struct Claim {
@@ -6688,6 +10954,87 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
                             switch_clean_name(found.gamePath.stem().u8string()) };
             ref.rom     = found.gamePath;
             local    = run_switch_session(switchEmu, found.gamePath, ref, markRunning);
+            segments = local.segments;
+        } else if (found.source == "3DS") {
+            local    = run_n3ds_session(n3dsEmu, found.gamePath, n3dsRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "DS") {
+            local    = run_ds_session(dsEmu, found.gamePath, dsRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "PS2") {
+            local    = run_ps2_session(ps2Emu, found.gamePath, ps2RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "PS1") {
+            local    = run_ps1_session(ps1Emu, found.gamePath, ps1RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "N64") {
+            local    = run_n64_session(n64Emu, found.gamePath, n64RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "NES") {
+            local    = run_nes_session(nesEmu, found.gamePath, nesRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Atari 2600") {
+            local    = run_a2600_session(a2600Emu, found.gamePath, a2600RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Atari 5200") {
+            local    = run_a5200_session(a5200Emu, found.gamePath, a5200RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Atari 7800") {
+            local    = run_a7800_session(a7800Emu, found.gamePath, a7800RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Atari Jaguar") {
+            local    = run_jaguar_session(jaguarEmu, jaguarLaunch.args, found.gamePath,
+                                          jaguarRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (is_sega_source(found.source)) {
+            local    = run_genesis_session(found.source, genesisEmu, genesisLaunch.args,
+                                           found.gamePath, genesisRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Saturn") {
+            local    = run_saturn_session(saturnEmu, saturnLaunch.args, found.gamePath,
+                                          saturnRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Dreamcast") {
+            local    = run_dreamcast_session(dreamcastEmu, dreamcastLaunch.args, found.gamePath,
+                                          dreamcastRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "CD-i") {
+            local    = run_cdi_session(cdiEmu, cdiLaunch.args, found.gamePath,
+                                          cdiRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "SNES") {
+            local    = run_snes_session(snesEmu, found.gamePath, snesRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Game Boy" || found.source == "GBA") {
+            local    = run_gb_session(gbEmu, found.gamePath, gbRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "GameCube") {
+            local    = run_gc_session(gcEmu, found.gamePath, gcRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Wii") {
+            local    = run_wii_session(wiiEmu, found.gamePath, wiiRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Wii U") {
+            local    = run_wiiu_session(wiiuEmu, found.gamePath, wiiuRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Xbox") {
+            local    = run_xbox_session(xboxEmu, found.gamePath, xboxRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "Xbox 360") {
+            local    = run_xbox360_session(x360Emu, x360Launch, found.gamePath, x360RefOf(found),
+                                           markRunning);
+            segments = local.segments;
+        } else if (found.source == "PS3") {
+            local    = run_ps3_session(ps3Emu, found.gamePath, ps3RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "PS4") {
+            local    = run_ps4_session(ps4Core, found.gamePath, ps4RefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "PSP") {
+            local    = run_psp_session(pspEmu, found.gamePath, pspRefOf(found), markRunning);
+            segments = local.segments;
+        } else if (found.source == "PS Vita") {
+            local    = run_vita_session(vitaEmu, found.gamePath, vitaRefOf(found), markRunning);
             segments = local.segments;
         } else if (found.source == "Epic") {
             // Through Legendary when it manages the install, else through the
@@ -6744,6 +11091,56 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
                 why = "Epic did not accept the launch -- see [EpicLaunch] above";
             else if (found.source == "Switch" && !local.started)
                 why = "could not start " + switchEmu.exe.filename().u8string();
+            else if (found.source == "3DS" && !local.started)
+                why = "could not start " + n3dsEmu.exe.filename().u8string();
+            else if (found.source == "DS" && !local.started)
+                why = "could not start " + dsEmu.exe.filename().u8string();
+            else if (found.source == "PS2" && !local.started)
+                why = "could not start " + ps2Emu.exe.filename().u8string();
+            else if (found.source == "PS1" && !local.started)
+                why = "could not start " + ps1Emu.exe.filename().u8string();
+            else if (found.source == "N64" && !local.started)
+                why = "could not start " + n64Emu.exe.filename().u8string();
+            else if (found.source == "NES" && !local.started)
+                why = "could not start " + nesEmu.exe.filename().u8string();
+            else if (found.source == "Atari 2600" && !local.started)
+                why = "could not start " + a2600Emu.exe.filename().u8string();
+            else if (found.source == "Atari 5200" && !local.started)
+                why = "could not start " + a5200Emu.exe.filename().u8string();
+            else if (found.source == "Atari 7800" && !local.started)
+                why = "could not start " + a7800Emu.exe.filename().u8string();
+            else if (found.source == "Atari Jaguar" && !local.started)
+                why = "could not start " + jaguarEmu.exe.filename().u8string();
+            else if (is_sega_source(found.source) && !local.started)
+                why = "could not start " + genesisEmu.exe.filename().u8string();
+            else if (found.source == "Saturn" && !local.started)
+                why = "could not start " + saturnEmu.exe.filename().u8string();
+            else if (found.source == "Dreamcast" && !local.started)
+                why = "could not start " + dreamcastEmu.exe.filename().u8string();
+            else if (found.source == "CD-i" && !local.started)
+                why = "could not start " + cdiEmu.exe.filename().u8string();
+            else if (found.source == "SNES" && !local.started)
+                why = "could not start " + snesEmu.exe.filename().u8string();
+            else if ((found.source == "Game Boy" || found.source == "GBA") && !local.started)
+                why = "could not start " + gbEmu.exe.filename().u8string();
+            else if (found.source == "GameCube" && !local.started)
+                why = "could not start " + gcEmu.exe.filename().u8string();
+            else if (found.source == "Wii" && !local.started)
+                why = "could not start " + wiiEmu.exe.filename().u8string();
+            else if (found.source == "Wii U" && !local.started)
+                why = "could not start " + wiiuEmu.exe.filename().u8string();
+            else if (found.source == "Xbox" && !local.started)
+                why = "could not start " + xboxEmu.exe.filename().u8string();
+            else if (found.source == "Xbox 360" && !local.started)
+                why = "could not start " + x360Launch.exe.filename().u8string();
+            else if (found.source == "PS3" && !local.started)
+                why = "could not start " + ps3Emu.exe.filename().u8string();
+            else if (found.source == "PS4" && !local.started)
+                why = "could not start " + ps4Core.exe.filename().u8string();
+            else if (found.source == "PSP" && !local.started)
+                why = "could not start " + pspEmu.exe.filename().u8string();
+            else if (found.source == "PS Vita" && !local.started)
+                why = "could not start " + vitaEmu.exe.filename().u8string();
             else if (found.source != "Steam" && !local.started)
                 why = "could not start " + found.gamePath.filename().string();
             else if (local.viaLauncher)
@@ -6780,13 +11177,13 @@ void VortexBridge::launchGameFrom(QString name, QString origin) {
             // one session per run, so the history shows when the game was
             // actually up rather than one span bridging the launcher time.
 
-            // Steam persists its own total when the game exits — drop our cached
+            // Steam persists its own total when the game exits â€” drop our cached
             // copy so the refreshed list picks the new figure up.
             if (found.source == "Steam")
                 refresh_steam_playtime();
         }
 
-        // Refresh playtime display on main thread (lightweight — no re-scan).
+        // Refresh playtime display on main thread (lightweight â€” no re-scan).
         QMetaObject::invokeMethod(this, [this, played, playDir]() {
             m_playKeys.remove(playDir);
             refreshGameList();
@@ -6865,6 +11262,96 @@ void VortexBridge::followPlayKeys() {
     }
 }
 
+// The same for a session that is over before the scan is: followPlayKeys() only
+// knows games still running, so it was left under the provisional key and the
+// game's card read "Never".
+//
+// Before the emulator imports (playedOnly false), because they top a game up to
+// its emulator's own total, which already holds this session: moved after them,
+// it would count twice. Then before the database sync and at delivery, for what
+// closed in between. Returns the keys that were emptied.
+//
+// A session of an earlier scan, one Vortex was closed during, is moved too,
+// but only onto a game with no time of its own yet: once it has some, there is
+// no telling what that already includes.
+QStringList VortexBridge::moveScanPlaytime(const std::vector<BridgeGame> &games,
+                                           const std::vector<std::string> &scanKeys,
+                                           bool playedOnly) {
+    QSet<QString> played;
+    {
+        std::lock_guard<std::mutex> lock(m_scanPlayMutex);
+        played = m_scanPlayKeys;
+    }
+    QStringList movedFrom;
+    if (games.size() != scanKeys.size() || (playedOnly && played.isEmpty()))
+        return movedFrom;
+
+    // Two games can share a provisional key (one folder name in two places);
+    // its time can only be moved when both turned out to be the same game.
+    std::set<std::string> liveKeys;
+    std::map<std::string, std::set<std::string>> targets;
+    for (size_t i = 0; i < games.size(); ++i) {
+        const std::string key = makePtKey(games[i]);
+        liveKeys.insert(key);
+        targets[scanKeys[i]].insert(key);
+    }
+
+    for (size_t i = 0; i < games.size(); ++i) {
+        const BridgeGame &bg = games[i];
+        const std::string &oldKey = scanKeys[i];
+        const std::string newKey = makePtKey(bg);
+        if (oldKey == newKey)
+            continue;
+        const bool now = played.contains(QString::fromStdString(oldKey));
+        if (!now && (playedOnly || get_play_stat(oldKey).seconds <= 0
+                     || get_play_stat(newKey).seconds > 0
+                     || launcher_history_imported(newKey)))
+            continue;
+        if (liveKeys.count(oldKey) || targets[oldKey].size() > 1) {
+            vlog::line("Scan", bg.name + ": playtime left on " + oldKey +
+                                   " (shared with another game)");
+            continue;
+        }
+        // The runs first: one closing between the two lands on the new key.
+        rekey_play_runs(oldKey, newKey, bg.name);
+        {
+            std::lock_guard<std::mutex> lock(m_scanPlayMutex);
+            m_scanMoves.insert(QString::fromStdString(oldKey), QString::fromStdString(newKey));
+        }
+        m_watch->rekey(bg.installDir, newKey, bg.name);
+        if (rekey_play_stats(oldKey, newKey, bg.name)) {
+            vlog::line("Scan", bg.name + ": played before the scan knew the game -- playtime "
+                                         "moved " + oldKey + " -> " + newKey);
+            movedFrom << QString::fromStdString(oldKey);
+        }
+    }
+    return movedFrom;
+}
+
+void VortexBridge::finishScanPlays(const std::vector<std::string> &scanKeys) {
+    moveScanPlaytime(m_internalGames, scanKeys, true);
+
+    QHash<QString, QString> moves;
+    bool played = false;
+    {
+        std::lock_guard<std::mutex> lock(m_scanPlayMutex);
+        moves.swap(m_scanMoves);
+        played = !m_scanPlayKeys.isEmpty();
+        m_scanPlayKeys.clear();
+    }
+    // The refresh and sync a session asked for have waited for the scan under
+    // the key it was played with.
+    for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
+        dropPlayedKey(it.key());
+        m_keyMoves.insert(it.key(), it.value());
+        if (m_recordedKeys.remove(it.key()))
+            m_recordedKeys.insert(it.value());
+    }
+    // Rows drawn while the scan ran read the provisional key.
+    if (played || !moves.isEmpty())
+        refreshGameList();
+}
+
 QStringList VortexBridge::runningGames() const {
     QStringList names = playRunningGames();
     for (const QString &name : m_watchRunning)
@@ -6895,8 +11382,24 @@ void VortexBridge::quitGame(QString name) {
         return;
     // The row's title can be a scan ahead of m_internalGames: match its folder too.
     const QString shownDir = findGameByName(m_gameList, name).value("installDir").toString();
+    // Installed twice, the title is both copies': close the one that is running.
+    QString runningDir;
+    if (playRunningGames().contains(name))
+        runningDir = m_launchDirs.value(name);
+    for (const QVariant &entry : m_gameList) {
+        if (!runningDir.isEmpty())
+            break;
+        const QVariantMap row = entry.toMap();
+        const QString dir = row.value("installDir").toString();
+        if (row.value("name").toString() == name && m_watchDirs.contains(dir.toLower()))
+            runningDir = dir;
+    }
+    const int running = runningDir.isEmpty() ? -1 : uninstallIndex(name, runningDir);
     for (const BridgeGame &bg : m_internalGames) {
-        if (QString::fromStdString(bg.name) != name
+        if (running >= 0) {
+            if (&bg != &m_internalGames[running])
+                continue;
+        } else if (QString::fromStdString(bg.name) != name
             && (shownDir.isEmpty()
                 || QString::fromStdString(bg.installDir.string()).compare(shownDir, Qt::CaseInsensitive) != 0))
             continue;
@@ -6910,6 +11413,206 @@ void VortexBridge::quitGame(QString name) {
                             switch_clean_name(bg.gamePath.stem().u8string()) };
             ref.rom     = bg.gamePath;
             QThread *thread = QThread::create([ref]() { quit_switch_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "3DS") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing Azahar");
+            const N3dsGameRef ref = n3dsRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_n3ds_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "DS") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const DsGameRef ref = dsRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_ds_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PS2") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const Ps2GameRef ref = ps2RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_ps2_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PS1") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const Ps1GameRef ref = ps1RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_ps1_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "N64") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const N64GameRef ref = n64RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_n64_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "NES") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const NesGameRef ref = nesRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_nes_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Atari 2600") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const A2600GameRef ref = a2600RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_a2600_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Atari 5200") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const A5200GameRef ref = a5200RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_a5200_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Atari 7800") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const A7800GameRef ref = a7800RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_a7800_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Atari Jaguar") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const JaguarGameRef ref = jaguarRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_jaguar_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (is_sega_source(bg.source)) {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const GenesisGameRef ref = genesisRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_genesis_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Saturn") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const SaturnGameRef ref = saturnRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_saturn_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Dreamcast") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const DreamcastGameRef ref = dreamcastRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_dreamcast_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "CD-i") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const CdiGameRef ref = cdiRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_cdi_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "SNES") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const SnesGameRef ref = snesRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_snes_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Game Boy" || bg.source == "GBA") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const GbGameRef ref = gbRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_gb_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "GameCube") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const GcGameRef ref = gcRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_gc_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Wii") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing Dolphin");
+            const GcGameRef ref = wiiRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_wii_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Wii U") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing Cemu");
+            const WiiUGameRef ref = wiiuRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_wiiu_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PS3") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing RPCS3");
+            const Ps3GameRef ref = ps3RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_ps3_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PS4") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing shadPS4");
+            const Ps4GameRef ref = ps4RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_ps4_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PS Vita") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing it in Vita3K");
+            const VitaGameRef ref = vitaRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_vita_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "PSP") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
+            const PspGameRef ref = pspRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_psp_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Xbox 360") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing Xenia");
+            const Xbox360GameRef ref = x360RefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_xbox360_game(ref); });
+            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+            thread->start();
+            return;
+        }
+        if (bg.source == "Xbox") {
+            vlog::line("Play", "quitting " + bg.name + " -- closing xemu");
+            const XboxGameRef ref = xboxRefOf(bg);
+            QThread *thread = QThread::create([ref]() { quit_xbox_game(ref); });
             connect(thread, &QThread::finished, thread, &QThread::deleteLater);
             thread->start();
             return;
@@ -6931,59 +11634,174 @@ void VortexBridge::quitGame(QString name) {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// uninstallGame — uses real installDir from m_internalGames.
-// ─────────────────────────────────────────────────────────────────────────────
-void VortexBridge::uninstallGame(QString name) {
-    for (const BridgeGame &bg : m_internalGames) {
-        if (QString::fromStdString(bg.name) == name) {
-            // Its "folder" is the ROM file and its emulator's data is not
-            // Vortex's to remove: Remove from library hides it instead.
-            if (bg.source == "Switch") {
-                vlog::item("Uninstall", bg.name, vlog::Status::Skipped,
-                           "a Switch game is a ROM file -- delete it yourself, or remove "
-                           "it from the library");
-                return;
-            }
-            // The Riot Client removes its own games, after its own prompt.
-            // Deleting the folder under it would leave Riot -- and so this
-            // scan -- still listing the game.
-            if (bg.source == "Epic") {
-                uninstallEpicGame(bg);
-                return;
-            }
-            RiotGame riot;
-            if (bg.source != "Steam" && read_riot_install(bg.installDir, riot)) {
-                if (uninstall_riot_game(riot))
-                    watchRiotUninstall(riot.installDir);
-                return;
-            }
-            int steamAppId = bg.source == "Steam"
-                                 ? bg.appid
-                                 : get_steam_appid_for_install_dir(bg.installDir);
-            if (steamAppId > 0) {
-                // Steam does the removal itself, after its own prompt, so a
-                // re-scan now would still find the game. Wait for it instead.
-                if (uninstall_steam_game_by_appid(steamAppId))
-                    watchSteamUninstall(steamAppId);
-                return;
-            }
-            std::error_code ec;
-            fs::remove_all(bg.installDir, ec);
-            // Re-scan so the removed game disappears from the grid.
-            loadGames();
-            return;
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// uninstallGame â€” uses real installDir from m_internalGames.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+int VortexBridge::uninstallIndex(const QString &name, const QString &installDir) const {
+    int byDir = -1, byName = -1, named = 0;
+    for (int i = 0; i < static_cast<int>(m_internalGames.size()); ++i) {
+        const BridgeGame &bg = m_internalGames[i];
+        const bool sameName = QString::fromStdString(bg.name) == name;
+        if (!installDir.isEmpty()
+            && QString::compare(QString::fromStdString(bg.installDir.string()),
+                                installDir, Qt::CaseInsensitive) == 0) {
+            if (sameName)
+                return i;
+            if (byDir < 0)
+                byDir = i;
+        }
+        if (sameName) {
+            byName = i;
+            ++named;
         }
     }
+    // The title alone only when it is one game's: the same game can be
+    // installed twice, or be there for two consoles.
+    return byDir >= 0 ? byDir : named == 1 ? byName : -1;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// watchRiotUninstall — re-scan once the Riot Client has removed the game.
+QString VortexBridge::romUninstallProblem(const BridgeGame &bg) const {
+    const QString name = QString::fromStdString(bg.name);
+    if (launchingGames().contains(name) || runningGames().contains(name))
+        return QStringLiteral("it is running -- quit it first");
+    return {};
+}
+
+RomUninstallContext VortexBridge::romUninstallContext(const BridgeGame &bg) const {
+    RomUninstallContext context = rom_uninstall_context(bg.source);
+    for (const BridgeGame &other : m_internalGames)
+        if (other.installDir != bg.installDir && !other.installDir.empty())
+            context.otherGames.push_back(other.installDir);
+    // Removed from the library, but still there.
+    for (const QVariant &entry : m_removed) {
+        const fs::path dir(entry.toMap().value("installDir").toString().toStdWString());
+        if (!dir.empty() && dir != bg.installDir)
+            context.otherGames.push_back(dir);
+    }
+    return context;
+}
+
+QString VortexBridge::uninstallQuestion(QString name, QString installDir) {
+    const int index = uninstallIndex(name, installDir);
+    if (index < 0) {
+        emit uninstallBlocked(name, QStringLiteral("it could not be told which game is meant -- "
+                                                   "uninstall it from the Library"), QString());
+        return {};
+    }
+    const BridgeGame &bg = m_internalGames[index];
+    if (!is_emulated_source(bg.source))
+        return QStringLiteral("Delete the folder \"%1\" from disk?")
+            .arg(QString::fromStdString(bg.installDir.filename().string()));
+
+    QString problem = romUninstallProblem(bg);
+    RomUninstallPlan plan;
+    if (problem.isEmpty()) {
+        plan = plan_rom_uninstall(bg.source, bg.installDir, romUninstallContext(bg));
+        problem = QString::fromStdString(plan.error);
+    }
+    if (!problem.isEmpty()) {
+        vlog::item("Uninstall", bg.name, vlog::Status::Skipped, problem.toStdString());
+        emit uninstallBlocked(name, problem, QString::fromStdString(bg.source));
+        return {};
+    }
+    return QStringLiteral("Delete %1 from disk? Saves are kept.")
+        .arg(QString::fromStdString(rom_uninstall_summary(plan)));
+}
+
+// An emulated game's files, off the UI thread: a PS4 game is tens of thousands
+// of them. Planned again there, so what is deleted is what is on disk now.
+void VortexBridge::uninstallRom(const BridgeGame &bg) {
+    const QString name = QString::fromStdString(bg.name);
+    const QString problem = romUninstallProblem(bg);
+    if (!problem.isEmpty()) {
+        vlog::item("Uninstall", bg.name, vlog::Status::Skipped, problem.toStdString());
+        emit uninstallBlocked(name, problem, QString::fromStdString(bg.source));
+        return;
+    }
+    const QString key = QString::fromStdString(bg.installDir.string()).toLower();
+    if (m_pendingRomUninstalls.contains(key))
+        return;
+    m_pendingRomUninstalls.insert(key);
+
+    const RomUninstallContext context = romUninstallContext(bg);
+    QThread *thread = QThread::create([this, name, key, context, title = bg.name,
+                                       source = bg.source, game = bg.installDir]() {
+        const RomUninstallPlan plan = plan_rom_uninstall(source, game, context);
+        for (const fs::path &file : plan.files)
+            vlog::line("Uninstall", title + " (" + source + "): deleting " + file.u8string());
+        for (const fs::path &folder : plan.folders)
+            vlog::line("Uninstall", title + " (" + source + "): deleting folder " + folder.u8string());
+        const std::string failure = run_rom_uninstall(plan);
+        std::error_code ec;
+        const bool gone = !fs::exists(game, ec);
+        vlog::item("Uninstall", title, failure.empty() ? vlog::Status::Ok : vlog::Status::Fail,
+                   failure.empty() ? "deleted; saves kept" : failure);
+        QMetaObject::invokeMethod(this, [this, name, key, failure, gone, source]() {
+            m_pendingRomUninstalls.remove(key);
+            m_installSizes.remove(key);
+            if (!failure.empty())
+                emit uninstallBlocked(name, QString::fromStdString(failure),
+                                      QString::fromStdString(source));
+            // Re-scan so the removed game disappears from the grid.
+            if (gone)
+                loadGames();
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+void VortexBridge::uninstallGame(QString name, QString installDir) {
+    const int index = uninstallIndex(name, installDir);
+    if (index < 0) {
+        vlog::item("Uninstall", name.toStdString(), vlog::Status::Skipped,
+                   "no one game matches that name and folder");
+        emit uninstallBlocked(name, QStringLiteral("it could not be told which game is meant -- "
+                                                   "uninstall it from the Library"), QString());
+        return;
+    }
+    // A copy: a rescan started below replaces the list it is in.
+    const BridgeGame bg = m_internalGames[index];
+    if (is_emulated_source(bg.source)) {
+        uninstallRom(bg);
+        return;
+    }
+    if (bg.source == "Epic") {
+        uninstallEpicGame(bg);
+        return;
+    }
+    // The Riot Client removes its own games, after its own prompt.
+    // Deleting the folder under it would leave Riot -- and so this
+    // scan -- still listing the game.
+    RiotGame riot;
+    if (bg.source != "Steam" && read_riot_install(bg.installDir, riot)) {
+        if (uninstall_riot_game(riot))
+            watchRiotUninstall(riot.installDir);
+        return;
+    }
+    const int steamAppId = bg.source == "Steam"
+                               ? bg.appid
+                               : get_steam_appid_for_install_dir(bg.installDir);
+    if (steamAppId > 0) {
+        // Steam does the removal itself, after its own prompt, so a
+        // re-scan now would still find the game. Wait for it instead.
+        if (uninstall_steam_game_by_appid(steamAppId))
+            watchSteamUninstall(steamAppId);
+        return;
+    }
+    std::error_code ec;
+    fs::remove_all(bg.installDir, ec);
+    // Re-scan so the removed game disappears from the grid.
+    loadGames();
+}
+
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// watchRiotUninstall â€” re-scan once the Riot Client has removed the game.
 //
 // The same shape as watchSteamUninstall below: the client's uninstall returns
 // before the player has confirmed anything, so the folder is polled until it
 // goes, and the poll gives up after a while in case they cancelled.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::watchRiotUninstall(const fs::path &installDir,
                                       const std::string &store) {
     const QString key = QString::fromStdString(installDir.string()).toLower();
@@ -7015,15 +11833,15 @@ void VortexBridge::watchRiotUninstall(const fs::path &installDir,
     timer->start();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// watchSteamUninstall — re-scan once Steam has actually removed the game.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// watchSteamUninstall â€” re-scan once Steam has actually removed the game.
 //
 // steam://uninstall returns as soon as Steam's confirm dialog is up; the
 // manifest only goes after the player confirms there. Polled rather than
 // watched with QFileSystemWatcher because the game can sit in any of Steam's
 // libraries. The poll gives up after a while so a dialog the player cancelled
 // does not keep a timer alive for the rest of the session.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::watchSteamUninstall(int appid) {
     if (m_pendingSteamUninstalls.contains(appid))
         return;
@@ -7062,7 +11880,7 @@ bool VortexBridge::reduceMotion() const
     return false;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Steam installs: the launcher's drive picker, and the sweep on the card.
 //
 // installSteamGameTo() hands the chosen library to the running Steam client
@@ -7075,7 +11893,7 @@ bool VortexBridge::reduceMotion() const
 //
 // Every step goes to vortex.log under [SteamInstall]: the route and why,
 // Steam's answer, first bytes, every 10%, and how it ended.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QString VortexBridge::ownedSteamName(int appid) const {
     for (const QVariant &entry : m_ownedSteamAll) {
         const QVariantMap owned = entry.toMap();
@@ -7436,8 +12254,8 @@ void VortexBridge::finishSteamInstall(int appid, const QString &outcome, bool re
     });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Owned Steam games that are not installed — the Library's NOT INSTALLED toggle.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Owned Steam games that are not installed â€” the Library's NOT INSTALLED toggle.
 //
 // The list comes from Player.GetOwnedGames (and the family's from
 // FamilyGroups), which SteamLogin.qml asks through the store's own API proxy
@@ -7450,7 +12268,7 @@ void VortexBridge::finishSteamInstall(int appid, const QString &outcome, bool re
 // account the Steam client is on (steam_current_steamid(), polled), so
 // switching accounts in Steam switches the list and switching back needs no
 // new sign-in.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 namespace {
 QString steamKey(unsigned long long id) { return QString::number(id); }
 }
@@ -7573,7 +12391,7 @@ void VortexBridge::applySteamAccount(unsigned long long id) {
     rebuildOwnedSteamGames();
     emit familyChanged();
     emit steamAccountChanged();
-    requestOwnedSteamRefresh(true);
+    requestOwnedSteamRefresh(true, QStringLiteral("Steam account switched"));
 }
 
 QString VortexBridge::steamOwnedStatus() const {
@@ -7687,13 +12505,13 @@ void VortexBridge::rebuildOwnedSteamGames() {
     pumpOwnedArtLookups();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Covers for owned games Steam's CDN has no library_600x900.jpg for.
 //
 // Driven by the card itself: QML reports a cover that failed to load, and the
 // game moves one step down the chain. Asking up front would be a HEAD per owned
 // game on every rebuild -- hundreds, for the handful that need it.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fs::path VortexBridge::ownedArtCachePath() const {
     return m_baseDir / "owned_steam_art.json";
 }
@@ -7902,31 +12720,142 @@ void VortexBridge::setOwnedSteamCover(int appId, const QString &url, bool defini
 // A session marked ended is still asked, at the same pace: it may only have
 // been offline or between cookies, and nothing else would ever notice it is
 // back.
-void VortexBridge::requestOwnedSteamRefresh(bool force) {
+void VortexBridge::requestOwnedSteamRefresh(bool force, const QString &trigger) {
+    const std::string why = "[" + trigger.toStdString() + "] ";
     const QJsonObject session = activeSteamSession();
     if (session.isEmpty()) {
         // The sign-in from before per-account sessions may be this account's.
         if (!m_steamLegacyProfile.isEmpty() && !m_steamLegacyAsked) {
             m_steamLegacyAsked = true;
+            vlog::line("SteamOwned", why + "no session for the client's account -- "
+                                     "checking the sign-in from before per-account sessions");
+            setSteamOwnedInFlight(true);
             emit steamTokenWanted(m_steamLegacyProfile);
+            return;
         }
+        vlog::line("SteamOwned", why + "skipped: not signed in to the Steam client's account");
+        return;
+    }
+    // A forced ask (an account switch, the button) still goes: SteamLogin.qml
+    // queues it behind the running read.
+    if (m_steamOwnedInFlight && !force) {
+        vlog::line("SteamOwned", why + "skipped: a read is already running (" +
+                                 std::to_string(m_steamOwnedRequestClock.elapsed() / 1000) + " s)");
         return;
     }
     constexpr qint64 kMinIntervalMs = 10 * 60 * 1000;
     const bool ended = session.value("state").toString() != QLatin1String("ok");
     if (!force) {
         if (ended) {
-            if (m_steamAskClock.isValid() && m_steamAskClock.elapsed() < kMinIntervalMs)
+            if (m_steamAskClock.isValid() && m_steamAskClock.elapsed() < kMinIntervalMs) {
+                vlog::line("SteamOwned", why + "skipped: session ended, last checked " +
+                                         std::to_string(m_steamAskClock.elapsed() / 60000) +
+                                         " min ago (every 10 min at most)");
                 return;
+            }
         } else {
-            if (!m_showUninstalled)
+            if (!m_showUninstalled) {
+                vlog::line("SteamOwned", why + "skipped: NOT INSTALLED is off");
                 return;
-            if (m_ownedFetchClock.isValid() && m_ownedFetchClock.elapsed() < kMinIntervalMs)
+            }
+            if (m_ownedFetchClock.isValid() && m_ownedFetchClock.elapsed() < kMinIntervalMs) {
+                vlog::line("SteamOwned", why + "skipped: last fetch was " +
+                                         std::to_string(m_ownedFetchClock.elapsed() / 60000) +
+                                         " min ago (every 10 min at most)");
                 return;
+            }
         }
     }
     m_steamAskClock.start();
+    m_steamOwnedTrigger = trigger;
+    vlog::line("SteamOwned", why + (ended ? "session had ended -- checking whether it is back"
+                                          : "asking Steam's store proxy for the owned and family lists")
+                             + (force ? " (forced)" : ""));
+    setSteamOwnedInFlight(true);
     emit steamTokenWanted(session.value("profile").toString());
+}
+
+// ── Owned-list refreshes beyond the scan ──────────────────────────────────
+// Startup, timer, window focus and the refresh button all come through here.
+// A store is asked only with a live sign-in: no sign-in popup, no read of an
+// ended Steam session, and the reason is logged when one is skipped.
+
+bool VortexBridge::steamOwnedSignedIn(QString *why) const {
+    if (m_steamActiveId == 0) {
+        *why = QStringLiteral("the Steam client isn't signed in to an account");
+        return false;
+    }
+    const QJsonObject session = activeSteamSession();
+    if (session.isEmpty()) {
+        *why = QStringLiteral("not signed in to the Steam client's account here");
+        return false;
+    }
+    if (session.value("state").toString() != QLatin1String("ok")) {
+        *why = QStringLiteral("the Steam sign-in here has ended");
+        return false;
+    }
+    return true;
+}
+
+void VortexBridge::refreshOwnedStores(const QString &trigger, bool force, bool steam, bool epic) {
+    const std::string tag = "[" + trigger.toStdString() + "] ";
+    QString why;
+    if (steam) {
+        if (steamOwnedSignedIn(&why))
+            requestOwnedSteamRefresh(force, trigger);
+        else
+            vlog::line("SteamOwned", tag + "skipped: " + why.toStdString());
+    }
+    if (epic) {
+        if (epicOwnedSignedIn(&why))
+            requestOwnedEpicRefresh(force, trigger);
+        else
+            vlog::line("EpicOwned", tag + "skipped: " + why.toStdString());
+    }
+}
+
+void VortexBridge::refreshOwnedLibraries() {
+    vlog::line("Owned", "refresh button pressed");
+    refreshOwnedStores(QStringLiteral("refresh button"), true, true, true);
+}
+
+void VortexBridge::ownedStartupRefresh() {
+    // Epic's startup fetch is started from initEpic(), which needs no UI.
+    refreshOwnedStores(QStringLiteral("startup"), false, true, false);
+}
+
+void VortexBridge::steamOwnedReadFinished(QString outcome) {
+    if (!m_steamOwnedInFlight) {
+        // A read the sign-in popup started by itself.
+        vlog::line("SteamOwned", "read over: " + outcome.toStdString());
+        return;
+    }
+    setSteamOwnedInFlight(false, outcome);
+}
+
+void VortexBridge::setSteamOwnedInFlight(bool on, const QString &why) {
+    if (on) {
+        m_steamOwnedRequestClock.start();
+        if (m_steamOwnedTimeout) m_steamOwnedTimeout->start();
+    } else {
+        if (!m_steamOwnedInFlight)
+            return;
+        if (m_steamOwnedTimeout) m_steamOwnedTimeout->stop();
+        vlog::line("SteamOwned", "read over after " +
+                                 std::to_string(m_steamOwnedRequestClock.elapsed()) + " ms" +
+                                 (why.isEmpty() ? std::string() : ": " + why.toStdString()));
+    }
+    m_steamOwnedInFlight = on;
+    noteOwnedRefreshing();
+}
+
+void VortexBridge::noteOwnedRefreshing() {
+    const bool now = ownedRefreshing();
+    if (now == m_ownedRefreshingShown)
+        return;
+    m_ownedRefreshingShown = now;
+    vlog::line("Owned", now ? "refreshing: on" : "refreshing: off");
+    emit ownedRefreshingChanged();
 }
 
 void VortexBridge::setShowUninstalled(bool enabled) {
@@ -7936,8 +12865,8 @@ void VortexBridge::setShowUninstalled(bool enabled) {
     saveSettings();
     emit showUninstalledChanged();
     if (enabled) {
-        requestOwnedSteamRefresh(false);
-        requestOwnedEpicRefresh(false);
+        requestOwnedSteamRefresh(false, QStringLiteral("NOT INSTALLED turned on"));
+        requestOwnedEpicRefresh(false, QStringLiteral("NOT INSTALLED turned on"));
     }
 }
 
@@ -8060,6 +12989,56 @@ void VortexBridge::setSteamPageResult(QString steamId, QVariantMap data, QObject
     // one stays, and the status line says the owned list is stale.
     const QVariantMap owned = data.value("owned").toMap();
     if (owned.value("ok").toBool()) {
+        for (const QVariant &tool : owned.value("tools").toList())
+            vlog::item("SteamOwned", tool.toString().toStdString(), vlog::Status::Skipped,
+                       "a Steam tool, not a game");
+        const QVariantMap timing = owned.value("timing").toMap();
+        if (!timing.isEmpty()) {
+            std::string steps;
+            for (const char *step : { "GetOwnedGames", "library list", "StoreBrowse.GetItems", "all" })
+                if (timing.contains(QLatin1String(step)))
+                    steps += (steps.empty() ? "" : ", ") + std::string(step) + " at " +
+                             std::to_string(timing.value(QLatin1String(step)).toInt()) + " ms";
+            vlog::line("SteamOwned", "in-page timing: " + steps);
+        }
+        // The store's library list, for the free licenses GetOwnedGames leaves out.
+        const QVariantMap library = owned.value("library").toMap();
+        if (library.isEmpty()) {
+            vlog::line("SteamOwned", "library list: not read");
+        } else if (!library.value("ok").toBool()) {
+            vlog::line("SteamOwned", "library list: " + library.value("error").toString().toStdString() +
+                                     " -- only GetOwnedGames' answer is used");
+        } else {
+            std::string counts;
+            const QVariantMap byKind = library.value("counts").toMap();
+            for (auto it = byKind.constBegin(); it != byKind.constEnd(); ++it)
+                counts += (counts.empty() ? "" : ", ") + std::to_string(it.value().toInt()) + " " +
+                          it.key().toStdString();
+            const QVariantList added = library.value("added").toList();
+            vlog::line("SteamOwned", "library list: " + std::to_string(library.value("total").toInt()) +
+                                     " apps, " + std::to_string(library.value("checked").toInt()) +
+                                     " not in GetOwnedGames -> " + std::to_string(added.size()) +
+                                     " games added" + (counts.empty() ? "" : "; left out: " + counts));
+            for (const QVariant &name : added)
+                vlog::item("SteamOwned", name.toString().toStdString(), vlog::Status::Ok,
+                           "owned per the store's library list (GetOwnedGames left it out)");
+            const QVariantList unknown = library.value("unknown").toList();
+            if (!unknown.isEmpty()) {
+                std::string ids;
+                for (const QVariant &id : unknown)
+                    ids += (ids.empty() ? "" : " ") + std::to_string(id.toInt());
+                vlog::line("SteamOwned", "library list: no store data (delisted or hidden) for " +
+                                         std::to_string(unknown.size()) + " apps, left out: " + ids);
+            }
+            for (const QVariant &line : library.value("dropped").toList()) {
+                const QString text = line.toString();
+                const qsizetype cut = text.lastIndexOf(QStringLiteral(" -- "));
+                vlog::item("SteamOwned", (cut > 0 ? text.left(cut) : text).toStdString(),
+                           vlog::Status::Skipped,
+                           cut > 0 ? "library list: " + text.mid(cut + 4).toStdString() + ", not a game"
+                                   : std::string("library list: left out"));
+            }
+        }
         QVariantList list;
         for (const QVariant &entry : owned.value("games").toList()) {
             const QVariantMap game = entry.toMap();
@@ -8067,8 +13046,12 @@ void VortexBridge::setSteamPageResult(QString steamId, QVariantMap data, QObject
             const QString lower = name.toLower();
             if (game.value("appid").toInt() <= 0 || name.isEmpty()
                 || lower.contains("proton") || lower.contains("runtime")
-                || lower.contains("steamworks"))
+                || lower.contains("steamworks")) {
+                if (!name.isEmpty())
+                    vlog::item("SteamOwned", name.toStdString(), vlog::Status::Skipped,
+                               "a Steam tool, not a game");
                 continue;   // the tools fetch_steam_owned_games() always left out
+            }
             QVariantMap row;
             row["appid"]           = game.value("appid").toInt();
             row["name"]            = name;
@@ -8078,6 +13061,30 @@ void VortexBridge::setSteamPageResult(QString steamId, QVariantMap data, QObject
         }
         saveOwnedSteamCache(accountId, list);
         vlog::line("Steam", "Owned games: " + std::to_string(list.size()));
+
+        // What changed since the last list, by appid.
+        QHash<int, QString> before, after;
+        for (const QVariant &v : m_ownedSteamAll)
+            before.insert(v.toMap().value("appid").toInt(), v.toMap().value("name").toString());
+        for (const QVariant &v : list)
+            after.insert(v.toMap().value("appid").toInt(), v.toMap().value("name").toString());
+        int added = 0, removed = 0;
+        for (auto it = after.constBegin(); it != after.constEnd(); ++it)
+            if (!before.contains(it.key())) {
+                ++added;
+                vlog::item("SteamOwned", it.value().toStdString(), vlog::Status::Ok,
+                           "new in the owned list (appid " + std::to_string(it.key()) + ")");
+            }
+        for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+            if (!after.contains(it.key())) {
+                ++removed;
+                vlog::item("SteamOwned", it.value().toStdString(), vlog::Status::Skipped,
+                           "no longer in the owned list (appid " + std::to_string(it.key()) + ")");
+            }
+        vlog::line("SteamOwned", "[" + m_steamOwnedTrigger.toStdString() + "] " +
+                                 std::to_string(list.size()) + " owned games (" +
+                                 std::to_string(added) + " new, " + std::to_string(removed) +
+                                 " gone since the last list); cache written");
         m_ownedFetchError.clear();
         m_ownedFetchClock.start();
         m_ownedSteamAll = list;
@@ -8086,6 +13093,9 @@ void VortexBridge::setSteamPageResult(QString steamId, QVariantMap data, QObject
         if (m_ownedFetchError.isEmpty())
             m_ownedFetchError = QStringLiteral("Steam did not answer");
         vlog::line("Steam", "Owned games: " + m_ownedFetchError.toStdString());
+        vlog::line("SteamOwned", "[" + m_steamOwnedTrigger.toStdString() + "] fetch failed: " +
+                                 m_ownedFetchError.toStdString() + " -- keeping the cached list of " +
+                                 std::to_string(m_ownedSteamAll.size()));
     }
 
     const QVariantMap family = data.value("family").toMap();
@@ -8154,17 +13164,24 @@ void VortexBridge::logSteam(QString message) {
 // fromLocalFile, not a hand-built "file:///" string, so a '#' or '%' in the
 // path is escaped instead of being read as a fragment or an escape.
 bool VortexBridge::openInstallFolder(QString path) {
-    // A Switch game's ROM, shown selected in its folder.
-    if (!path.isEmpty() && QFileInfo(path).isFile())
-        return QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                       { QStringLiteral("/select,") + QDir::toNativeSeparators(path) });
+    // An emulated game's ROM, shown selected in its folder. Explorer wants the
+    // quotes around the path alone. As a normal argument QProcess puts them
+    // around "/select," too when the path has a space, and Explorer then opens
+    // Documents instead.
+    if (!path.isEmpty() && QFileInfo(path).isFile()) {
+        QProcess explorer;
+        explorer.setProgram(QStringLiteral("explorer.exe"));
+        explorer.setNativeArguments(QStringLiteral("/select,\"") + QDir::toNativeSeparators(path)
+                                    + QLatin1Char('"'));
+        return explorer.startDetached();
+    }
     if (path.isEmpty() || !QFileInfo(path).isDir())
         return false;
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// requestInstallSize — the details page's "on disk" figure.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// requestInstallSize â€” the details page's "on disk" figure.
 //
 // A walk of a 100 GB install touches tens of thousands of files and can take
 // seconds on a cold HDD, so it runs on its own thread like every other blocking
@@ -8172,7 +13189,7 @@ bool VortexBridge::openInstallFolder(QString path) {
 // default), so a folder linking back up the tree cannot loop, and nothing
 // outside the install is counted. Folders it may not read are skipped rather
 // than failing the whole walk.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 double VortexBridge::requestInstallSize(QString installDir) {
     installDir = installDir.trimmed();
     if (installDir.isEmpty())
@@ -8189,11 +13206,14 @@ double VortexBridge::requestInstallSize(QString installDir) {
         const fs::path root(installDir.toStdWString());
         std::error_code ec;
         qint64 total = -1;
-        // A Switch game's ROM.
+        // An emulated game's ROM: with its tracks when it is only the sheet
+        // that lists them (.cue, .gdi, .m3u).
         if (fs::is_regular_file(root, ec)) {
-            const auto size = fs::file_size(root, ec);
-            if (!ec)
-                total = static_cast<qint64>(size);
+            for (const fs::path &file : disc_files(root)) {
+                const auto size = fs::file_size(file, ec);
+                if (!ec)
+                    total = std::max<qint64>(total, 0) + static_cast<qint64>(size);
+            }
         } else if (fs::is_directory(root, ec)) {
             total = 0;
             fs::recursive_directory_iterator it(
@@ -8226,8 +13246,8 @@ double VortexBridge::requestInstallSize(QString installDir) {
     return cached;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setGameExecutable — overrule the scanner's pick of which .exe a local game
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setGameExecutable â€” overrule the scanner's pick of which .exe a local game
 // runs.
 //
 // exe_cache.txt is the scanner's own record and it is last-line-wins (see
@@ -8235,7 +13255,7 @@ double VortexBridge::requestInstallSize(QString installDir) {
 // choice to survive every later scan. The in-memory row is patched as well so
 // Play uses the new exe straight away, in place for the same scroll-position
 // reason as updatePreference().
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QString VortexBridge::setGameExecutable(QString installDir, QString exeUrl) {
     const QUrl url(exeUrl);
     const QString exe = url.isLocalFile() ? url.toLocalFile() : exeUrl;
@@ -8275,15 +13295,15 @@ QString VortexBridge::setGameExecutable(QString installDir, QString exeUrl) {
     return QString();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// renameGame — the user's title becomes the game's name from here on.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// renameGame â€” the user's title becomes the game's name from here on.
 //
 // Two halves. Synchronously: record the override, retitle the row in place and
 // carry the heart across, so the page and the grid show the new name at once.
 // Then, off the UI thread: resolve the new title against IGDB and fetch its
 // SteamGridDB art, which is the reason to rename at all -- and once that lands,
 // move the playtime if the new IGDB id changed the key it is filed under.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Moves a heart from one title to another; preferences.json is keyed by name.
 static void moveFavorite(const std::string &from, const std::string &to) {
@@ -8346,8 +13366,7 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
         resolveIgdb(resolved);
 
         ensure_steamgriddb_images(
-            std::vector<SgdbArtRequest>{ { resolved.name,
-                                           resolved.source == "Steam" ? resolved.appid : 0 } },
+            std::vector<SgdbArtRequest>{ artRequestOf(resolved) },
             imagesRoot.string());
         if (resolved.source == "Steam" && resolved.appid > 0)
             ensure_steam_hero_fallback({ { resolved.name, resolved.appid } },
@@ -8403,15 +13422,15 @@ bool VortexBridge::renameGame(QString installDir, QString newName) {
     return true;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// setPlaytime — hours the user played where Vortex could not see.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// setPlaytime â€” hours the user played where Vortex could not see.
 //
 // The figure lands in the stats file's baseline, never in playtime_sessions.log:
 // the log stays a record of sessions Vortex actually watched. The recommender
 // reads the baseline through installed_games.txt and turns it into synthetic
 // sessions in the database, so the edit shapes recommendations the same way
 // Steam's imported history does.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 bool VortexBridge::setPlaytime(QString installDir, int hours, int minutes) {
     // A scan writes stats rows (the Steam import) and a rename moves them to a
     // new key; an edit under either could land on the wrong row or be undone.
@@ -8462,13 +13481,13 @@ bool VortexBridge::setPlaytime(QString installDir, int hours, int minutes) {
     return true;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// removeFromLibrary — take a game out of the launcher, leave it on the disk.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// removeFromLibrary â€” take a game out of the launcher, leave it on the disk.
 //
 // The record is written first and the lists are corrected second, because the
 // record is what makes the removal survive the next scan; a list that is right
 // now and wrong after a restart would be the worse half to get.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::removeFromLibrary(QString name, QString installDir) {
     if (name.isEmpty() && installDir.isEmpty())
         return;
@@ -8532,13 +13551,13 @@ void VortexBridge::removeFromLibrary(QString name, QString installDir) {
     emit playedGamesChanged();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// restoreToLibrary — put one back.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// restoreToLibrary â€” put one back.
 //
 // A full rescan rather than a list rebuild: the game is not in m_internalGames
 // any more, and the disk is the only place its install directory, appid and
 // artwork can be read from again.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 void VortexBridge::restoreToLibrary(QString name) {
     if (name.isEmpty()) return;
 
@@ -8560,10 +13579,10 @@ void VortexBridge::restoreToLibrary(QString name) {
     loadGames();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// updatePreference — updates preferences.json via the engine, then does a
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// updatePreference â€” updates preferences.json via the engine, then does a
 // lightweight refresh so the favourite state updates immediately.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 double VortexBridge::updatePreference(QString name, double score) {
     double newStatus = toggle_game_preference(name.toStdString(), score);
     updateFavoriteSnapshot(name, newStatus > 0.0);
@@ -8593,8 +13612,8 @@ double VortexBridge::updatePreference(QString name, double score) {
     return newStatus;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// resetPreferences — clears the whole taste profile in one action.
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// resetPreferences â€” clears the whole taste profile in one action.
 //
 // preferences.json is the recommender's only favourite input
 // (analytics/recommend.py::load_favorites reads it directly rather than going
@@ -8602,9 +13621,9 @@ double VortexBridge::updatePreference(QString name, double score) {
 // snapshots go with it: they exist purely to render unowned favourites, and
 // with no favourites left there is nothing for them to render.
 //
-// Playtime, launch history and the wishlist are deliberately untouched — the
+// Playtime, launch history and the wishlist are deliberately untouched â€” the
 // button resets likes, not the library.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 int VortexBridge::resetPreferences() {
     const int cleared = clear_game_preferences();
 
@@ -8633,9 +13652,9 @@ void VortexBridge::refreshLocalDirectories() {
     emit localDirectoriesChanged();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Switch emulators -- the Settings > Emulators page.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 QVariantList VortexBridge::switchEmulators() const {
     QVariantList list;
     const SwitchEmulator *def = m_switch.emulator_for(std::string());
@@ -8667,6 +13686,50 @@ QVariantList VortexBridge::switchRomFolders() const {
     return list;
 }
 
+QVariantList VortexBridge::n3dsEmulators() const {
+    QVariantList list;
+    if (m_n3ds.emulator) {
+        const N3dsEmulator &e = *m_n3ds.emulator;
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(e.version);
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::n3dsRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : n3ds_rom_dirs(m_n3ds)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveN3dsSettings() {
+    if (!save_n3ds_settings(m_n3ds))
+        vlog::line("3DS", "could not save 3ds_emulator.txt");
+    emit n3dsEmulatorChanged();
+}
+
+void VortexBridge::removeN3dsEmulator() {
+    if (!m_n3ds.emulator)
+        return;
+    vlog::line("3DS", "emulator removed: " + m_n3ds.emulator->exe.u8string());
+    m_n3ds.emulator.reset();
+    saveN3dsSettings();
+}
+
 void VortexBridge::saveSwitchSettings() {
     if (!save_switch_settings(m_switch))
         vlog::line("Switch", "could not save switch_emulators.txt");
@@ -8686,7 +13749,35 @@ void VortexBridge::scanSwitchEmulators(QString folderUrl) {
     QThread *thread = QThread::create([this, folder]() {
         const fs::path root(folder.toStdWString());
         const std::vector<SwitchEmulator> found = scan_for_switch_emulators(root);
-        QMetaObject::invokeMethod(this, [this, found, folder]() {
+        const std::vector<N3dsEmulator> found3ds = scan_for_n3ds_emulators(root);
+        const std::vector<DsEmulator> foundDs = scan_for_ds_emulators(root);
+        const std::vector<Ps2Emulator> foundPs2 = scan_for_ps2_emulators(root);
+        const std::vector<Ps1Emulator> foundPs1 = scan_for_ps1_emulators(root);
+        const std::vector<N64Emulator> foundN64 = scan_for_n64_emulators(root);
+        const std::vector<NesEmulator> foundNes = scan_for_nes_emulators(root);
+        const std::vector<SnesEmulator> foundSnes = scan_for_snes_emulators(root);
+        const std::vector<A2600Emulator> foundA2600 = scan_for_a2600_emulators(root);
+        const std::vector<A5200Emulator> foundA5200 = scan_for_a5200_emulators(root);
+        const std::vector<A7800Emulator> foundA7800 = scan_for_a7800_emulators(root);
+        const std::vector<JaguarEmulator> foundJaguar = scan_for_jaguar_emulators(root);
+        const std::vector<GenesisEmulator> foundGenesis = scan_for_genesis_emulators(root);
+        const std::vector<SaturnEmulator> foundSaturn = scan_for_saturn_emulators(root);
+        const std::vector<DreamcastEmulator> foundDreamcast = scan_for_dreamcast_emulators(root);
+        const std::vector<CdiEmulator> foundCdi = scan_for_cdi_emulators(root);
+        const std::vector<GbEmulator> foundGb = scan_for_gb_emulators(root);
+        const std::vector<GcEmulator> foundGc = scan_for_gc_emulators(root);
+        const std::vector<WiiEmulator> foundWii = scan_for_wii_emulators(root);
+        const std::vector<XboxEmulator> foundXbox = scan_for_xbox_emulators(root);
+        const std::vector<Xbox360Emulator> foundX360 = scan_for_xbox360_emulators(root);
+        const std::vector<Ps3Emulator> foundPs3 = scan_for_ps3_emulators(root);
+        const std::vector<Ps4Emulator> foundPs4 = scan_for_ps4_emulators(root);
+        const std::vector<VitaEmulator> foundVita = scan_for_vita_emulators(root);
+        const std::vector<PspEmulator> foundPsp = scan_for_psp_emulators(root);
+        const std::vector<WiiUEmulator> foundWiiU = scan_for_wiiu_emulators(root);
+        QMetaObject::invokeMethod(this, [this, found, found3ds, foundDs, foundPs2, foundPs1,
+                                         foundN64, foundNes, foundSnes, foundA2600, foundA5200, foundA7800, foundJaguar, foundGenesis, foundSaturn, foundDreamcast, foundCdi, foundGb, foundGc, foundWii,
+                                         foundXbox, foundX360, foundPs3, foundPs4, foundPsp, foundVita, foundWiiU,
+                                         folder]() {
             m_switchScanning = false;
             QStringList names;
             for (const SwitchEmulator &e : found) {
@@ -8696,13 +13787,228 @@ void VortexBridge::scanSwitchEmulators(QString folderUrl) {
                                          e.exe.u8string());
             }
             saveSwitchSettings();
-            emit switchScanFinished(found.empty()
-                                        ? QStringLiteral("No Switch emulators found in ") +
+            for (const N3dsEmulator &e : found3ds) {
+                m_n3ds.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("3DS", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!found3ds.empty())
+                saveN3dsSettings();
+            for (const DsEmulator &e : foundDs) {
+                add_ds_emulator(m_ds, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("DS", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!foundDs.empty())
+                saveDsSettings();
+            for (const Ps2Emulator &e : foundPs2) {
+                add_ps2_emulator(m_ps2, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PS2", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundPs2.empty())
+                savePs2Settings();
+            for (const Ps1Emulator &e : foundPs1) {
+                add_ps1_emulator(m_ps1, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PS1", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundPs1.empty())
+                savePs1Settings();
+            for (const N64Emulator &e : foundN64) {
+                add_n64_emulator(m_n64, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("N64", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundN64.empty())
+                saveN64Settings();
+            for (const NesEmulator &e : foundNes) {
+                add_nes_emulator(m_nes, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("NES", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundNes.empty())
+                saveNesSettings();
+            for (const A2600Emulator &e : foundA2600) {
+                add_a2600_emulator(m_a2600, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Atari 2600", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundA2600.empty())
+                saveA2600Settings();
+            for (const A5200Emulator &e : foundA5200) {
+                add_a5200_emulator(m_a5200, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Atari 5200", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundA5200.empty())
+                saveA5200Settings();
+            for (const A7800Emulator &e : foundA7800) {
+                add_a7800_emulator(m_a7800, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Atari 7800", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundA7800.empty())
+                saveA7800Settings();
+            for (const JaguarEmulator &e : foundJaguar) {
+                add_jaguar_emulator(m_jaguar, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Atari Jaguar", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundJaguar.empty())
+                saveJaguarSettings();
+            add_genesis_emulators(m_genesis, foundGenesis);
+            for (const GenesisEmulator &e : foundGenesis) {
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Genesis", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundGenesis.empty())
+                saveGenesisSettings();
+            add_saturn_emulators(m_saturn, foundSaturn);
+            for (const SaturnEmulator &e : foundSaturn) {
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Saturn", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!foundSaturn.empty())
+                saveSaturnSettings();
+            add_dreamcast_emulators(m_dreamcast, foundDreamcast);
+            for (const DreamcastEmulator &e : foundDreamcast) {
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Dreamcast", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!foundDreamcast.empty())
+                saveDreamcastSettings();
+            add_cdi_emulators(m_cdi, foundCdi);
+            for (const CdiEmulator &e : foundCdi) {
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("CD-i", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!foundCdi.empty())
+                saveCdiSettings();
+            for (const SnesEmulator &e : foundSnes) {
+                add_snes_emulator(m_snes, e);
+                // Mesen is listed under the NES already.
+                if (e.kind != SnesKind::Mesen)
+                    names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("SNES", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                       e.exe.u8string());
+            }
+            if (!foundSnes.empty())
+                saveSnesSettings();
+            for (const GbEmulator &e : foundGb) {
+                add_gb_emulator(m_gb, e);
+                // Mesen and RetroArch are listed under other consoles already.
+                if (e.kind == GbKind::Mgba || e.kind == GbKind::SameBoy)
+                    names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Game Boy", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                           e.exe.u8string());
+            }
+            if (!foundGb.empty())
+                saveGbSettings();
+            for (const GcEmulator &e : foundGc) {
+                add_gc_emulator(m_gc, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("GameCube", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                           e.exe.u8string());
+            }
+            if (!foundGc.empty())
+                saveGcSettings();
+            // The same Dolphin, for Wii games: already named above.
+            for (const WiiEmulator &e : foundWii) {
+                add_wii_emulator(m_wii, e);
+                vlog::line("Wii", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundWii.empty())
+                saveWiiSettings();
+            for (const XboxEmulator &e : foundXbox) {
+                m_xbox.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Xbox", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                       e.exe.u8string());
+            }
+            if (!foundXbox.empty())
+                saveXboxSettings();
+            for (const Xbox360Emulator &e : foundX360) {
+                m_x360.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version) +
+                                                (e.manager.empty() ? "" : " (Xenia Manager)"));
+                vlog::line("Xbox 360", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                           e.exe.u8string() +
+                                           (e.manager.empty() ? std::string()
+                                                              : ", via " + e.manager.u8string()));
+            }
+            if (!foundX360.empty())
+                saveXbox360Settings();
+            for (const Ps3Emulator &e : foundPs3) {
+                m_ps3.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PS3", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundPs3.empty())
+                savePs3Settings();
+            for (const Ps4Emulator &e : foundPs4) {
+                m_ps4.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PS4", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundPs4.empty())
+                savePs4Settings();
+            for (const PspEmulator &e : foundPsp) {
+                add_psp_emulator(m_psp, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PSP", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!foundPsp.empty())
+                savePspSettings();
+            for (const VitaEmulator &e : foundVita) {
+                m_vita.emulator = e;
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("PS Vita", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                          e.exe.u8string());
+            }
+            if (!foundVita.empty())
+                saveVitaSettings();
+            for (const WiiUEmulator &e : foundWiiU) {
+                add_wiiu_emulator(m_wiiu, e);
+                names << QString::fromStdString(e.brand + (e.version.empty() ? "" : " " + e.version));
+                vlog::line("Wii U", "emulator found: " + e.brand + " " + e.version + " -- " +
+                                        e.exe.u8string());
+            }
+            if (!foundWiiU.empty())
+                saveWiiUSettings();
+            const bool any = !found.empty() || !found3ds.empty() || !foundDs.empty() ||
+                             !foundPs2.empty() || !foundPs1.empty() || !foundN64.empty() ||
+                             !foundNes.empty() || !foundSnes.empty() || !foundA2600.empty() || !foundA5200.empty() || !foundA7800.empty() || !foundJaguar.empty() || !foundGenesis.empty() || !foundSaturn.empty() || !foundDreamcast.empty() || !foundCdi.empty() ||
+                             !foundGb.empty() ||
+                             !foundGc.empty() ||
+                             !foundXbox.empty() || !foundX360.empty() || !foundPs3.empty() ||
+                             !foundPs4.empty() ||
+                             !foundPsp.empty() || !foundVita.empty() || !foundWiiU.empty();
+            emit switchScanFinished(!any
+                                        ? QStringLiteral("No emulators found in ") +
                                               QDir::toNativeSeparators(folder) + "."
                                         : QStringLiteral("Found ") + names.join(", ") +
-                                              " — rescanning library…");
+                                              QString::fromUtf8(" \u2014 rescanning library\u2026"));
             // A portable emulator's config lists its own game folders.
-            if (!found.empty())
+            if (any)
                 loadGames();
         }, Qt::QueuedConnection);
     });
@@ -8713,10 +14019,257 @@ void VortexBridge::scanSwitchEmulators(QString folderUrl) {
 QString VortexBridge::addSwitchEmulator(QString exeUrl) {
     const QUrl url(exeUrl);
     const QString exe = url.isLocalFile() ? url.toLocalFile() : exeUrl;
+    N3dsEmulator azahar;
+    if (!exe.isEmpty() && identify_n3ds_emulator(fs::path(exe.toStdWString()), azahar)) {
+        m_n3ds.emulator = azahar;
+        vlog::line("3DS", "emulator added: " + azahar.brand + " " + azahar.version + " -- " +
+                              azahar.exe.u8string());
+        saveN3dsSettings();
+        loadGames();
+        return QString();
+    }
+    XboxEmulator xemu;
+    if (!exe.isEmpty() && identify_xbox_emulator(fs::path(exe.toStdWString()), xemu)) {
+        m_xbox.emulator = xemu;
+        vlog::line("Xbox", "emulator added: " + xemu.brand + " " + xemu.version + " -- " +
+                               xemu.exe.u8string());
+        saveXboxSettings();
+        loadGames();
+        return QString();
+    }
+    Xbox360Emulator xenia;
+    if (!exe.isEmpty() && identify_xbox360_emulator(fs::path(exe.toStdWString()), xenia)) {
+        m_x360.emulator = xenia;
+        vlog::line("Xbox 360", "emulator added: " + xenia.brand + " " + xenia.version + " -- " +
+                                   xenia.exe.u8string() +
+                                   (xenia.manager.empty() ? std::string()
+                                                          : ", via " + xenia.manager.u8string()));
+        saveXbox360Settings();
+        loadGames();
+        return QString();
+    }
+    Ps3Emulator rpcs3;
+    if (!exe.isEmpty() && identify_ps3_emulator(fs::path(exe.toStdWString()), rpcs3)) {
+        m_ps3.emulator = rpcs3;
+        vlog::line("PS3", "emulator added: " + rpcs3.brand + " " + rpcs3.version + " -- " +
+                              rpcs3.exe.u8string());
+        savePs3Settings();
+        loadGames();
+        return QString();
+    }
+    Ps4Emulator shadps4;
+    if (!exe.isEmpty() && identify_ps4_emulator(fs::path(exe.toStdWString()), shadps4)) {
+        m_ps4.emulator = shadps4;
+        vlog::line("PS4", "emulator added: " + shadps4.brand + " " + shadps4.version + " -- " +
+                              shadps4.exe.u8string());
+        savePs4Settings();
+        loadGames();
+        return QString();
+    }
+    VitaEmulator vita3k;
+    if (!exe.isEmpty() && identify_vita_emulator(fs::path(exe.toStdWString()), vita3k)) {
+        m_vita.emulator = vita3k;
+        vlog::line("PS Vita", "emulator added: " + vita3k.brand + " " + vita3k.version + " -- " +
+                                  vita3k.exe.u8string());
+        saveVitaSettings();
+        loadGames();
+        return QString();
+    }
+    if (!exe.isEmpty()) {
+        const fs::path path(exe.toStdWString());
+        // One RetroArch can be a DS, PS1, PS2, PSP, N64, NES, SNES, Game Boy
+        // and GameCube emulator at once, and one Mesen an NES, SNES and Game
+        // Boy emulator.
+        const std::vector<DsEmulator> ds = identify_ds_emulators(path);
+        const std::vector<Ps2Emulator> ps2 = identify_ps2_emulators(path);
+        const std::vector<Ps1Emulator> ps1 = identify_ps1_emulators(path);
+        const std::vector<N64Emulator> n64 = identify_n64_emulators(path);
+        const std::vector<NesEmulator> nes = identify_nes_emulators(path);
+        const std::vector<SnesEmulator> snes = identify_snes_emulators(path);
+        const std::vector<A2600Emulator> a2600 = identify_a2600_emulators(path);
+        const std::vector<A5200Emulator> a5200 = identify_a5200_emulators(path);
+        const std::vector<A7800Emulator> a7800 = identify_a7800_emulators(path);
+        const std::vector<JaguarEmulator> jaguar = identify_jaguar_emulators(path);
+        const std::vector<GenesisEmulator> genesis = identify_genesis_emulators(path);
+        const std::vector<SaturnEmulator> saturn = identify_saturn_emulators(path);
+        const std::vector<DreamcastEmulator> dreamcast = identify_dreamcast_emulators(path);
+        const std::vector<CdiEmulator> cdi = identify_cdi_emulators(path);
+        const std::vector<GbEmulator> gb = identify_gb_emulators(path);
+        const std::vector<GcEmulator> gc = identify_gc_emulators(path);
+        const std::vector<WiiEmulator> wii = identify_wii_emulators(path);
+        const std::vector<WiiUEmulator> wiiu = identify_wiiu_emulators(path);
+        const std::vector<PspEmulator> psp = identify_psp_emulators(path);
+        if (ds.empty() && ps2.empty() && ps1.empty() && n64.empty() && nes.empty() &&
+            snes.empty() && a2600.empty() && a5200.empty() && a7800.empty() && jaguar.empty() && genesis.empty() && saturn.empty() && dreamcast.empty() && cdi.empty() && gb.empty() && gc.empty() && psp.empty() &&
+            is_retroarch_exe(path))
+            return QStringLiteral("This RetroArch has no DS, PS1, PS2, PSP, N64, NES, SNES, Atari 2600, Atari 5200, Atari 7800, Atari Jaguar, Genesis, Saturn, Dreamcast, Philips CD-i, Game Boy or GameCube core. Install "
+                                  "melonDS DS, melonDS or DeSmuME (DS), Beetle PSX HW, Beetle PSX, "
+                                  "SwanStation or PCSX ReARMed (PS1), LRPS2 (PS2), PPSSPP (PSP), "
+                                  "Mupen64Plus-Next or ParaLLEl N64 (N64), or Mesen, Nestopia, "
+                                  "FCEUmm or QuickNES (NES), or Snes9x, bsnes, bsnes-hd beta "
+                                  "or Mesen-S (SNES), or Stella (Atari 2600), or a5200 (Atari 5200), or ProSystem (Atari 7800), or Virtual Jaguar (Atari Jaguar), or Genesis Plus GX, PicoDrive or BlastEm (Genesis), or Beetle Saturn, YabaSanshiro, Yabause or Kronos (Saturn), or Flycast (Dreamcast), or SAME CDi or CDi 2015 (Philips CD-i), or mGBA or SameBoy (Game Boy, GBA), "
+                                  "or Dolphin (GameCube) from its "
+                                  "Online Updater, then add it again.");
+        if (!ds.empty() || !ps2.empty() || !ps1.empty() || !n64.empty() || !nes.empty() ||
+            !snes.empty() || !a2600.empty() || !a5200.empty() || !a7800.empty() || !jaguar.empty() || !genesis.empty() || !saturn.empty() || !dreamcast.empty() || !cdi.empty() || !gb.empty() || !gc.empty() || !wii.empty() || !wiiu.empty() ||
+            !psp.empty()) {
+            for (const DsEmulator &e : ds) {
+                add_ds_emulator(m_ds, e);
+                vlog::line("DS", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            for (const Ps2Emulator &e : ps2) {
+                add_ps2_emulator(m_ps2, e);
+                vlog::line("PS2", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!ds.empty())
+                saveDsSettings();
+            for (const Ps1Emulator &e : ps1) {
+                add_ps1_emulator(m_ps1, e);
+                vlog::line("PS1", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!ps2.empty())
+                savePs2Settings();
+            if (!ps1.empty())
+                savePs1Settings();
+            for (const N64Emulator &e : n64) {
+                add_n64_emulator(m_n64, e);
+                vlog::line("N64", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!n64.empty())
+                saveN64Settings();
+            for (const NesEmulator &e : nes) {
+                add_nes_emulator(m_nes, e);
+                vlog::line("NES", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!nes.empty())
+                saveNesSettings();
+            for (const A2600Emulator &e : a2600) {
+                add_a2600_emulator(m_a2600, e);
+                vlog::line("Atari 2600", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!a2600.empty())
+                saveA2600Settings();
+            for (const A5200Emulator &e : a5200) {
+                add_a5200_emulator(m_a5200, e);
+                vlog::line("Atari 5200", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!a5200.empty())
+                saveA5200Settings();
+            for (const A7800Emulator &e : a7800) {
+                add_a7800_emulator(m_a7800, e);
+                vlog::line("Atari 7800", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!a7800.empty())
+                saveA7800Settings();
+            for (const JaguarEmulator &e : jaguar) {
+                add_jaguar_emulator(m_jaguar, e);
+                vlog::line("Atari Jaguar", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!jaguar.empty())
+                saveJaguarSettings();
+            add_genesis_emulators(m_genesis, genesis);
+            for (const GenesisEmulator &e : genesis) {
+                vlog::line("Genesis", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!genesis.empty())
+                saveGenesisSettings();
+            add_saturn_emulators(m_saturn, saturn);
+            for (const SaturnEmulator &e : saturn) {
+                vlog::line("Saturn", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!saturn.empty())
+                saveSaturnSettings();
+            add_dreamcast_emulators(m_dreamcast, dreamcast);
+            for (const DreamcastEmulator &e : dreamcast) {
+                vlog::line("Dreamcast", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!dreamcast.empty())
+                saveDreamcastSettings();
+            add_cdi_emulators(m_cdi, cdi);
+            for (const CdiEmulator &e : cdi) {
+                vlog::line("CD-i", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                     e.exe.u8string());
+            }
+            if (!cdi.empty())
+                saveCdiSettings();
+            for (const SnesEmulator &e : snes) {
+                add_snes_emulator(m_snes, e);
+                vlog::line("SNES", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                       e.exe.u8string());
+            }
+            if (!snes.empty())
+                saveSnesSettings();
+            for (const GbEmulator &e : gb) {
+                add_gb_emulator(m_gb, e);
+                vlog::line("Game Boy", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                           e.exe.u8string());
+            }
+            if (!gb.empty())
+                saveGbSettings();
+            for (const GcEmulator &e : gc) {
+                add_gc_emulator(m_gc, e);
+                vlog::line("GameCube", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                           e.exe.u8string());
+            }
+            if (!gc.empty())
+                saveGcSettings();
+            for (const WiiEmulator &e : wii) {
+                add_wii_emulator(m_wii, e);
+                vlog::line("Wii", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!wii.empty())
+                saveWiiSettings();
+            for (const WiiUEmulator &e : wiiu) {
+                add_wiiu_emulator(m_wiiu, e);
+                vlog::line("Wii U", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                        e.exe.u8string());
+            }
+            if (!wiiu.empty())
+                saveWiiUSettings();
+            for (const PspEmulator &e : psp) {
+                add_psp_emulator(m_psp, e);
+                vlog::line("PSP", "emulator added: " + e.brand + " " + e.version + " -- " +
+                                      e.exe.u8string());
+            }
+            if (!psp.empty())
+                savePspSettings();
+            loadGames();
+            return QString();
+        }
+    }
     SwitchEmulator e;
     if (exe.isEmpty() || !identify_switch_emulator(fs::path(exe.toStdWString()), e))
-        return QStringLiteral("Not a Switch emulator Vortex knows: pick eden.exe, yuzu.exe, "
-                              "suyu.exe, sudachi.exe, citron.exe or Ryujinx.exe.");
+        return QStringLiteral("Not an emulator Vortex knows: pick eden.exe, yuzu.exe, "
+                              "suyu.exe, sudachi.exe, citron.exe or Ryujinx.exe for Switch, "
+                              "azahar.exe for 3DS, melonDS.exe, DeSmuME or retroarch.exe "
+                              "for DS, duckstation-qt.exe or retroarch.exe for PS1, "
+                              "pcsx2-qt.exe or retroarch.exe for PS2, gopher64 or "
+                              "retroarch.exe for N64, Mesen.exe or retroarch.exe "
+                              "for NES, snes9x.exe, bsnes.exe, Mesen.exe or "
+                              "retroarch.exe for SNES, Stella.exe or retroarch.exe for Atari 2600, "
+                              "Altirra64.exe or retroarch.exe for Atari 5200, "
+                              "a7800.exe or retroarch.exe for Atari 7800, BigPEmu.exe or retroarch.exe for Atari Jaguar, blastem.exe, ares.exe, "
+                              "Fusion.exe or retroarch.exe for Genesis, 32X and Sega CD, ymir-sdl3.exe, "
+                              "yabasanshiro.exe, mednafen.exe or retroarch.exe for Saturn, flycast.exe or retroarch.exe for Dreamcast, opencdi.exe or retroarch.exe for Philips CD-i, mGBA.exe, sameboy.exe, Mesen.exe or "
+                              "retroarch.exe for Game Boy and GBA, Dolphin.exe or retroarch.exe "
+                              "for GameCube, Dolphin.exe for Wii, Cemu.exe for Wii U, xemu.exe for Xbox, XeniaManager.exe, "
+                              "xenia_canary.exe or xenia.exe for Xbox 360, rpcs3.exe "
+                              "for PS3, shadPS4QtLauncher.exe or shadPS4.exe for PS4, "
+                              "PPSSPPWindows64.exe or retroarch.exe for PSP, "
+                              "or Vita3K.exe for PS Vita.");
     add_switch_emulator(m_switch, e);
     vlog::line("Switch", "emulator added: " + e.brand + " " + e.version + " -- " + e.exe.u8string());
     saveSwitchSettings();
@@ -8772,6 +14325,2503 @@ QString VortexBridge::gameSwitchEmulator(QString installDir) const {
         return QString();
     const auto it = m_switch.perGame.find(switch_game_key(bg->switchTitleId, bg->gamePath));
     return it == m_switch.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DS emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::dsEmulators() const {
+    QVariantList list;
+    const DsEmulator *def = m_ds.emulator_for(std::string());
+    for (const DsEmulator &e : m_ds.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == DsKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::dsRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : ds_rom_dirs(m_ds)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveDsSettings() {
+    if (!save_ds_settings(m_ds))
+        vlog::line("DS", "could not save ds_emulators.txt");
+    emit dsEmulatorsChanged();
+}
+
+void VortexBridge::removeDsEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_ds.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const DsEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_ds.perGame.begin(); it != m_ds.perGame.end();)
+        it = it->second == key ? m_ds.perGame.erase(it) : std::next(it);
+    if (m_ds.defaultId == key)
+        m_ds.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("DS", "emulator removed: " + key);
+    saveDsSettings();
+}
+
+void VortexBridge::setDefaultDsEmulator(QString id) {
+    if (!m_ds.find(id.toStdString()))
+        return;
+    m_ds.defaultId = id.toStdString();
+    saveDsSettings();
+}
+
+void VortexBridge::setGameDsEmulator(QString installDir, QString id) {
+    const std::string key = ds_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_ds.find(id.toStdString()))
+        m_ds.perGame.erase(key);
+    else
+        m_ds.perGame[key] = id.toStdString();
+    saveDsSettings();
+}
+
+QString VortexBridge::gameDsEmulator(QString installDir) const {
+    const auto it = m_ds.perGame.find(ds_game_key(fs::path(installDir.toStdWString())));
+    return it == m_ds.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addDsRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_ds.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_ds.romFolders.push_back(dir);
+    vlog::line("DS", "ROM folder added: " + dir.u8string());
+    saveDsSettings();
+    loadGames();
+}
+
+void VortexBridge::removeDsRomFolder(QString folder) {
+    auto &dirs = m_ds.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("DS", "ROM folder removed: " + folder.toStdString());
+    saveDsSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PS2 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::ps2Emulators() const {
+    QVariantList list;
+    const Ps2Emulator *def = m_ps2.emulator_for(std::string());
+    for (const Ps2Emulator &e : m_ps2.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == Ps2Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::ps2RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : ps2_rom_dirs(m_ps2)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::savePs2Settings() {
+    if (!save_ps2_settings(m_ps2))
+        vlog::line("PS2", "could not save ps2_emulators.txt");
+    emit ps2EmulatorsChanged();
+}
+
+void VortexBridge::removePs2Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_ps2.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const Ps2Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_ps2.perGame.begin(); it != m_ps2.perGame.end();)
+        it = it->second == key ? m_ps2.perGame.erase(it) : std::next(it);
+    if (m_ps2.defaultId == key)
+        m_ps2.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("PS2", "emulator removed: " + key);
+    savePs2Settings();
+}
+
+void VortexBridge::setDefaultPs2Emulator(QString id) {
+    if (!m_ps2.find(id.toStdString()))
+        return;
+    m_ps2.defaultId = id.toStdString();
+    savePs2Settings();
+}
+
+void VortexBridge::setGamePs2Emulator(QString installDir, QString id) {
+    const std::string key = ps2_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_ps2.find(id.toStdString()))
+        m_ps2.perGame.erase(key);
+    else
+        m_ps2.perGame[key] = id.toStdString();
+    savePs2Settings();
+}
+
+QString VortexBridge::gamePs2Emulator(QString installDir) const {
+    const auto it = m_ps2.perGame.find(ps2_game_key(fs::path(installDir.toStdWString())));
+    return it == m_ps2.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addPs2RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_ps2.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_ps2.romFolders.push_back(dir);
+    vlog::line("PS2", "ROM folder added: " + dir.u8string());
+    savePs2Settings();
+    loadGames();
+}
+
+void VortexBridge::removePs2RomFolder(QString folder) {
+    auto &dirs = m_ps2.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("PS2", "ROM folder removed: " + folder.toStdString());
+    savePs2Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PS1 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::ps1Emulators() const {
+    QVariantList list;
+    const Ps1Emulator *def = m_ps1.emulator_for(std::string());
+    for (const Ps1Emulator &e : m_ps1.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == Ps1Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::ps1RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : ps1_rom_dirs(m_ps1)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::savePs1Settings() {
+    if (!save_ps1_settings(m_ps1))
+        vlog::line("PS1", "could not save ps1_emulators.txt");
+    emit ps1EmulatorsChanged();
+}
+
+void VortexBridge::removePs1Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_ps1.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const Ps1Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_ps1.perGame.begin(); it != m_ps1.perGame.end();)
+        it = it->second == key ? m_ps1.perGame.erase(it) : std::next(it);
+    if (m_ps1.defaultId == key)
+        m_ps1.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("PS1", "emulator removed: " + key);
+    savePs1Settings();
+}
+
+void VortexBridge::setDefaultPs1Emulator(QString id) {
+    if (!m_ps1.find(id.toStdString()))
+        return;
+    m_ps1.defaultId = id.toStdString();
+    savePs1Settings();
+}
+
+void VortexBridge::setGamePs1Emulator(QString installDir, QString id) {
+    const std::string key = ps1_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_ps1.find(id.toStdString()))
+        m_ps1.perGame.erase(key);
+    else
+        m_ps1.perGame[key] = id.toStdString();
+    savePs1Settings();
+}
+
+QString VortexBridge::gamePs1Emulator(QString installDir) const {
+    const auto it = m_ps1.perGame.find(ps1_game_key(fs::path(installDir.toStdWString())));
+    return it == m_ps1.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addPs1RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_ps1.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_ps1.romFolders.push_back(dir);
+    vlog::line("PS1", "ROM folder added: " + dir.u8string());
+    savePs1Settings();
+    loadGames();
+}
+
+void VortexBridge::removePs1RomFolder(QString folder) {
+    auto &dirs = m_ps1.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("PS1", "ROM folder removed: " + folder.toStdString());
+    savePs1Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PSP emulators and ROM folders -- the same page, as for PS1.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::pspEmulators() const {
+    QVariantList list;
+    const PspEmulator *def = m_psp.emulator_for(std::string());
+    for (const PspEmulator &e : m_psp.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == PspKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::pspRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : psp_rom_dirs(m_psp)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::savePspSettings() {
+    if (!save_psp_settings(m_psp))
+        vlog::line("PSP", "could not save psp_emulators.txt");
+    emit pspEmulatorsChanged();
+}
+
+void VortexBridge::removePspEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_psp.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const PspEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_psp.perGame.begin(); it != m_psp.perGame.end();)
+        it = it->second == key ? m_psp.perGame.erase(it) : std::next(it);
+    if (m_psp.defaultId == key)
+        m_psp.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("PSP", "emulator removed: " + key);
+    savePspSettings();
+}
+
+void VortexBridge::setDefaultPspEmulator(QString id) {
+    if (!m_psp.find(id.toStdString()))
+        return;
+    m_psp.defaultId = id.toStdString();
+    savePspSettings();
+}
+
+void VortexBridge::setGamePspEmulator(QString installDir, QString id) {
+    const std::string key = psp_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_psp.find(id.toStdString()))
+        m_psp.perGame.erase(key);
+    else
+        m_psp.perGame[key] = id.toStdString();
+    savePspSettings();
+}
+
+QString VortexBridge::gamePspEmulator(QString installDir) const {
+    const auto it = m_psp.perGame.find(psp_game_key(fs::path(installDir.toStdWString())));
+    return it == m_psp.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addPspRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_psp.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_psp.romFolders.push_back(dir);
+    vlog::line("PSP", "ROM folder added: " + dir.u8string());
+    savePspSettings();
+    loadGames();
+}
+
+void VortexBridge::removePspRomFolder(QString folder) {
+    auto &dirs = m_psp.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("PSP", "ROM folder removed: " + folder.toStdString());
+    savePspSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// N64 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::n64Emulators() const {
+    QVariantList list;
+    const N64Emulator *def = m_n64.emulator_for(std::string());
+    for (const N64Emulator &e : m_n64.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == N64Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::n64RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : n64_rom_dirs(m_n64)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveN64Settings() {
+    if (!save_n64_settings(m_n64))
+        vlog::line("N64", "could not save n64_emulators.txt");
+    emit n64EmulatorsChanged();
+}
+
+void VortexBridge::removeN64Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_n64.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const N64Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_n64.perGame.begin(); it != m_n64.perGame.end();)
+        it = it->second == key ? m_n64.perGame.erase(it) : std::next(it);
+    if (m_n64.defaultId == key)
+        m_n64.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("N64", "emulator removed: " + key);
+    saveN64Settings();
+}
+
+void VortexBridge::setDefaultN64Emulator(QString id) {
+    if (!m_n64.find(id.toStdString()))
+        return;
+    m_n64.defaultId = id.toStdString();
+    saveN64Settings();
+}
+
+void VortexBridge::setGameN64Emulator(QString installDir, QString id) {
+    const std::string key = n64_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_n64.find(id.toStdString()))
+        m_n64.perGame.erase(key);
+    else
+        m_n64.perGame[key] = id.toStdString();
+    saveN64Settings();
+}
+
+QString VortexBridge::gameN64Emulator(QString installDir) const {
+    const auto it = m_n64.perGame.find(n64_game_key(fs::path(installDir.toStdWString())));
+    return it == m_n64.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addN64RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_n64.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_n64.romFolders.push_back(dir);
+    vlog::line("N64", "ROM folder added: " + dir.u8string());
+    saveN64Settings();
+    loadGames();
+}
+
+void VortexBridge::removeN64RomFolder(QString folder) {
+    auto &dirs = m_n64.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("N64", "ROM folder removed: " + folder.toStdString());
+    saveN64Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NES emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::nesEmulators() const {
+    QVariantList list;
+    const NesEmulator *def = m_nes.emulator_for(std::string());
+    for (const NesEmulator &e : m_nes.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == NesKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::nesRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : nes_rom_dirs(m_nes)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveNesSettings() {
+    if (!save_nes_settings(m_nes))
+        vlog::line("NES", "could not save nes_emulators.txt");
+    emit nesEmulatorsChanged();
+}
+
+void VortexBridge::removeNesEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_nes.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const NesEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_nes.perGame.begin(); it != m_nes.perGame.end();)
+        it = it->second == key ? m_nes.perGame.erase(it) : std::next(it);
+    if (m_nes.defaultId == key)
+        m_nes.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("NES", "emulator removed: " + key);
+    saveNesSettings();
+}
+
+void VortexBridge::setDefaultNesEmulator(QString id) {
+    if (!m_nes.find(id.toStdString()))
+        return;
+    m_nes.defaultId = id.toStdString();
+    saveNesSettings();
+}
+
+void VortexBridge::setGameNesEmulator(QString installDir, QString id) {
+    const std::string key = nes_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_nes.find(id.toStdString()))
+        m_nes.perGame.erase(key);
+    else
+        m_nes.perGame[key] = id.toStdString();
+    saveNesSettings();
+}
+
+QString VortexBridge::gameNesEmulator(QString installDir) const {
+    const auto it = m_nes.perGame.find(nes_game_key(fs::path(installDir.toStdWString())));
+    return it == m_nes.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addNesRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_nes.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_nes.romFolders.push_back(dir);
+    vlog::line("NES", "ROM folder added: " + dir.u8string());
+    saveNesSettings();
+    loadGames();
+}
+
+void VortexBridge::removeNesRomFolder(QString folder) {
+    auto &dirs = m_nes.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("NES", "ROM folder removed: " + folder.toStdString());
+    saveNesSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atari 2600 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::a2600Emulators() const {
+    QVariantList list;
+    const A2600Emulator *def = m_a2600.emulator_for(std::string());
+    for (const A2600Emulator &e : m_a2600.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == A2600Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::a2600RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : a2600_rom_dirs(m_a2600)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveA2600Settings() {
+    if (!save_a2600_settings(m_a2600))
+        vlog::line("Atari 2600", "could not save atari2600_emulators.txt");
+    emit a2600EmulatorsChanged();
+}
+
+void VortexBridge::removeA2600Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_a2600.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const A2600Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_a2600.perGame.begin(); it != m_a2600.perGame.end();)
+        it = it->second == key ? m_a2600.perGame.erase(it) : std::next(it);
+    if (m_a2600.defaultId == key)
+        m_a2600.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Atari 2600", "emulator removed: " + key);
+    saveA2600Settings();
+}
+
+void VortexBridge::setDefaultA2600Emulator(QString id) {
+    if (!m_a2600.find(id.toStdString()))
+        return;
+    m_a2600.defaultId = id.toStdString();
+    saveA2600Settings();
+}
+
+void VortexBridge::setGameA2600Emulator(QString installDir, QString id) {
+    const std::string key = a2600_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_a2600.find(id.toStdString()))
+        m_a2600.perGame.erase(key);
+    else
+        m_a2600.perGame[key] = id.toStdString();
+    saveA2600Settings();
+}
+
+QString VortexBridge::gameA2600Emulator(QString installDir) const {
+    const auto it = m_a2600.perGame.find(a2600_game_key(fs::path(installDir.toStdWString())));
+    return it == m_a2600.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addA2600RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_a2600.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_a2600.romFolders.push_back(dir);
+    vlog::line("Atari 2600", "ROM folder added: " + dir.u8string());
+    saveA2600Settings();
+    loadGames();
+}
+
+void VortexBridge::removeA2600RomFolder(QString folder) {
+    auto &dirs = m_a2600.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Atari 2600", "ROM folder removed: " + folder.toStdString());
+    saveA2600Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atari 5200 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::a5200Emulators() const {
+    QVariantList list;
+    const A5200Emulator *def = m_a5200.emulator_for(std::string());
+    for (const A5200Emulator &e : m_a5200.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == A5200Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::a5200RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : a5200_rom_dirs(m_a5200)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveA5200Settings() {
+    if (!save_a5200_settings(m_a5200))
+        vlog::line("Atari 5200", "could not save atari5200_emulators.txt");
+    emit a5200EmulatorsChanged();
+}
+
+void VortexBridge::removeA5200Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_a5200.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const A5200Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_a5200.perGame.begin(); it != m_a5200.perGame.end();)
+        it = it->second == key ? m_a5200.perGame.erase(it) : std::next(it);
+    if (m_a5200.defaultId == key)
+        m_a5200.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Atari 5200", "emulator removed: " + key);
+    saveA5200Settings();
+}
+
+void VortexBridge::setDefaultA5200Emulator(QString id) {
+    if (!m_a5200.find(id.toStdString()))
+        return;
+    m_a5200.defaultId = id.toStdString();
+    saveA5200Settings();
+}
+
+void VortexBridge::setGameA5200Emulator(QString installDir, QString id) {
+    const std::string key = a5200_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_a5200.find(id.toStdString()))
+        m_a5200.perGame.erase(key);
+    else
+        m_a5200.perGame[key] = id.toStdString();
+    saveA5200Settings();
+}
+
+QString VortexBridge::gameA5200Emulator(QString installDir) const {
+    const auto it = m_a5200.perGame.find(a5200_game_key(fs::path(installDir.toStdWString())));
+    return it == m_a5200.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addA5200RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_a5200.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_a5200.romFolders.push_back(dir);
+    vlog::line("Atari 5200", "ROM folder added: " + dir.u8string());
+    saveA5200Settings();
+    loadGames();
+}
+
+void VortexBridge::removeA5200RomFolder(QString folder) {
+    auto &dirs = m_a5200.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Atari 5200", "ROM folder removed: " + folder.toStdString());
+    saveA5200Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atari 7800 emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::a7800Emulators() const {
+    QVariantList list;
+    const A7800Emulator *def = m_a7800.emulator_for(std::string());
+    for (const A7800Emulator &e : m_a7800.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == A7800Kind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::a7800RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : a7800_rom_dirs(m_a7800)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveA7800Settings() {
+    if (!save_a7800_settings(m_a7800))
+        vlog::line("Atari 7800", "could not save atari7800_emulators.txt");
+    emit a7800EmulatorsChanged();
+}
+
+void VortexBridge::removeA7800Emulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_a7800.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const A7800Emulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_a7800.perGame.begin(); it != m_a7800.perGame.end();)
+        it = it->second == key ? m_a7800.perGame.erase(it) : std::next(it);
+    if (m_a7800.defaultId == key)
+        m_a7800.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Atari 7800", "emulator removed: " + key);
+    saveA7800Settings();
+}
+
+void VortexBridge::setDefaultA7800Emulator(QString id) {
+    if (!m_a7800.find(id.toStdString()))
+        return;
+    m_a7800.defaultId = id.toStdString();
+    saveA7800Settings();
+}
+
+void VortexBridge::setGameA7800Emulator(QString installDir, QString id) {
+    const std::string key = a7800_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_a7800.find(id.toStdString()))
+        m_a7800.perGame.erase(key);
+    else
+        m_a7800.perGame[key] = id.toStdString();
+    saveA7800Settings();
+}
+
+QString VortexBridge::gameA7800Emulator(QString installDir) const {
+    const auto it = m_a7800.perGame.find(a7800_game_key(fs::path(installDir.toStdWString())));
+    return it == m_a7800.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addA7800RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_a7800.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_a7800.romFolders.push_back(dir);
+    vlog::line("Atari 7800", "ROM folder added: " + dir.u8string());
+    saveA7800Settings();
+    loadGames();
+}
+
+void VortexBridge::removeA7800RomFolder(QString folder) {
+    auto &dirs = m_a7800.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Atari 7800", "ROM folder removed: " + folder.toStdString());
+    saveA7800Settings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atari Jaguar emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::jaguarEmulators() const {
+    QVariantList list;
+    const JaguarEmulator *def = m_jaguar.emulator_for(std::string());
+    for (const JaguarEmulator &e : m_jaguar.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == JaguarKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::jaguarRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : jaguar_rom_dirs(m_jaguar)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveJaguarSettings() {
+    if (!save_jaguar_settings(m_jaguar))
+        vlog::line("Atari Jaguar", "could not save atarijaguar_emulators.txt");
+    emit jaguarEmulatorsChanged();
+}
+
+void VortexBridge::removeJaguarEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_jaguar.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const JaguarEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_jaguar.perGame.begin(); it != m_jaguar.perGame.end();)
+        it = it->second == key ? m_jaguar.perGame.erase(it) : std::next(it);
+    if (m_jaguar.defaultId == key)
+        m_jaguar.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Atari Jaguar", "emulator removed: " + key);
+    saveJaguarSettings();
+}
+
+void VortexBridge::setDefaultJaguarEmulator(QString id) {
+    if (!m_jaguar.find(id.toStdString()))
+        return;
+    m_jaguar.defaultId = id.toStdString();
+    saveJaguarSettings();
+}
+
+void VortexBridge::setGameJaguarEmulator(QString installDir, QString id) {
+    const std::string key = jaguar_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_jaguar.find(id.toStdString()))
+        m_jaguar.perGame.erase(key);
+    else
+        m_jaguar.perGame[key] = id.toStdString();
+    saveJaguarSettings();
+}
+
+QString VortexBridge::gameJaguarEmulator(QString installDir) const {
+    const auto it = m_jaguar.perGame.find(jaguar_game_key(fs::path(installDir.toStdWString())));
+    return it == m_jaguar.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addJaguarRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_jaguar.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_jaguar.romFolders.push_back(dir);
+    vlog::line("Atari Jaguar", "ROM folder added: " + dir.u8string());
+    saveJaguarSettings();
+    loadGames();
+}
+
+void VortexBridge::removeJaguarRomFolder(QString folder) {
+    auto &dirs = m_jaguar.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Atari Jaguar", "ROM folder removed: " + folder.toStdString());
+    saveJaguarSettings();
+    loadGames();
+}
+
+QStringList VortexBridge::jaguarEmulatorsFor(QString installDir) const {
+    QStringList ids;
+    const fs::path rom(installDir.toStdWString());
+    for (const JaguarEmulator &e : m_jaguar.emulators)
+        if (jaguar_opens(e, rom))
+            ids << QString::fromStdString(e.id);
+    return ids;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Genesis, 32X and Sega CD emulators and ROM folders -- the same page, with a
+// default per console.
+// ─────────────────────────────────────────────────────────────────────────────
+static QVariantMap genesisEmulatorRow(const GenesisEmulator &e, const GenesisSettings &settings) {
+    std::error_code ec;
+    QVariantMap row;
+    row["id"]        = QString::fromStdString(e.id);
+    row["brand"]     = QString::fromStdString(e.brand);
+    row["version"]   = QString::fromStdString(e.version);
+    row["exe"]       = QString::fromStdString(e.exe.u8string());
+    row["core"]      = QString::fromStdString(e.core.u8string());
+    // The consoles it plays, and of those the ones it is the default for.
+    QStringList plays, defaultFor;
+    for (const SegaConsole console : kSegaConsoles) {
+        if (!e.plays(console))
+            continue;
+        plays << QString::fromLatin1(sega_source(console));
+        const GenesisEmulator *def = settings.emulator_for(std::string(), console);
+        if (def && def->id == e.id)
+            defaultFor << plays.last();
+    }
+    row["plays"]      = plays;
+    row["defaultFor"] = defaultFor;
+    row["missing"]    = !fs::exists(e.exe, ec)
+                        || (e.kind == GenesisKind::RetroArch && !fs::exists(e.core, ec));
+    return row;
+}
+
+QVariantList VortexBridge::genesisEmulators() const {
+    QVariantList list;
+    for (const GenesisEmulator &e : m_genesis.emulators)
+        list.append(genesisEmulatorRow(e, m_genesis));
+    return list;
+}
+
+QVariantList VortexBridge::genesisEmulatorsFor(QString source) const {
+    QVariantList list;
+    for (const GenesisEmulator &e : m_genesis.emulators) {
+        if (!e.plays(sega_console_of(source.toStdString())))
+            continue;
+        QVariantMap row = genesisEmulatorRow(e, m_genesis);
+        row["isDefault"] = row["defaultFor"].toStringList().contains(source);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::genesisRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : genesis_rom_dirs(m_genesis)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveGenesisSettings() {
+    if (!save_genesis_settings(m_genesis))
+        vlog::line("Genesis", "could not save genesis_emulators.txt");
+    emit genesisEmulatorsChanged();
+}
+
+void VortexBridge::removeGenesisEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_genesis.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const GenesisEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_genesis.perGame.begin(); it != m_genesis.perGame.end();)
+        it = it->second == key ? m_genesis.perGame.erase(it) : std::next(it);
+    // A console whose default is gone falls to the best one left that plays it.
+    add_genesis_emulators(m_genesis, {});
+    vlog::line("Genesis", "emulator removed: " + key);
+    saveGenesisSettings();
+}
+
+void VortexBridge::setDefaultGenesisEmulator(QString id, QString source) {
+    const SegaConsole console = sega_console_of(source.toStdString());
+    const GenesisEmulator *e = m_genesis.find(id.toStdString());
+    if (!e || !e->plays(console))
+        return;
+    m_genesis.defaultIds[console] = e->id;
+    saveGenesisSettings();
+}
+
+void VortexBridge::setGameGenesisEmulator(QString installDir, QString id, QString source) {
+    const std::string key = genesis_game_key(fs::path(installDir.toStdWString()));
+    const GenesisEmulator *e = m_genesis.find(id.toStdString());
+    if (id.isEmpty() || !e || !e->plays(sega_console_of(source.toStdString())))
+        m_genesis.perGame.erase(key);
+    else
+        m_genesis.perGame[key] = e->id;
+    saveGenesisSettings();
+}
+
+QString VortexBridge::gameGenesisEmulator(QString installDir) const {
+    const auto it = m_genesis.perGame.find(genesis_game_key(fs::path(installDir.toStdWString())));
+    return it == m_genesis.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addGenesisRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_genesis.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_genesis.romFolders.push_back(dir);
+    vlog::line("Genesis", "ROM folder added: " + dir.u8string());
+    saveGenesisSettings();
+    loadGames();
+}
+
+void VortexBridge::removeGenesisRomFolder(QString folder) {
+    auto &dirs = m_genesis.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Genesis", "ROM folder removed: " + folder.toStdString());
+    saveGenesisSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Saturn emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::saturnEmulators() const {
+    QVariantList list;
+    const SaturnEmulator *def = m_saturn.emulator_for(std::string());
+    for (const SaturnEmulator &e : m_saturn.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == SaturnKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::saturnRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : saturn_rom_dirs(m_saturn)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveSaturnSettings() {
+    if (!save_saturn_settings(m_saturn))
+        vlog::line("Saturn", "could not save saturn_emulators.txt");
+    emit saturnEmulatorsChanged();
+}
+
+void VortexBridge::removeSaturnEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_saturn.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const SaturnEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_saturn.perGame.begin(); it != m_saturn.perGame.end();)
+        it = it->second == key ? m_saturn.perGame.erase(it) : std::next(it);
+    if (m_saturn.defaultId == key)
+        m_saturn.defaultId.clear();
+    // The best one left becomes the default.
+    add_saturn_emulators(m_saturn, {});
+    vlog::line("Saturn", "emulator removed: " + key);
+    saveSaturnSettings();
+}
+
+void VortexBridge::setDefaultSaturnEmulator(QString id) {
+    if (!m_saturn.find(id.toStdString()))
+        return;
+    m_saturn.defaultId = id.toStdString();
+    saveSaturnSettings();
+}
+
+void VortexBridge::setGameSaturnEmulator(QString installDir, QString id) {
+    const std::string key = saturn_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_saturn.find(id.toStdString()))
+        m_saturn.perGame.erase(key);
+    else
+        m_saturn.perGame[key] = id.toStdString();
+    saveSaturnSettings();
+}
+
+QString VortexBridge::gameSaturnEmulator(QString installDir) const {
+    const auto it = m_saturn.perGame.find(saturn_game_key(fs::path(installDir.toStdWString())));
+    return it == m_saturn.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addSaturnRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_saturn.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_saturn.romFolders.push_back(dir);
+    vlog::line("Saturn", "ROM folder added: " + dir.u8string());
+    saveSaturnSettings();
+    loadGames();
+}
+
+void VortexBridge::removeSaturnRomFolder(QString folder) {
+    auto &dirs = m_saturn.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Saturn", "ROM folder removed: " + folder.toStdString());
+    saveSaturnSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dreamcast emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::dreamcastEmulators() const {
+    QVariantList list;
+    const DreamcastEmulator *def = m_dreamcast.emulator_for(std::string());
+    for (const DreamcastEmulator &e : m_dreamcast.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == DreamcastKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::dreamcastRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : dreamcast_rom_dirs(m_dreamcast)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveDreamcastSettings() {
+    if (!save_dreamcast_settings(m_dreamcast))
+        vlog::line("Dreamcast", "could not save dreamcast_emulators.txt");
+    emit dreamcastEmulatorsChanged();
+}
+
+void VortexBridge::removeDreamcastEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_dreamcast.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const DreamcastEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_dreamcast.perGame.begin(); it != m_dreamcast.perGame.end();)
+        it = it->second == key ? m_dreamcast.perGame.erase(it) : std::next(it);
+    if (m_dreamcast.defaultId == key)
+        m_dreamcast.defaultId.clear();
+    // The best one left becomes the default.
+    add_dreamcast_emulators(m_dreamcast, {});
+    vlog::line("Dreamcast", "emulator removed: " + key);
+    saveDreamcastSettings();
+}
+
+void VortexBridge::setDefaultDreamcastEmulator(QString id) {
+    if (!m_dreamcast.find(id.toStdString()))
+        return;
+    m_dreamcast.defaultId = id.toStdString();
+    saveDreamcastSettings();
+}
+
+void VortexBridge::setGameDreamcastEmulator(QString installDir, QString id) {
+    const std::string key = dreamcast_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_dreamcast.find(id.toStdString()))
+        m_dreamcast.perGame.erase(key);
+    else
+        m_dreamcast.perGame[key] = id.toStdString();
+    saveDreamcastSettings();
+}
+
+QString VortexBridge::gameDreamcastEmulator(QString installDir) const {
+    const auto it = m_dreamcast.perGame.find(dreamcast_game_key(fs::path(installDir.toStdWString())));
+    return it == m_dreamcast.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addDreamcastRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_dreamcast.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_dreamcast.romFolders.push_back(dir);
+    vlog::line("Dreamcast", "ROM folder added: " + dir.u8string());
+    saveDreamcastSettings();
+    loadGames();
+}
+
+void VortexBridge::removeDreamcastRomFolder(QString folder) {
+    auto &dirs = m_dreamcast.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Dreamcast", "ROM folder removed: " + folder.toStdString());
+    saveDreamcastSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CD-i emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::cdiEmulators() const {
+    QVariantList list;
+    const CdiEmulator *def = m_cdi.emulator_for(std::string());
+    for (const CdiEmulator &e : m_cdi.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == CdiKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::cdiRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : cdi_rom_dirs(m_cdi)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveCdiSettings() {
+    if (!save_cdi_settings(m_cdi))
+        vlog::line("CD-i", "could not save cdi_emulators.txt");
+    emit cdiEmulatorsChanged();
+}
+
+void VortexBridge::removeCdiEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_cdi.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const CdiEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_cdi.perGame.begin(); it != m_cdi.perGame.end();)
+        it = it->second == key ? m_cdi.perGame.erase(it) : std::next(it);
+    if (m_cdi.defaultId == key)
+        m_cdi.defaultId.clear();
+    // The best one left becomes the default.
+    add_cdi_emulators(m_cdi, {});
+    vlog::line("CD-i", "emulator removed: " + key);
+    saveCdiSettings();
+}
+
+void VortexBridge::setDefaultCdiEmulator(QString id) {
+    if (!m_cdi.find(id.toStdString()))
+        return;
+    m_cdi.defaultId = id.toStdString();
+    saveCdiSettings();
+}
+
+void VortexBridge::setGameCdiEmulator(QString installDir, QString id) {
+    const std::string key = cdi_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_cdi.find(id.toStdString()))
+        m_cdi.perGame.erase(key);
+    else
+        m_cdi.perGame[key] = id.toStdString();
+    saveCdiSettings();
+}
+
+QString VortexBridge::gameCdiEmulator(QString installDir) const {
+    const auto it = m_cdi.perGame.find(cdi_game_key(fs::path(installDir.toStdWString())));
+    return it == m_cdi.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addCdiRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_cdi.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_cdi.romFolders.push_back(dir);
+    vlog::line("CD-i", "ROM folder added: " + dir.u8string());
+    saveCdiSettings();
+    loadGames();
+}
+
+void VortexBridge::removeCdiRomFolder(QString folder) {
+    auto &dirs = m_cdi.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("CD-i", "ROM folder removed: " + folder.toStdString());
+    saveCdiSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SNES emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::snesEmulators() const {
+    QVariantList list;
+    const SnesEmulator *def = m_snes.emulator_for(std::string());
+    for (const SnesEmulator &e : m_snes.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == SnesKind::RetroArch && !fs::exists(e.core, ec));
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::snesRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : snes_rom_dirs(m_snes)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveSnesSettings() {
+    if (!save_snes_settings(m_snes))
+        vlog::line("SNES", "could not save snes_emulators.txt");
+    emit snesEmulatorsChanged();
+}
+
+void VortexBridge::removeSnesEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_snes.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const SnesEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_snes.perGame.begin(); it != m_snes.perGame.end();)
+        it = it->second == key ? m_snes.perGame.erase(it) : std::next(it);
+    if (m_snes.defaultId == key)
+        m_snes.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("SNES", "emulator removed: " + key);
+    saveSnesSettings();
+}
+
+void VortexBridge::setDefaultSnesEmulator(QString id) {
+    if (!m_snes.find(id.toStdString()))
+        return;
+    m_snes.defaultId = id.toStdString();
+    saveSnesSettings();
+}
+
+void VortexBridge::setGameSnesEmulator(QString installDir, QString id) {
+    const std::string key = snes_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_snes.find(id.toStdString()))
+        m_snes.perGame.erase(key);
+    else
+        m_snes.perGame[key] = id.toStdString();
+    saveSnesSettings();
+}
+
+QString VortexBridge::gameSnesEmulator(QString installDir) const {
+    const auto it = m_snes.perGame.find(snes_game_key(fs::path(installDir.toStdWString())));
+    return it == m_snes.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addSnesRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_snes.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_snes.romFolders.push_back(dir);
+    vlog::line("SNES", "ROM folder added: " + dir.u8string());
+    saveSnesSettings();
+    loadGames();
+}
+
+void VortexBridge::removeSnesRomFolder(QString folder) {
+    auto &dirs = m_snes.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("SNES", "ROM folder removed: " + folder.toStdString());
+    saveSnesSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Game Boy, GBC and GBA emulators and ROM folders -- the same page. Two
+// defaults: one for GB and GBC games, one for GBA games.
+// ─────────────────────────────────────────────────────────────────────────────
+static QVariantMap gbEmulatorRow(const GbEmulator &e, const GbSettings &settings) {
+    std::error_code ec;
+    const GbEmulator *defGb  = settings.emulator_for(std::string(), GbModel::GB);
+    const GbEmulator *defGba = settings.emulator_for(std::string(), GbModel::GBA);
+    QVariantMap row;
+    row["id"]           = QString::fromStdString(e.id);
+    row["brand"]        = QString::fromStdString(e.brand);
+    row["version"]      = QString::fromStdString(e.version);
+    row["exe"]          = QString::fromStdString(e.exe.u8string());
+    row["core"]         = QString::fromStdString(e.core.u8string());
+    row["playsGb"]      = true;
+    row["playsGba"]     = e.plays_gba();
+    row["isDefaultGb"]  = defGb && defGb->id == e.id;
+    row["isDefaultGba"] = defGba && defGba->id == e.id;
+    row["missing"]      = !fs::exists(e.exe, ec)
+                          || (e.kind == GbKind::RetroArch && !fs::exists(e.core, ec));
+    return row;
+}
+
+QVariantList VortexBridge::gbEmulators() const {
+    QVariantList list;
+    for (const GbEmulator &e : m_gb.emulators)
+        list.append(gbEmulatorRow(e, m_gb));
+    return list;
+}
+
+QVariantList VortexBridge::gbEmulatorsFor(QString installDir) const {
+    const GbModel model = read_gb_rom(fs::path(installDir.toStdWString())).model;
+    QVariantList list;
+    for (const GbEmulator &e : m_gb.emulators)
+        if (e.plays(model))
+            list.append(gbEmulatorRow(e, m_gb));
+    return list;
+}
+
+QVariantList VortexBridge::gbRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : gb_rom_dirs(m_gb)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveGbSettings() {
+    if (!save_gb_settings(m_gb))
+        vlog::line("Game Boy", "could not save gameboy_emulators.txt");
+    emit gbEmulatorsChanged();
+}
+
+void VortexBridge::removeGbEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_gb.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const GbEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_gb.perGame.begin(); it != m_gb.perGame.end();)
+        it = it->second == key ? m_gb.perGame.erase(it) : std::next(it);
+    // A default that is gone falls to the first one left that plays its model.
+    if (m_gb.defaultGbId == key) {
+        const GbEmulator *next = m_gb.emulator_for(std::string(), GbModel::GB);
+        m_gb.defaultGbId = next ? next->id : std::string();
+    }
+    if (m_gb.defaultGbaId == key) {
+        const GbEmulator *next = m_gb.emulator_for(std::string(), GbModel::GBA);
+        m_gb.defaultGbaId = next ? next->id : std::string();
+    }
+    vlog::line("Game Boy", "emulator removed: " + key);
+    saveGbSettings();
+}
+
+void VortexBridge::setDefaultGbEmulator(QString id, QString model) {
+    const GbEmulator *e = m_gb.find(id.toStdString());
+    if (!e)
+        return;
+    if (model == QStringLiteral("GBA")) {
+        if (!e->plays_gba())
+            return;
+        m_gb.defaultGbaId = e->id;
+    } else {
+        m_gb.defaultGbId = e->id;
+    }
+    saveGbSettings();
+}
+
+void VortexBridge::setGameGbEmulator(QString installDir, QString id) {
+    const fs::path rom(installDir.toStdWString());
+    const std::string key = gb_game_key(rom);
+    const GbEmulator *e = m_gb.find(id.toStdString());
+    if (id.isEmpty() || !e || !e->plays(read_gb_rom(rom).model))
+        m_gb.perGame.erase(key);
+    else
+        m_gb.perGame[key] = id.toStdString();
+    saveGbSettings();
+}
+
+QString VortexBridge::gameGbEmulator(QString installDir) const {
+    const auto it = m_gb.perGame.find(gb_game_key(fs::path(installDir.toStdWString())));
+    return it == m_gb.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addGbRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_gb.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_gb.romFolders.push_back(dir);
+    vlog::line("Game Boy", "ROM folder added: " + dir.u8string());
+    saveGbSettings();
+    loadGames();
+}
+
+void VortexBridge::removeGbRomFolder(QString folder) {
+    auto &dirs = m_gb.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Game Boy", "ROM folder removed: " + folder.toStdString());
+    saveGbSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GameCube emulators and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::gcEmulators() const {
+    QVariantList list;
+    const GcEmulator *def = m_gc.emulator_for(std::string());
+    for (const GcEmulator &e : m_gc.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["core"]      = QString::fromStdString(e.core.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec)
+                           || (e.kind == GcKind::RetroArch && !fs::exists(e.core, ec));
+        // RetroArch's Dolphin core boots nothing without Dolphin's Sys folder.
+        row["coreFilesMissing"] = !gc_core_files_present(e);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::gcRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : gc_rom_dirs(m_gc)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveGcSettings() {
+    if (!save_gc_settings(m_gc))
+        vlog::line("GameCube", "could not save gamecube_emulators.txt");
+    emit gcEmulatorsChanged();
+}
+
+void VortexBridge::removeGcEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_gc.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const GcEmulator &e) { return e.id == key; }),
+               list.end());
+    for (auto it = m_gc.perGame.begin(); it != m_gc.perGame.end();)
+        it = it->second == key ? m_gc.perGame.erase(it) : std::next(it);
+    if (m_gc.defaultId == key)
+        m_gc.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("GameCube", "emulator removed: " + key);
+    saveGcSettings();
+}
+
+void VortexBridge::setDefaultGcEmulator(QString id) {
+    if (!m_gc.find(id.toStdString()))
+        return;
+    m_gc.defaultId = id.toStdString();
+    saveGcSettings();
+}
+
+void VortexBridge::setGameGcEmulator(QString installDir, QString id) {
+    const std::string key = gc_game_key(fs::path(installDir.toStdWString()));
+    if (id.isEmpty() || !m_gc.find(id.toStdString()))
+        m_gc.perGame.erase(key);
+    else
+        m_gc.perGame[key] = id.toStdString();
+    saveGcSettings();
+}
+
+QString VortexBridge::gameGcEmulator(QString installDir) const {
+    const auto it = m_gc.perGame.find(gc_game_key(fs::path(installDir.toStdWString())));
+    return it == m_gc.perGame.end() ? QString() : QString::fromStdString(it->second);
+}
+
+void VortexBridge::addGcRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_gc.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_gc.romFolders.push_back(dir);
+    vlog::line("GameCube", "ROM folder added: " + dir.u8string());
+    saveGcSettings();
+    loadGames();
+}
+
+void VortexBridge::removeGcRomFolder(QString folder) {
+    auto &dirs = m_gc.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("GameCube", "ROM folder removed: " + folder.toStdString());
+    saveGcSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wii emulators (Dolphin) and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::wiiEmulators() const {
+    QVariantList list;
+    const WiiEmulator *def = m_wii.emulator_for();
+    for (const WiiEmulator &e : m_wii.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::wiiRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : wii_rom_dirs(m_wii)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveWiiSettings() {
+    if (!save_wii_settings(m_wii))
+        vlog::line("Wii", "could not save wii_emulators.txt");
+    emit wiiEmulatorsChanged();
+}
+
+void VortexBridge::removeWiiEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_wii.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const WiiEmulator &e) { return e.id == key; }),
+               list.end());
+    if (m_wii.defaultId == key)
+        m_wii.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Wii", "emulator removed: " + key);
+    saveWiiSettings();
+}
+
+void VortexBridge::setDefaultWiiEmulator(QString id) {
+    if (!m_wii.find(id.toStdString()))
+        return;
+    m_wii.defaultId = id.toStdString();
+    saveWiiSettings();
+}
+
+void VortexBridge::addWiiRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_wii.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_wii.romFolders.push_back(dir);
+    vlog::line("Wii", "ROM folder added: " + dir.u8string());
+    saveWiiSettings();
+    loadGames();
+}
+
+void VortexBridge::removeWiiRomFolder(QString folder) {
+    auto &dirs = m_wii.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Wii", "ROM folder removed: " + folder.toStdString());
+    saveWiiSettings();
+    loadGames();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wii U emulators (Cemu) and ROM folders -- the same page.
+// ─────────────────────────────────────────────────────────────────────────────
+QVariantList VortexBridge::wiiuEmulators() const {
+    QVariantList list;
+    const WiiUEmulator *def = m_wiiu.emulator_for();
+    for (const WiiUEmulator &e : m_wiiu.emulators) {
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]        = QString::fromStdString(e.id);
+        row["brand"]     = QString::fromStdString(e.brand);
+        row["version"]   = QString::fromStdString(e.version);
+        row["exe"]       = QString::fromStdString(e.exe.u8string());
+        row["isDefault"] = def && def->id == e.id;
+        row["missing"]   = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::wiiuRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : wiiu_rom_dirs(m_wiiu)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveWiiUSettings() {
+    if (!save_wiiu_settings(m_wiiu))
+        vlog::line("Wii U", "could not save wiiu_emulators.txt");
+    emit wiiuEmulatorsChanged();
+}
+
+void VortexBridge::removeWiiUEmulator(QString id) {
+    const std::string key = id.toStdString();
+    auto &list = m_wiiu.emulators;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const WiiUEmulator &e) { return e.id == key; }),
+               list.end());
+    if (m_wiiu.defaultId == key)
+        m_wiiu.defaultId = list.empty() ? std::string() : list.front().id;
+    vlog::line("Wii U", "emulator removed: " + key);
+    saveWiiUSettings();
+}
+
+void VortexBridge::setDefaultWiiUEmulator(QString id) {
+    if (!m_wiiu.find(id.toStdString()))
+        return;
+    m_wiiu.defaultId = id.toStdString();
+    saveWiiUSettings();
+}
+
+void VortexBridge::addWiiURomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_wiiu.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_wiiu.romFolders.push_back(dir);
+    vlog::line("Wii U", "ROM folder added: " + dir.u8string());
+    saveWiiUSettings();
+    loadGames();
+}
+
+void VortexBridge::removeWiiURomFolder(QString folder) {
+    auto &dirs = m_wiiu.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Wii U", "ROM folder removed: " + folder.toStdString());
+    saveWiiUSettings();
+    loadGames();
+}
+
+// xemu and the Xbox game folders -- the same page.
+QVariantList VortexBridge::xboxEmulators() const {
+    QVariantList list;
+    if (m_xbox.emulator) {
+        const XboxEmulator &e = *m_xbox.emulator;
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(e.version);
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::xboxRomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : xbox_rom_dirs(m_xbox)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveXboxSettings() {
+    if (!save_xbox_settings(m_xbox))
+        vlog::line("Xbox", "could not save xbox_emulator.txt");
+    emit xboxEmulatorChanged();
+}
+
+void VortexBridge::removeXboxEmulator() {
+    if (!m_xbox.emulator)
+        return;
+    vlog::line("Xbox", "emulator removed: " + m_xbox.emulator->exe.u8string());
+    m_xbox.emulator.reset();
+    saveXboxSettings();
+}
+
+void VortexBridge::addXboxRomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_xbox.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_xbox.romFolders.push_back(dir);
+    vlog::line("Xbox", "ROM folder added: " + dir.u8string());
+    saveXboxSettings();
+    loadGames();
+}
+
+void VortexBridge::removeXboxRomFolder(QString folder) {
+    auto &dirs = m_xbox.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Xbox", "ROM folder removed: " + folder.toStdString());
+    saveXboxSettings();
+    loadGames();
+}
+
+// Xenia (and the Xenia Manager it sits in) and the Xbox 360 game folders.
+QVariantList VortexBridge::xbox360Emulators() const {
+    QVariantList list;
+    if (m_x360.emulator) {
+        const Xbox360Emulator &e = *m_x360.emulator;
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(e.version);
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["manager"] = QString::fromStdString(e.manager.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::xbox360RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : xbox360_rom_dirs(m_x360)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveXbox360Settings() {
+    if (!save_xbox360_settings(m_x360))
+        vlog::line("Xbox 360", "could not save xbox360_emulator.txt");
+    emit xbox360EmulatorChanged();
+}
+
+void VortexBridge::removeXbox360Emulator() {
+    if (!m_x360.emulator)
+        return;
+    vlog::line("Xbox 360", "emulator removed: " + m_x360.emulator->exe.u8string());
+    m_x360.emulator.reset();
+    saveXbox360Settings();
+}
+
+void VortexBridge::addXbox360RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_x360.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_x360.romFolders.push_back(dir);
+    vlog::line("Xbox 360", "ROM folder added: " + dir.u8string());
+    saveXbox360Settings();
+    loadGames();
+}
+
+void VortexBridge::removeXbox360RomFolder(QString folder) {
+    auto &dirs = m_x360.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("Xbox 360", "ROM folder removed: " + folder.toStdString());
+    saveXbox360Settings();
+    loadGames();
+}
+
+// RPCS3 and the PS3 game folders besides its own list and hard drive.
+QVariantList VortexBridge::ps3Emulators() const {
+    QVariantList list;
+    if (m_ps3.emulator) {
+        const Ps3Emulator &e = *m_ps3.emulator;
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(e.version);
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::ps3RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : ps3_rom_dirs(m_ps3)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::savePs3Settings() {
+    if (!save_ps3_settings(m_ps3))
+        vlog::line("PS3", "could not save ps3_emulator.txt");
+    emit ps3EmulatorChanged();
+}
+
+void VortexBridge::removePs3Emulator() {
+    if (!m_ps3.emulator)
+        return;
+    vlog::line("PS3", "emulator removed: " + m_ps3.emulator->exe.u8string());
+    m_ps3.emulator.reset();
+    savePs3Settings();
+}
+
+void VortexBridge::addPs3RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_ps3.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_ps3.romFolders.push_back(dir);
+    vlog::line("PS3", "ROM folder added: " + dir.u8string());
+    savePs3Settings();
+    loadGames();
+}
+
+void VortexBridge::removePs3RomFolder(QString folder) {
+    auto &dirs = m_ps3.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("PS3", "ROM folder removed: " + folder.toStdString());
+    savePs3Settings();
+    loadGames();
+}
+
+// shadPS4 and the PS4 game folders, its own and Vortex's.
+QVariantList VortexBridge::ps4Emulators() const {
+    QVariantList list;
+    if (m_ps4.emulator) {
+        const Ps4Emulator &e = *m_ps4.emulator;
+        const std::optional<Ps4Core> core = resolve_ps4_core(e);
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(core ? core->version : std::string());
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        row["ready"]   = core.has_value();
+        row["viaLauncher"] = !core || core->exe != e.exe;
+        list.append(row);
+    }
+    return list;
+}
+
+QVariantList VortexBridge::ps4RomFolders() const {
+    QVariantList list;
+    for (const emu::RomDir &dir : ps4_rom_dirs(m_ps4)) {
+        std::error_code ec;
+        QVariantMap row;
+        row["path"]    = QString::fromStdString(dir.path.u8string());
+        row["from"]    = QString::fromStdString(dir.from);
+        row["deep"]    = dir.deep;
+        row["own"]     = dir.from == "Vortex";
+        row["missing"] = !fs::is_directory(dir.path, ec);
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::savePs4Settings() {
+    if (!save_ps4_settings(m_ps4))
+        vlog::line("PS4", "could not save ps4_emulator.txt");
+    emit ps4EmulatorChanged();
+}
+
+// Another version may have been selected in the QtLauncher, or a game folder
+// added in it, since Settings last read them.
+void VortexBridge::refreshPs4Version() {
+    if (!m_ps4.emulator)
+        return;
+    const std::optional<Ps4Core> core = resolve_ps4_core(*m_ps4.emulator);
+    if (core && core->version != m_ps4.emulator->version) {
+        vlog::line("PS4", "shadPS4 is now " + core->version + " -- " + core->exe.u8string());
+        m_ps4.emulator->version = core->version;
+        savePs4Settings();
+    } else {
+        emit ps4EmulatorChanged();
+    }
+}
+
+void VortexBridge::removePs4Emulator() {
+    if (!m_ps4.emulator)
+        return;
+    vlog::line("PS4", "emulator removed: " + m_ps4.emulator->exe.u8string());
+    m_ps4.emulator.reset();
+    savePs4Settings();
+}
+
+void VortexBridge::addPs4RomFolder(QString folderUrl) {
+    const QUrl url(folderUrl);
+    const QString folder = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (folder.isEmpty())
+        return;
+    const fs::path dir = fs::path(folder.toStdWString()).make_preferred();
+    for (const fs::path &have : m_ps4.romFolders)
+        if (QString::fromStdWString(have.wstring())
+                .compare(QString::fromStdWString(dir.wstring()), Qt::CaseInsensitive) == 0)
+            return;
+    m_ps4.romFolders.push_back(dir);
+    vlog::line("PS4", "game folder added: " + dir.u8string());
+    savePs4Settings();
+    loadGames();
+}
+
+void VortexBridge::removePs4RomFolder(QString folder) {
+    auto &dirs = m_ps4.romFolders;
+    const auto before = dirs.size();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(),
+                              [&](const fs::path &d) {
+                                  return QString::fromStdWString(d.wstring())
+                                             .compare(folder, Qt::CaseInsensitive) == 0;
+                              }),
+               dirs.end());
+    if (dirs.size() == before)
+        return;
+    vlog::line("PS4", "game folder removed: " + folder.toStdString());
+    savePs4Settings();
+    loadGames();
+}
+
+// Vita3K, and the folder its installed games are in.
+QVariantList VortexBridge::vitaEmulators() const {
+    QVariantList list;
+    if (m_vita.emulator) {
+        const VitaEmulator &e = *m_vita.emulator;
+        std::error_code ec;
+        QVariantMap row;
+        row["id"]      = QString::fromStdString(e.id);
+        row["brand"]   = QString::fromStdString(e.brand);
+        row["version"] = QString::fromStdString(e.version);
+        row["exe"]     = QString::fromStdString(e.exe.u8string());
+        row["missing"] = !fs::exists(e.exe, ec);
+        row["storage"] = QString::fromStdString(
+            (vita_storage_dir(m_vita) / "ux0" / "app").u8string());
+        list.append(row);
+    }
+    return list;
+}
+
+void VortexBridge::saveVitaSettings() {
+    if (!save_vita_settings(m_vita))
+        vlog::line("PS Vita", "could not save vita_emulator.txt");
+    emit vitaEmulatorChanged();
+}
+
+void VortexBridge::removeVitaEmulator() {
+    if (!m_vita.emulator)
+        return;
+    vlog::line("PS Vita", "emulator removed: " + m_vita.emulator->exe.u8string());
+    m_vita.emulator.reset();
+    saveVitaSettings();
 }
 
 // The config write happens immediately so the settings list updates at once;
@@ -8865,20 +16915,20 @@ bool VortexBridge::addLocalGameDirectory(QString folderUrl) {
     return true;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // First-run credentials
 //
 // Vortex is usable with none of these set: the Steam scan, playtime tracking
 // and the local recommender never touched an API. IGDB fills in metadata and
 // the Discover catalog, SteamGridDB fills in artwork. Both are free, and both
-// are asked for by a wizard the user can skip entirely — which is why nothing
+// are asked for by a wizard the user can skip entirely â€” which is why nothing
 // here blocks startup or reports an error when the file is absent.
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 namespace {
 
-// The keys the wizard manages. Anything else already in .env — DB_PATH, a
-// hand-added value — is preserved on write.
+// The keys the wizard manages. Anything else already in .env â€” DB_PATH, a
+// hand-added value â€” is preserved on write.
 constexpr const char *kIgdbId     = "IGDB_CLIENT_ID";
 constexpr const char *kIgdbSecret = "IGDB_CLIENT_SECRET";
 constexpr const char *kSgdbKey    = "STEAMGRIDDB_API_KEY";
@@ -8888,7 +16938,7 @@ fs::path envFilePath(const fs::path &baseDir) {
 }
 
 // Rewrite `path` so each key in `updates` has the given value, leaving every
-// other line — comments included — exactly as it was.
+// other line â€” comments included â€” exactly as it was.
 //
 // A whole-file rewrite from a template would be simpler, but it would discard
 // the comments in .env.example that tell the user where each key came from,
@@ -8988,8 +17038,8 @@ bool VortexBridge::saveCredentials(QString igdbClientId, QString igdbClientSecre
         return false;
     }
 
-    // Without this the values loaded at startup — an empty map on a fresh
-    // install — stay cached and the keys just entered do nothing until the
+    // Without this the values loaded at startup â€” an empty map on a fresh
+    // install â€” stay cached and the keys just entered do nothing until the
     // launcher is restarted.
     reload_secrets();
 
@@ -9096,6 +17146,30 @@ QString VortexBridge::authBlocker() const {
     return QString();
 }
 
+void VortexBridge::refreshArtwork() {
+    if (m_artworkRefreshing) return;
+
+    if (!has_secret(kSgdbKey)) {
+        emit artworkRefreshFinished(
+            false, QStringLiteral("No SteamGridDB key is set. Add one under Connections."));
+        return;
+    }
+
+    m_artworkRefreshing   = true;
+    m_artRefreshRequested = true;
+    emit artworkRefreshingChanged();
+    vlog::line("Artwork", "refresh asked for from Settings");
+    // Queues behind a scan already running; loadGames() takes the flag.
+    loadGames();
+}
+
+void VortexBridge::finishArtworkRefresh(bool ok, const QString &details) {
+    if (!m_artworkRefreshing) return;
+    m_artworkRefreshing = false;
+    emit artworkRefreshingChanged();
+    emit artworkRefreshFinished(ok, details);
+}
+
 void VortexBridge::refreshCatalog() {
     if (m_catalogRefreshing) return;
 
@@ -9142,7 +17216,7 @@ void VortexBridge::refreshCatalog() {
                     return;
                 }
 
-                // igdb_catalog.py already prints "  fetched N games (last id …)"
+                // igdb_catalog.py already prints "  fetched N games (last id â€¦)"
                 // once per page, so the count comes free -- no extra output had
                 // to be added to the script. The total is unknown in advance
                 // (keyset paging runs until the pages stop coming), so this is
@@ -9169,6 +17243,16 @@ void VortexBridge::refreshCatalog() {
                                           0);
                     return;
                 }
+                // prewarm_ai_disclosures(): the AI slop filter's Steam pages.
+                static const QRegularExpression aiChecked(
+                    QStringLiteral("^Checking AI disclosures\\s+(\\d+)/(\\d+)"));
+                const auto aiMatch = aiChecked.match(line);
+                if (aiMatch.hasMatch()) {
+                    reportCatalogProgress(QStringLiteral("Checking AI disclosures (%1 of %2)")
+                                              .arg(aiMatch.captured(1), aiMatch.captured(2)),
+                                          0);
+                    return;
+                }
                 if (line.startsWith("Finding Steam-popular games"))
                     reportCatalogProgress("Finding games popular on Steam", 0);
                 else if (line.startsWith("Fetching time-to-beat"))
@@ -9176,7 +17260,10 @@ void VortexBridge::refreshCatalog() {
                 else if (line.startsWith("Normalised") || line.startsWith("Inserted"))
                     reportCatalogProgress("Saving catalog", -1);
             },
-            &details, 45 * 60 * 1000);
+            // Two hours: the first refresh after the AI slop filter arrived
+            // reads every catalog game's Steam page (~40 minutes on top of the
+            // ~5 the rest takes); later ones read only new games.
+            &details, 120 * 60 * 1000);
 
         const bool fullPool = ok && steamComplete->load();
         QMetaObject::invokeMethod(this, [this, ok, details, fullPool]() {

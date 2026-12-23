@@ -3,11 +3,11 @@
 Pure functions over plain dicts -- no database access -- so the behaviour can
 be verified directly against the flat files.
 
-The headline change from the previous model is that raw session time is no
-longer trusted. The duration histogram is cleanly bimodal: a cluster under 90
-seconds (launch, look, quit) and a cluster from ~3 minutes upward. Counting the
-first cluster as interest meant a game the user bounced off four times was
-pushing the profile *toward* similar games.
+Raw session time is not trusted on its own. The duration histogram is cleanly
+bimodal: a cluster under 90 seconds (launch, look, quit) and a cluster from ~3
+minutes upward. Only real play counts. A short session says nothing either way:
+it may be a crash, a settings check, a mod or an emulator being tried out, so
+it is never read as interest and never as dislike.
 """
 
 import math
@@ -16,9 +16,9 @@ from datetime import timedelta
 # --- Session quality bands -------------------------------------------------
 # Read off the gap in the observed duration histogram, not invented:
 #   1 6 7 15 15 18 20 39 41 46 55 57 75 88 | 170 216 298 472 705 1347 ...
-ABORT_BELOW_SECONDS = 120      # never reached interactive play -> negative
 ENGAGED_FROM_SECONDS = 600     # real play -> positive
-# Anything between the two is ambiguous and is excluded from both profiles.
+# Anything shorter is neutral: it changes neither the profile nor which games
+# can be recommended, however many times it happens.
 
 # --- Weighting -------------------------------------------------------------
 RECENCY_HALF_LIFE_DAYS = 30.0
@@ -43,17 +43,11 @@ W_FAVORITE = 0.20
 # independent signals agreeing, and it should count for more, not less.
 W_FAVORITE_UNPLAYED = 0.08
 
-ABORT_PENALTY = 0.5            # multiplicative, so interest can't go negative
-MIN_ABORTS_FOR_DISINTEREST = 2  # one crash must not condemn a game
-
-BAND_ABORT = "abort"
 BAND_NEUTRAL = "neutral"
 BAND_ENGAGED = "engaged"
 
 
 def classify_session(duration_seconds):
-    if duration_seconds < ABORT_BELOW_SECONDS:
-        return BAND_ABORT
     if duration_seconds < ENGAGED_FROM_SECONDS:
         return BAND_NEUTRAL
     return BAND_ENGAGED
@@ -103,13 +97,14 @@ def _normalize(values):
 
 
 def build_interest(sessions, favorites=(), game_lengths=None, use_now=False):
-    """Compute per-game interest and the behavioural disinterest set.
+    """Compute per-game interest.
 
     sessions      -- dicts with game_id, duration_seconds, ended_at
     favorites     -- iterable of favourited game_ids
     game_lengths  -- game_id -> time-to-beat seconds (for the completion term)
 
-    Returns (interest, disinterest, stats).
+    Returns (interest, stats). There is no dislike signal: Vortex has no dislike
+    button, and a short session is not one.
     """
     favorites = set(favorites)
     game_lengths = game_lengths or {}
@@ -129,15 +124,12 @@ def build_interest(sessions, favorites=(), game_lengths=None, use_now=False):
     reference = reference_time(sessions, use_now=use_now)
 
     engagement, frequency, engaged_secs = {}, {}, {}
-    aborts, engaged_counts = {}, {}
+    engaged_counts = {}
 
     for s in sessions:
         gid = s["game_id"]
         band = classify_session(s["duration_seconds"])
 
-        if band == BAND_ABORT:
-            aborts[gid] = aborts.get(gid, 0) + 1
-            continue
         if band == BAND_NEUTRAL:
             continue
 
@@ -181,43 +173,17 @@ def build_interest(sessions, favorites=(), game_lengths=None, use_now=False):
         else:
             terms.append((W_COMPLETION, completion))
 
-        raw = sum(w * v for w, v in terms)
-
-        # Favouriting a game clears its abort penalty. With no dislike button,
-        # this is the user's only way to overrule a bad inference -- a game
-        # that crashes on launch, or that you keep opening just to check a mod.
-        abort_rate = 0.0
-        if gid not in favorites:
-            n_abort = aborts.get(gid, 0)
-            n_engaged = engaged_counts.get(gid, 0)
-            if n_abort + n_engaged > 0:
-                abort_rate = n_abort / (n_abort + n_engaged)
-
-        interest[gid] = raw * (1.0 - ABORT_PENALTY * abort_rate)
-
-    # Behavioural negatives: launched repeatedly, never actually played, and
-    # not rescued by a favourite.
-    disinterest = {}
-    for gid, n_abort in aborts.items():
-        if gid in favorites:
-            continue
-        if engaged_counts.get(gid, 0) > 0:
-            continue
-        if n_abort >= MIN_ABORTS_FOR_DISINTEREST:
-            # More aborts is stronger evidence, saturating so one pathological
-            # game cannot dominate the negative profile.
-            disinterest[gid] = min(1.0, n_abort / 4.0)
+        interest[gid] = sum(w * v for w, v in terms)
 
     stats = {
         "reference_time": reference,
         "engaged_sessions": sum(engaged_counts.values()),
         "engaged_games": len(engaged_counts),
-        "abort_sessions": sum(aborts.values()),
-        "neutral_sessions": len(sessions) - sum(engaged_counts.values()) - sum(aborts.values()),
+        "neutral_sessions": len(sessions) - sum(engaged_counts.values()),
         # Which games were actually PLAYED, as opposed to merely hearted. The
         # interest dict deliberately merges the two, so without this a caller
         # cannot tell them apart -- and explain() was telling users "Because you
         # played Mabinogi" about a game with zero sessions.
         "engaged_ids": set(engaged_counts),
     }
-    return interest, disinterest, stats
+    return interest, stats

@@ -29,6 +29,7 @@ from datetime import datetime, date, timedelta
 
 import requests
 
+import ai_disclosure
 import steam_store
 from config import IGDB_CLIENT_ID, IGDB_CLIENT_SECRET
 from db import encode_list, get_connection
@@ -77,6 +78,13 @@ PC_PLATFORM_ID = 6
 # they surface only on real genre similarity. If Discover ever starts feeling
 # like shovelware, this is the one dial to turn.
 MIN_RATING_COUNT = 10
+
+# Steam AI disclosure pages read per refresh (prewarm_ai_disclosures); None
+# reads every catalog game the cache lacks. At one page per ~0.35 s the first
+# full pass over ~7,000 Steam games takes about 40 minutes -- the bridge's
+# catalog timeout allows for it -- and later refreshes read only new games and
+# answers past ai_disclosure.FRESH_DAYS.
+AI_DISCLOSURE_PREWARM = None
 
 # --- Steam admission --------------------------------------------------------
 # MIN_RATING_COUNT counts IGDB ratings, and IGDB's users rate a small, older
@@ -633,6 +641,10 @@ def normalise(row, lengths):
     # needs the whole corpus and cannot be decided from one row.
     keywords = [k["name"] for k in row.get("keywords") or []
                 if k.get("name") and not is_blocked_keyword(k["name"])]
+    # Taken from the raw keywords: filter_keywords() would drop these for being
+    # rare, and the AI slop filter needs them on every row that has one.
+    ai_keywords = ai_disclosure.slop_keyword_names(
+        k.get("name") for k in row.get("keywords") or [] if k.get("name"))
     if not genres and not themes:
         return None  # nothing to compute similarity from
 
@@ -654,6 +666,7 @@ def normalise(row, lengths):
         "themes": themes,
         "game_modes": modes,
         "keywords": keywords,
+        "ai_keywords": ai_keywords,
         # `tags` is no longer read by the vectorizer -- model.build_document()
         # takes keywords instead. Kept populated so older tooling and any
         # hand-written query against the column still behave, but note it has
@@ -773,7 +786,7 @@ def store(records, keep_steam=False):
                    themes = ?, game_modes = ?, keywords = ?, rating = ?,
                    total_rating_count = ?, game_length = ?, steam_appid = ?,
                    released_at = ?, cover_url = ?, on_pc = ?, platforms = ?,
-                   admitted_by = ?,
+                   admitted_by = ?, ai_keywords = ?,
                    steam_reviews = COALESCE(?, steam_reviews),
                    steam_positive = COALESCE(?, steam_positive),
                    steam_label = COALESCE(?, steam_label),
@@ -787,7 +800,8 @@ def store(records, keep_steam=False):
               encode_list(r["keywords"]), r["rating"], r["total_rating_count"],
               r["game_length"], r["steam_appid"], r["released_at"],
               r["cover_url"], r["on_pc"], encode_list(r["platforms"]),
-              admitted_by, *steam, now, r["canonical_name"]))
+              admitted_by, encode_list(r.get("ai_keywords") or []),
+              *steam, now, r["canonical_name"]))
         if cur.rowcount:
             refreshed += 1
             continue
@@ -813,10 +827,10 @@ def store(records, keep_steam=False):
                                developer, genres, tags, themes, game_modes, keywords,
                                rating, total_rating_count, game_length, steam_appid,
                                released_at, cover_url, on_pc, platforms, admitted_by,
-                               steam_reviews, steam_positive, steam_label, steam_tags,
-                               steam_checked_at, fetched_at)
+                               ai_keywords, steam_reviews, steam_positive, steam_label,
+                               steam_tags, steam_checked_at, fetched_at)
             VALUES (?, 'IGDB_Catalog', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (canonical_name) DO UPDATE
                SET themes     = COALESCE(NULLIF(EXCLUDED.themes, '[]'), games.themes),
                    game_modes = COALESCE(NULLIF(EXCLUDED.game_modes, '[]'), games.game_modes),
@@ -833,7 +847,8 @@ def store(records, keep_steam=False):
               encode_list(r["keywords"]), r["rating"],
               r["total_rating_count"], r["game_length"], r["steam_appid"],
               r["released_at"], r["cover_url"], r["on_pc"],
-              encode_list(r["platforms"]), admitted_by, *steam, now))
+              encode_list(r["platforms"]), admitted_by,
+              encode_list(r.get("ai_keywords") or []), *steam, now))
         # rowcount is 1 for a fresh insert and 1 for an owned row we enriched;
         # the source tells them apart.
         if cur.rowcount:
@@ -949,6 +964,48 @@ def backfill_owned_labels(token):
     return updated
 
 
+def prewarm_ai_disclosures(records, limit=AI_DISCLOSURE_PREWARM):
+    """Read the Steam AI disclosures the cache does not have yet, newest first.
+
+    The recommender checks its own picks before showing them, but every page
+    it has to fetch is a wait on the Recommendations tab; filling the cache
+    here, in the background refresh, is what makes a typical run fetch
+    nothing. Newest first, which is where AI disclosures concentrate (12% of
+    2024+ games against 4% overall, measured 2026-12-10), so a refresh cut
+    short has checked the likeliest games; answers are stored every 50 pages.
+    `limit` caps the pages read (None: all). Never fails the refresh.
+    """
+    def newest_first(r):
+        return str(r.get("released_at") or "")
+
+    appids = [r["steam_appid"] for r in sorted(records, key=newest_first, reverse=True)
+              if r.get("steam_appid")]
+    conn = None
+    try:
+        conn = get_connection()
+        known = ai_disclosure.cached(conn, appids)
+        missing = [a for a in dict.fromkeys(appids) if a not in known]
+        todo = missing if limit is None else missing[:limit]
+        if not todo:
+            print("AI disclosures: all catalog games already checked", flush=True)
+            return
+
+        def progress(done, total):
+            if done % 25 == 0 or done == total:
+                print(f"Checking AI disclosures {done}/{total}", flush=True)
+
+        results = ai_disclosure.ensure_checked(conn, todo, progress=progress)
+        slop = sum(1 for t in results.values() if t and ai_disclosure.classify(t)[0])
+        left = len(missing) - len(todo)
+        print(f"AI disclosures: checked {len(todo)} games ({slop} AI slop)"
+              + (f", {left} left for later refreshes" if left else ""), flush=True)
+    except Exception as exc:
+        print(f"  [warn] AI disclosure check failed: {exc}", file=sys.stderr)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true",
@@ -1037,6 +1094,9 @@ def main():
     remaining = backfill_owned_labels(token)
     if remaining:
         print(f"Backfilled labels onto {remaining} more owned games by IGDB id.")
+
+    if not args.no_steam:
+        prewarm_ai_disclosures(records)
 
     print(f"Total elapsed {time.time() - started:.1f}s")
     return 0

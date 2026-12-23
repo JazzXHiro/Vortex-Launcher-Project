@@ -379,8 +379,10 @@ static std::vector<string> title_heads(const string &title) {
 // its hero and logo. So a result counts only as the title itself, the title
 // with a subtitle or edition after it, or the title without its own subtitle
 // -- split at a separator, so "Hades II" is not "Hades". Exact first, across
-// every result.
-static string pick_search_result(const string &resp, const string &title) {
+// every result. Before that comes the title with one of tags in brackets (see
+// SgdbArtRequest).
+static string pick_search_result(const string &resp, const string &title,
+                                 const std::vector<string> &tags = {}) {
   const string want = normalize_title(title);
   if (want.empty())
     return "";
@@ -417,6 +419,11 @@ static string pick_search_result(const string &resp, const string &title) {
     results.push_back({resp.substr(num, end - num), normalize_title(name), title_heads(name)});
   }
 
+  for (const string &tag : tags)
+    for (const Result &r : results)
+      if (r.name == want + normalize_title(tag) &&
+          std::find(r.heads.begin(), r.heads.end(), want) != r.heads.end())
+        return r.id;
   for (const Result &r : results)
     if (r.name == want)
       return r.id;
@@ -788,7 +795,7 @@ void ensure_steamgriddb_images(const std::vector<SgdbArtRequest> &games,
             widen_ascii("/api/v2/search/autocomplete/" + url_encode(name)), headers);
         first_id = extract_json_value(resp, "id", true);
         if (id_str.empty())
-          id_str = pick_search_result(resp, name);
+          id_str = pick_search_result(resp, name, game.tags);
       } catch (const std::exception &e) {
         fail_lookup(name, "search", e);
         continue; // Transport failure, not an empty answer: retry next scan

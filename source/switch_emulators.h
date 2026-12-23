@@ -17,6 +17,8 @@
 //
 // Qt-free: the launcher, the CLI and VortexTray.exe all build this.
 
+#include "emulator_common.h"
+
 #include <filesystem>
 #include <map>
 #include <string>
@@ -65,14 +67,11 @@ std::vector<SwitchEmulator> scan_for_switch_emulators(const fs::path &root);
 void add_switch_emulator(SwitchSettings &settings, const SwitchEmulator &emulator);
 
 // -1, 0 or 1. Release beats its own release candidates; a version beats none.
+// emu::compare_emulator_versions under its Switch name.
 int compare_switch_versions(const std::string &a, const std::string &b);
 
 // A folder an emulator scans for games, as its own config lists it.
-struct SwitchRomDir {
-  fs::path path;
-  bool deep = false;      // subfolders too
-  std::string from;       // the emulator whose config listed it, for the log
-};
+using SwitchRomDir = emu::RomDir;
 std::vector<SwitchRomDir> switch_rom_dirs(const SwitchSettings &settings);
 
 struct SwitchRom {
@@ -111,6 +110,7 @@ std::map<std::string, SwitchPlaytime> read_switch_playtimes(const SwitchSettings
 std::string switch_title_id_of(const fs::path &rom);
 
 // "Pokemon Legends Arceus[01001F5010DFA000][US][v0]" -> "Pokemon Legends Arceus".
+// emu::rom_clean_name under its Switch name.
 std::string switch_clean_name(const std::string &fileStem);
 
 // The key a game's emulator override is filed under.

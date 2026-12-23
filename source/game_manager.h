@@ -15,6 +15,56 @@ struct RiotGame;
 struct EpicGame;
 struct SwitchEmulator;
 struct SwitchGameRef;
+struct N3dsEmulator;
+struct N3dsGameRef;
+struct DsEmulator;
+struct DsGameRef;
+struct Ps1Emulator;
+struct Ps1GameRef;
+struct PspEmulator;
+struct PspGameRef;
+struct Ps2Emulator;
+struct Ps2GameRef;
+struct GcEmulator;
+struct GcGameRef;
+struct WiiEmulator;
+struct WiiUEmulator;
+struct WiiUGameRef;
+struct XboxEmulator;
+struct XboxGameRef;
+struct Xbox360Emulator;
+struct Xbox360Launch;
+struct Xbox360GameRef;
+struct Ps3Emulator;
+struct Ps3GameRef;
+struct Ps4Core;
+struct Ps4GameRef;
+struct VitaEmulator;
+struct VitaGameRef;
+struct N64Emulator;
+struct N64GameRef;
+struct NesEmulator;
+struct NesGameRef;
+struct A2600Emulator;
+struct A2600GameRef;
+struct A5200Emulator;
+struct A5200GameRef;
+struct A7800Emulator;
+struct JaguarEmulator;
+struct A7800GameRef;
+struct JaguarGameRef;
+struct GenesisEmulator;
+struct GenesisGameRef;
+struct SaturnEmulator;
+struct SaturnGameRef;
+struct DreamcastEmulator;
+struct DreamcastGameRef;
+struct CdiEmulator;
+struct CdiGameRef;
+struct SnesEmulator;
+struct SnesGameRef;
+struct GbEmulator;
+struct GbGameRef;
 
 struct temp_GameEntry {
   std::string name;  // Name of the game
@@ -113,6 +163,214 @@ int quit_switch_game(const SwitchGameRef &game, int graceSeconds = 10);
 // Whether any emulator is showing game right now.
 bool is_switch_game_running(const SwitchGameRef &game);
 
+// The same three for a 3DS game in Azahar: up while Azahar's window title
+// names it ("Azahar 2127.1.1 | <title>"), so Azahar on its game list is not play.
+LocalSession run_n3ds_session(const N3dsEmulator &emulator, const fs::path &rom,
+                              const N3dsGameRef &game,
+                              const std::function<void()> &onStarted = {});
+int quit_n3ds_game(const N3dsGameRef &game, int graceSeconds = 10);
+bool is_n3ds_game_running(const N3dsGameRef &game);
+
+// The same three for a DS game in melonDS, DeSmuME or a RetroArch DS core: up
+// while the emulator is in the game, which its window title shows, and the
+// ROM it loaded last says which game it is (see ds_process_view).
+LocalSession run_ds_session(const DsEmulator &emulator, const fs::path &rom,
+                            const DsGameRef &game,
+                            const std::function<void()> &onStarted = {});
+int quit_ds_game(const DsGameRef &game, int graceSeconds = 10);
+bool is_ds_game_running(const DsGameRef &game);
+
+// And for a PS2 game in PCSX2 or RetroArch's PS2 core: up while the emulator
+// is in a game and the image it loaded, or its game window's title, says
+// which (see ps2_process_view).
+LocalSession run_ps2_session(const Ps2Emulator &emulator, const fs::path &rom,
+                             const Ps2GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_ps2_game(const Ps2GameRef &game, int graceSeconds = 10);
+bool is_ps2_game_running(const Ps2GameRef &game);
+
+// And for a GameCube game in Dolphin or RetroArch's Dolphin core: up while
+// the emulator is in a game and Dolphin's title (the game's id), or the image
+// it loaded, says which (see gc_process_view).
+LocalSession run_gc_session(const GcEmulator &emulator, const fs::path &rom,
+                            const GcGameRef &game,
+                            const std::function<void()> &onStarted = {});
+int quit_gc_game(const GcGameRef &game, int graceSeconds = 10);
+bool is_gc_game_running(const GcGameRef &game);
+
+// And for a Wii game in Dolphin: the same, Dolphin's processes alone (see
+// wii_emulators.h).
+LocalSession run_wii_session(const WiiEmulator &emulator, const fs::path &rom,
+                             const GcGameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_wii_game(const GcGameRef &game, int graceSeconds = 10);
+bool is_wii_game_running(const GcGameRef &game);
+
+// And for a Wii U game in Cemu: up while a Cemu window shows the game's title
+// id (see wiiu_process_view).
+LocalSession run_wiiu_session(const WiiUEmulator &emulator, const fs::path &rom,
+                              const WiiUGameRef &game,
+                              const std::function<void()> &onStarted = {});
+int quit_wiiu_game(const WiiUGameRef &game, int graceSeconds = 10);
+bool is_wiiu_game_running(const WiiUGameRef &game);
+
+// And for an original Xbox game in xemu: up while xemu has the game's disc in
+// its drive -- its window never names the game (see xbox_process_view).
+LocalSession run_xbox_session(const XboxEmulator &emulator, const fs::path &rom,
+                              const XboxGameRef &game,
+                              const std::function<void()> &onStarted = {});
+int quit_xbox_game(const XboxGameRef &game, int graceSeconds = 10);
+bool is_xbox_game_running(const XboxGameRef &game);
+
+// And for an Xbox 360 game in Xenia: up while a Xenia window shows the game's
+// title id (see xbox360_process_view). launch is what to start -- Xenia
+// Manager or Xenia (xbox360_launch) -- the game is watched for in Xenia.
+LocalSession run_xbox360_session(const Xbox360Emulator &emulator, const Xbox360Launch &launch,
+                                 const fs::path &rom, const Xbox360GameRef &game,
+                                 const std::function<void()> &onStarted = {});
+int quit_xbox360_game(const Xbox360GameRef &game, int graceSeconds = 10);
+bool is_xbox360_game_running(const Xbox360GameRef &game);
+
+// And for a PS3 game in RPCS3: up while an RPCS3 window shows the game's
+// serial (see ps3_process_view).
+LocalSession run_ps3_session(const Ps3Emulator &emulator, const fs::path &rom,
+                             const Ps3GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_ps3_game(const Ps3GameRef &game, int graceSeconds = 10);
+bool is_ps3_game_running(const Ps3GameRef &game);
+
+// And for a PS4 game in shadPS4: up while a shadPS4 window names the game's
+// title id (see ps4_window_title_id). core is the shadPS4.exe to start it in
+// (resolve_ps4_core), rom the game's folder.
+LocalSession run_ps4_session(const Ps4Core &core, const fs::path &rom, const Ps4GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_ps4_game(const Ps4GameRef &game, int graceSeconds = 10);
+bool is_ps4_game_running(const Ps4GameRef &game);
+
+// And for a PS Vita game in Vita3K: up while a Vita3K window shows the game's
+// title id (see vita_window_title_id). rom is its folder in Vita3K's storage.
+LocalSession run_vita_session(const VitaEmulator &emulator, const fs::path &rom,
+                              const VitaGameRef &game,
+                              const std::function<void()> &onStarted = {});
+int quit_vita_game(const VitaGameRef &game, int graceSeconds = 10);
+bool is_vita_game_running(const VitaGameRef &game);
+
+// And for a PS1 game in DuckStation or a RetroArch PS1 core, the same way
+// (see ps1_process_view).
+LocalSession run_ps1_session(const Ps1Emulator &emulator, const fs::path &rom,
+                             const Ps1GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_ps1_game(const Ps1GameRef &game, int graceSeconds = 10);
+bool is_ps1_game_running(const Ps1GameRef &game);
+
+// And for a PSP game in PPSSPP or RetroArch's PPSSPP core: up while PPSSPP's
+// window shows the game's serial, or RetroArch runs the core on its file
+// (see psp_process_view).
+LocalSession run_psp_session(const PspEmulator &emulator, const fs::path &rom,
+                             const PspGameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_psp_game(const PspGameRef &game, int graceSeconds = 10);
+bool is_psp_game_running(const PspGameRef &game);
+
+// And for an N64 game in Gopher64 or a RetroArch N64 core (see
+// n64_process_view).
+LocalSession run_n64_session(const N64Emulator &emulator, const fs::path &rom,
+                             const N64GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_n64_game(const N64GameRef &game, int graceSeconds = 10);
+bool is_n64_game_running(const N64GameRef &game);
+
+// And for an NES game in Mesen or a RetroArch NES core (see
+// nes_process_view).
+LocalSession run_nes_session(const NesEmulator &emulator, const fs::path &rom,
+                             const NesGameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_nes_game(const NesGameRef &game, int graceSeconds = 10);
+bool is_nes_game_running(const NesGameRef &game);
+
+// And for an Atari 2600 game in Stella or RetroArch's Stella core (see
+// a2600_process_view).
+LocalSession run_a2600_session(const A2600Emulator &emulator, const fs::path &rom,
+                             const A2600GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_a2600_game(const A2600GameRef &game, int graceSeconds = 10);
+bool is_a2600_game_running(const A2600GameRef &game);
+
+// And for an Atari 5200 game in Altirra or RetroArch's a5200 core (see
+// a5200_process_view).
+LocalSession run_a5200_session(const A5200Emulator &emulator, const fs::path &rom,
+                             const A5200GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_a5200_game(const A5200GameRef &game, int graceSeconds = 10);
+bool is_a5200_game_running(const A5200GameRef &game);
+
+// And for an Atari 7800 game in A7800 or RetroArch's ProSystem core (see
+// a7800_process_view).
+LocalSession run_a7800_session(const A7800Emulator &emulator, const fs::path &rom,
+                             const A7800GameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_a7800_game(const A7800GameRef &game, int graceSeconds = 10);
+bool is_a7800_game_running(const A7800GameRef &game);
+
+// And for an Atari Jaguar game in BigPEmu or RetroArch's Virtual Jaguar core (see
+// jaguar_process_view). args: what jaguar_launch() gave.
+LocalSession run_jaguar_session(const JaguarEmulator &emulator, const std::wstring &args,
+                             const fs::path &rom,
+                             const JaguarGameRef &game,
+                             const std::function<void()> &onStarted = {});
+int quit_jaguar_game(const JaguarGameRef &game, int graceSeconds = 10);
+bool is_jaguar_game_running(const JaguarGameRef &game);
+
+// And for a Genesis, Sega 32X or Sega CD game in BlastEm, ares, Kega Fusion or
+// one of RetroArch's cores for them (see genesis_process_view). args is what
+// genesis_launch() gave.
+LocalSession run_genesis_session(const std::string &source, const GenesisEmulator &emulator,
+                                 const std::wstring &args, const fs::path &rom,
+                                 const GenesisGameRef &game,
+                                 const std::function<void()> &onStarted = {});
+int quit_genesis_game(const GenesisGameRef &game, int graceSeconds = 10);
+bool is_genesis_game_running(const GenesisGameRef &game);
+
+// And for a Saturn game in Ymir, YabaSanshiro, Mednafen or a RetroArch Saturn
+// core (see saturn_process_view). args is what saturn_launch() gave.
+LocalSession run_saturn_session(const SaturnEmulator &emulator, const std::wstring &args,
+                                const fs::path &rom, const SaturnGameRef &game,
+                                const std::function<void()> &onStarted = {});
+int quit_saturn_game(const SaturnGameRef &game, int graceSeconds = 10);
+bool is_saturn_game_running(const SaturnGameRef &game);
+
+// And for a Dreamcast game in Flycast or RetroArch's Flycast core (see
+// dreamcast_process_view). args is what dreamcast_launch() gave.
+LocalSession run_dreamcast_session(const DreamcastEmulator &emulator, const std::wstring &args,
+                                   const fs::path &rom, const DreamcastGameRef &game,
+                                   const std::function<void()> &onStarted = {});
+int quit_dreamcast_game(const DreamcastGameRef &game, int graceSeconds = 10);
+bool is_dreamcast_game_running(const DreamcastGameRef &game);
+
+// And for a Philips CD-i game in openCDi or a RetroArch CD-i core (see
+// cdi_process_view). args is what cdi_launch() gave.
+LocalSession run_cdi_session(const CdiEmulator &emulator, const std::wstring &args,
+                                   const fs::path &rom, const CdiGameRef &game,
+                                   const std::function<void()> &onStarted = {});
+int quit_cdi_game(const CdiGameRef &game, int graceSeconds = 10);
+bool is_cdi_game_running(const CdiGameRef &game);
+
+// And for an SNES game in Snes9x, bsnes, Mesen or a RetroArch SNES core (see
+// snes_process_view).
+LocalSession run_snes_session(const SnesEmulator &emulator, const fs::path &rom,
+                              const SnesGameRef &game,
+                              const std::function<void()> &onStarted = {});
+int quit_snes_game(const SnesGameRef &game, int graceSeconds = 10);
+bool is_snes_game_running(const SnesGameRef &game);
+
+// And for a Game Boy, GBC or GBA game in mGBA, SameBoy, Mesen or a RetroArch
+// Game Boy core (see gb_process_view).
+LocalSession run_gb_session(const GbEmulator &emulator, const fs::path &rom,
+                            const GbGameRef &game,
+                            const std::function<void()> &onStarted = {});
+int quit_gb_game(const GbGameRef &game, int graceSeconds = 10);
+bool is_gb_game_running(const GbGameRef &game);
+
 bool is_game_running_in_dir(const fs::path &installDir);
 // Closes every process running from installDir: WM_CLOSE to its windows first
 // so the game can save, then TerminateProcess on whatever is still up after
@@ -191,6 +449,11 @@ void finish_play_sessions(bool handOver);
 void rekey_play_runs(const std::string &oldKey, const std::string &newKey,
                      const std::string &newName);
 
+// Whether a play thread has a run open under key: its time is not recorded yet,
+// though the emulator may already have written it to its own log. True for the
+// few seconds between a game closing and its session being filed.
+bool play_run_open(const std::string &key);
+
 // The earliest-started process running out of installDir that is not a helper.
 bool find_game_process(const fs::path &installDir, unsigned long *pid,
                        unsigned long long *created, std::string *exe);
@@ -200,12 +463,13 @@ bool find_game_process(const fs::path &installDir, unsigned long *pid,
 struct WatchTarget {
   std::string key;     // playtime key, as record_play_session() takes it
   std::string name;
-  std::string source;  // "Steam", "Local", "EA", "Riot", "Epic" or "Switch"
+  std::string source;  // "Steam", "Local", "EA", "Riot", "Epic", "Switch", "3DS", "DS", "PS1", "PS2", "N64", "NES", "SNES", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar", "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "CD-i", "Game Boy", "GBA", "GameCube", "Wii", "Wii U", "Xbox", "Xbox 360", "PS3", "PS4", "PSP" or "PS Vita"
   int appid = 0;
-  // A Switch game has no folder of its own: both are its ROM file, which is
-  // what identifies it wherever a folder would.
+  // A Switch, 3DS, DS, PS1, PS2, N64, NES, SNES, Atari 2600, Atari 5200, Atari 7800, Atari Jaguar, Genesis, Sega 32X, Sega CD, Saturn, Dreamcast, CD-i, GameCube, Wii, Wii U, Xbox, Xbox 360, PS3, PS4, PSP or PS Vita game has no folder of its own: each is its ROM file
+  // (a PS3 disc game, a PS4 game, or an installed PS Vita game: its folder),
+  // which is what identifies it wherever a folder would.
   fs::path installDir;
-  fs::path gamePath;   // the exe Play starts, local games only; a Switch ROM
+  fs::path gamePath;   // the exe Play starts, local games only; an emulated game's ROM
 
   bool operator==(const WatchTarget &o) const {
     return key == o.key && name == o.name && source == o.source && appid == o.appid &&

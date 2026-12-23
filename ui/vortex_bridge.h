@@ -18,7 +18,33 @@
 #include <string>
 #include <vector>
 
+#include "n3ds_emulator.h"
+#include "ds_emulators.h"
+#include "ps1_emulators.h"
+#include "n64_emulators.h"
+#include "nes_emulators.h"
+#include "atari2600_emulators.h"
+#include "atari5200_emulators.h"
+#include "atari7800_emulators.h"
+#include "atarijaguar_emulators.h"
+#include "genesis_emulators.h"
+#include "saturn_emulators.h"
+#include "dreamcast_emulators.h"
+#include "philips_cdi_emulators.h"
+#include "snes_emulators.h"
+#include "gameboy_emulators.h"
+#include "ps2_emulators.h"
+#include "gamecube_emulators.h"
+#include "wii_emulators.h"
+#include "wiiu_emulators.h"
+#include "xbox_emulator.h"
+#include "xbox360_emulator.h"
+#include "ps3_emulator.h"
+#include "ps4_emulator.h"
+#include "psp_emulators.h"
+#include "rom_uninstall.h"
 #include "switch_emulators.h"
+#include "vita_emulator.h"
 
 namespace fs = std::filesystem;
 
@@ -30,7 +56,7 @@ namespace legendary { class Job; class ClipboardCodeWatcher; }
 
 struct BridgeGame {
     std::string name;
-    std::string source;      // "Steam", "Epic", "Local" or "Switch"
+    std::string source;      // "Steam", "Epic", "Local", "Switch", "3DS", "DS", "PS1", "PS2", "N64", "NES", "SNES", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar", "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "CD-i", "Game Boy", "GBA", "GameCube", "Xbox", "Xbox 360", "PS3", "PSP" or "PS Vita"
     int         appid    = 0;
     long long   igdb_id  = 0;
     fs::path    installDir;
@@ -54,6 +80,83 @@ struct BridgeGame {
     // what stands for the game wherever a folder would (switch_emulators.h).
     // The title id when the ROM names one, "" when it does not.
     std::string switchTitleId;
+    // source "3DS": the same, for a ROM Azahar plays (n3ds_emulator.h).
+    std::string n3dsTitleId;
+    // source "DS": the same, for a ROM melonDS, DeSmuME or RetroArch plays
+    // (ds_emulators.h). Every file is its own game; these come from its
+    // header and banner, "" when unreadable.
+    std::string dsGameCode;
+    std::string dsBannerTitle;
+    // source "PS2": the same, for an image PCSX2 or RetroArch plays
+    // (ps2_emulators.h). The disc's serial ("SLUS-21602") and PCSX2's name
+    // for it (GameIndex.yaml, else its game list cache), "" when unknown.
+    std::string ps2Serial;
+    std::string ps2GameTitle;
+    std::string ps2GameTitleEn;
+    // source "PS1": the same, for an image DuckStation or RetroArch plays
+    // (ps1_emulators.h). The disc's serial ("SLUS-00067") and DuckStation's
+    // name for it (gamedb.yaml), "" when unknown.
+    std::string ps1Serial;
+    std::string ps1GameTitle;
+    std::string ps1GameTitleOther;
+    // source "N64": the same, for a ROM Gopher64 or RetroArch plays
+    // (n64_emulators.h). Its header's internal name ("SUPER MARIO 64") and
+    // game code ("NSME"), "" when unreadable.
+    std::string n64InternalName;
+    std::string n64GameCode;
+    // source "NES": a ROM Mesen or RetroArch plays (nes_emulators.h). An FDS
+    // disk's 3-character game code, "" for a cartridge.
+    std::string nesGameCode;
+    // source "SNES": a ROM Snes9x, bsnes, Mesen or RetroArch plays
+    // (snes_emulators.h). Its header's title ("SUPER MARIOWORLD"), "" when
+    // unreadable.
+    std::string snesInternalName;
+    // source "Game Boy" (GB and GBC ROMs) or "GBA": a ROM mGBA, SameBoy, Mesen
+    // or RetroArch plays (gameboy_emulators.h). Its model ("GB", "GBC" or
+    // "GBA") and its header's title ("POKEMON YELLOW"), "" when unreadable.
+    std::string gbModel;
+    std::string gbInternalName;
+    // source "GameCube": a disc Dolphin or RetroArch plays
+    // (gamecube_emulators.h). Its game id ("GXXE01") and Dolphin's name for
+    // it (wiitdb), "" when unknown. One card stands for every disc.
+    std::string gcGameId;
+    std::string gcGameTitle;
+    // source "Wii": a disc Dolphin plays (wii_emulators.h). Its game id
+    // ("RSBE01") and Dolphin's name for it, "" when unknown.
+    std::string wiiGameId;
+    std::string wiiGameTitle;
+    // source "Wii U": a game folder, archive or image Cemu plays
+    // (wiiu_emulators.h). Its title id ("0005000010143600") and meta.xml's or
+    // Cemu's name for it, "" when unknown.
+    std::string wiiuTitleId;
+    std::string wiiuTitle;
+    // source "Xbox": a disc image xemu plays (xbox_emulator.h). Its XBE's
+    // title id ("4541000D") and title, "" when unreadable.
+    std::string xboxTitleId;
+    std::string xboxGameTitle;
+    // source "Xbox 360": a disc image, extracted default.xex or GOD/Arcade
+    // package Xenia plays (xbox360_emulator.h). Its XEX's title id
+    // ("545A07D2"), its title from Xenia Manager's list or the package, and
+    // other names Xenia shows it under.
+    std::string x360TitleId;
+    std::string x360GameTitle;
+    std::vector<std::string> x360AltNames;
+    // source "PS3": a disc folder, .iso or installed game RPCS3 plays
+    // (ps3_emulator.h). Its serial ("BCUS98119") and PARAM.SFO's title.
+    std::string ps3Serial;
+    std::string ps3Title;
+    // source "PS4": a game's folder, which shadPS4 plays (ps4_emulator.h). Its
+    // title id ("CUSA00900").
+    std::string ps4TitleId;
+    // source "PS Vita": a game installed in Vita3K (vita_emulator.h). Its title
+    // id ("PCSE00333") and param.sfo's short title.
+    std::string vitaTitleId;
+    std::string vitaShortTitle;
+    // source "PSP": an image, .pbp or installed game PPSSPP or RetroArch's
+    // PPSSPP core plays (psp_emulators.h). Its serial ("ULUS10466") and
+    // PARAM.SFO's title.
+    std::string pspSerial;
+    std::string pspTitle;
 };
 
 class VortexBridge : public QObject {
@@ -70,6 +173,99 @@ class VortexBridge : public QObject {
     Q_PROPERTY(QVariantList switchEmulators  READ switchEmulators  NOTIFY switchEmulatorsChanged)
     Q_PROPERTY(QVariantList switchRomFolders READ switchRomFolders NOTIFY switchEmulatorsChanged)
     Q_PROPERTY(bool         switchScanning   READ switchScanning   NOTIFY switchEmulatorsChanged)
+    // Azahar, when it is set up for PLAY on 3DS games (no row, or one:
+    // {id, brand, version, exe, missing}), and the ROM folders its own config
+    // lists. scanSwitchEmulators() and addSwitchEmulator() find it too.
+    Q_PROPERTY(QVariantList n3dsEmulators  READ n3dsEmulators  NOTIFY n3dsEmulatorChanged)
+    Q_PROPERTY(QVariantList n3dsRomFolders READ n3dsRomFolders NOTIFY n3dsEmulatorChanged)
+    // DS emulators set up for PLAY ({id, brand, version, exe, core, isDefault,
+    // missing}; a RetroArch row per DS core), and the folders DS games are
+    // found in ({path, from, deep, own, missing}; own: added in Vortex).
+    // scanSwitchEmulators() and addSwitchEmulator() find them too.
+    Q_PROPERTY(QVariantList dsEmulators  READ dsEmulators  NOTIFY dsEmulatorsChanged)
+    Q_PROPERTY(QVariantList dsRomFolders READ dsRomFolders NOTIFY dsEmulatorsChanged)
+    // The same for PS2: PCSX2 and RetroArch's PS2 core, and the folders PS2
+    // games are found in. scanSwitchEmulators() and addSwitchEmulator() find
+    // them too.
+    Q_PROPERTY(QVariantList ps2Emulators  READ ps2Emulators  NOTIFY ps2EmulatorsChanged)
+    Q_PROPERTY(QVariantList ps2RomFolders READ ps2RomFolders NOTIFY ps2EmulatorsChanged)
+    // And for PS1: DuckStation and a RetroArch row per PS1 core.
+    Q_PROPERTY(QVariantList ps1Emulators  READ ps1Emulators  NOTIFY ps1EmulatorsChanged)
+    Q_PROPERTY(QVariantList ps1RomFolders READ ps1RomFolders NOTIFY ps1EmulatorsChanged)
+    // And for N64: Gopher64 and a RetroArch row per N64 core.
+    Q_PROPERTY(QVariantList n64Emulators  READ n64Emulators  NOTIFY n64EmulatorsChanged)
+    Q_PROPERTY(QVariantList n64RomFolders READ n64RomFolders NOTIFY n64EmulatorsChanged)
+    // And for NES: Mesen and a RetroArch row per NES core.
+    Q_PROPERTY(QVariantList nesEmulators  READ nesEmulators  NOTIFY nesEmulatorsChanged)
+    Q_PROPERTY(QVariantList nesRomFolders READ nesRomFolders NOTIFY nesEmulatorsChanged)
+    // And for Atari 2600: Stella and RetroArch's Stella core.
+    Q_PROPERTY(QVariantList a2600Emulators  READ a2600Emulators  NOTIFY a2600EmulatorsChanged)
+    Q_PROPERTY(QVariantList a2600RomFolders READ a2600RomFolders NOTIFY a2600EmulatorsChanged)
+    // And for Atari 5200: Altirra and RetroArch's a5200 core.
+    Q_PROPERTY(QVariantList a5200Emulators  READ a5200Emulators  NOTIFY a5200EmulatorsChanged)
+    Q_PROPERTY(QVariantList a5200RomFolders READ a5200RomFolders NOTIFY a5200EmulatorsChanged)
+    // And for Atari 7800: A7800 and RetroArch's ProSystem core.
+    Q_PROPERTY(QVariantList a7800Emulators  READ a7800Emulators  NOTIFY a7800EmulatorsChanged)
+    Q_PROPERTY(QVariantList a7800RomFolders READ a7800RomFolders NOTIFY a7800EmulatorsChanged)
+    // And for Atari Jaguar: BigPEmu and RetroArch's Virtual Jaguar core.
+    Q_PROPERTY(QVariantList jaguarEmulators  READ jaguarEmulators  NOTIFY jaguarEmulatorsChanged)
+    Q_PROPERTY(QVariantList jaguarRomFolders READ jaguarRomFolders NOTIFY jaguarEmulatorsChanged)
+    // And for Genesis, Sega 32X and Sega CD: BlastEm, ares, Kega Fusion and a
+    // RetroArch row per core. One list, with a default per console.
+    Q_PROPERTY(QVariantList genesisEmulators  READ genesisEmulators  NOTIFY genesisEmulatorsChanged)
+    Q_PROPERTY(QVariantList genesisRomFolders READ genesisRomFolders NOTIFY genesisEmulatorsChanged)
+    // And for Saturn: Ymir, YabaSanshiro, Mednafen and a RetroArch row per core.
+    Q_PROPERTY(QVariantList saturnEmulators  READ saturnEmulators  NOTIFY saturnEmulatorsChanged)
+    Q_PROPERTY(QVariantList saturnRomFolders READ saturnRomFolders NOTIFY saturnEmulatorsChanged)
+    // And for Dreamcast: Flycast and RetroArch's Flycast core.
+    Q_PROPERTY(QVariantList dreamcastEmulators  READ dreamcastEmulators  NOTIFY dreamcastEmulatorsChanged)
+    Q_PROPERTY(QVariantList dreamcastRomFolders READ dreamcastRomFolders NOTIFY dreamcastEmulatorsChanged)
+    // And for the Philips CD-i: openCDi and a RetroArch row per core.
+    Q_PROPERTY(QVariantList cdiEmulators  READ cdiEmulators  NOTIFY cdiEmulatorsChanged)
+    Q_PROPERTY(QVariantList cdiRomFolders READ cdiRomFolders NOTIFY cdiEmulatorsChanged)
+    // And for SNES: Snes9x, bsnes, Mesen and a RetroArch row per SNES core.
+    Q_PROPERTY(QVariantList snesEmulators  READ snesEmulators  NOTIFY snesEmulatorsChanged)
+    Q_PROPERTY(QVariantList snesRomFolders READ snesRomFolders NOTIFY snesEmulatorsChanged)
+    // And for Game Boy, GBC and GBA: mGBA, SameBoy, Mesen and a RetroArch row
+    // per Game Boy core. Each row says which models it plays and which
+    // model's default it is.
+    Q_PROPERTY(QVariantList gbEmulators  READ gbEmulators  NOTIFY gbEmulatorsChanged)
+    Q_PROPERTY(QVariantList gbRomFolders READ gbRomFolders NOTIFY gbEmulatorsChanged)
+    // And for GameCube: Dolphin and RetroArch's Dolphin core.
+    Q_PROPERTY(QVariantList gcEmulators  READ gcEmulators  NOTIFY gcEmulatorsChanged)
+    Q_PROPERTY(QVariantList gcRomFolders READ gcRomFolders NOTIFY gcEmulatorsChanged)
+    Q_PROPERTY(QVariantList wiiEmulators  READ wiiEmulators  NOTIFY wiiEmulatorsChanged)
+    Q_PROPERTY(QVariantList wiiRomFolders READ wiiRomFolders NOTIFY wiiEmulatorsChanged)
+    // And for the Wii U: Cemu, and the folders its games are found in.
+    Q_PROPERTY(QVariantList wiiuEmulators  READ wiiuEmulators  NOTIFY wiiuEmulatorsChanged)
+    Q_PROPERTY(QVariantList wiiuRomFolders READ wiiuRomFolders NOTIFY wiiuEmulatorsChanged)
+    // And for the original Xbox: xemu (no row, or one: {id, brand, version,
+    // exe, missing}), and the folders its games are found in ({path, from,
+    // deep, own, missing}; own: added in Vortex, else xemu's games_dir).
+    Q_PROPERTY(QVariantList xboxEmulators  READ xboxEmulators  NOTIFY xboxEmulatorChanged)
+    Q_PROPERTY(QVariantList xboxRomFolders READ xboxRomFolders NOTIFY xboxEmulatorChanged)
+    // And for the Xbox 360: Xenia (no row, or one: {id, brand, version, exe,
+    // manager, missing}; manager: the Xenia Manager it is started through),
+    // and the folders its games are found in ({path, from, deep, own, missing}).
+    Q_PROPERTY(QVariantList xbox360Emulators  READ xbox360Emulators  NOTIFY xbox360EmulatorChanged)
+    Q_PROPERTY(QVariantList xbox360RomFolders READ xbox360RomFolders NOTIFY xbox360EmulatorChanged)
+    // And for the PS3: RPCS3 (no row, or one: {id, brand, version, exe,
+    // missing}), and the folders its games are found in besides its own list
+    // and hard drive ({path, from, deep, own, missing}).
+    Q_PROPERTY(QVariantList ps3Emulators  READ ps3Emulators  NOTIFY ps3EmulatorChanged)
+    Q_PROPERTY(QVariantList ps3RomFolders READ ps3RomFolders NOTIFY ps3EmulatorChanged)
+    // And for the PS4: shadPS4 (no row, or one: {id, brand, version, exe,
+    // missing, ready, viaLauncher}); version: the shadPS4 that plays; ready:
+    // there is one; viaLauncher: it is the one selected in the QtLauncher. And
+    // the folders its games are found in ({path, from, deep, own, missing}).
+    Q_PROPERTY(QVariantList ps4Emulators  READ ps4Emulators  NOTIFY ps4EmulatorChanged)
+    Q_PROPERTY(QVariantList ps4RomFolders READ ps4RomFolders NOTIFY ps4EmulatorChanged)
+    // And for the PS Vita: Vita3K (no row, or one: {id, brand, version, exe,
+    // missing, storage}); storage: the folder its installed games are in.
+    Q_PROPERTY(QVariantList vitaEmulators READ vitaEmulators NOTIFY vitaEmulatorChanged)
+    // And for the PSP: PPSSPP and RetroArch's PPSSPP core, as for PS1.
+    Q_PROPERTY(QVariantList pspEmulators  READ pspEmulators  NOTIFY pspEmulatorsChanged)
+    Q_PROPERTY(QVariantList pspRomFolders READ pspRomFolders NOTIFY pspEmulatorsChanged)
     // Owned games the user hearted, and saved unowned games. Separate concepts:
     // a favourite is taste (and feeds the recommender), a wishlist entry is
     // intent to acquire (and deliberately does not).
@@ -163,9 +359,28 @@ class VortexBridge : public QObject {
     // Whether the name and store mark under each Library, Favorites and Played
     // card are dropped, leaving the cover alone. On unless turned off.
     Q_PROPERTY(bool         hideCardTitles READ hideCardTitles NOTIFY hideCardTitlesChanged)
-    // Whether Browse's Upcoming rail keeps only games enough people follow on
-    // IGDB. On unless turned off; off lets the placeholder listings through.
-    Q_PROPERTY(bool         upcomingHypedOnly READ upcomingHypedOnly NOTIFY upcomingHypedOnlyChanged)
+    // Whether Browse's rails -- newly announced, new releases and upcoming --
+    // keep only games enough people follow on IGDB. On unless turned off; off
+    // lets the placeholder listings through.
+    Q_PROPERTY(bool         browseHypedOnly READ browseHypedOnly NOTIFY browseHypedOnlyChanged)
+    // The AI slop filter: hide games whose Steam AI disclosure or IGDB
+    // keywords say their art, voices or writing were AI-generated, plus any
+    // the user marked, from Recommendations and Browse. On unless turned off.
+    Q_PROPERTY(bool         aiSlopFilter READ aiSlopFilter NOTIFY aiSlopFilterChanged)
+    // The games marked by hand: [{ igdbId, name }], oldest first. Persisted.
+    Q_PROPERTY(QVariantList aiSlopMarks READ aiSlopMarks NOTIFY aiSlopMarksChanged)
+    // Games the user unblocked from the blocked-games list:
+    // [{ steamAppId, igdbId, name, why }], newest last. Persisted; shown again
+    // everywhere the filter would hide them.
+    Q_PROPERTY(QVariantList aiSlopAllowed READ aiSlopAllowed NOTIFY aiSlopAllowedChanged)
+    // The games the filter hides right now, for Settings' blocked-games list
+    // (loadAiSlopBlocked): [{ steamAppId, igdbId, name, owned, why, marked,
+    // flagged }], library games first. Empty until loaded.
+    Q_PROPERTY(QVariantList aiSlopBlocked READ aiSlopBlocked NOTIFY aiSlopBlockedChanged)
+    Q_PROPERTY(bool         aiSlopBlockedLoading READ aiSlopBlockedLoading NOTIFY aiSlopBlockedChanged)
+    // The Browse rails folded to their titles, by id ("new", "upcoming",
+    // "announced"). Empty -- every rail open -- unless the user folds one.
+    Q_PROPERTY(QStringList  browseFoldedRails READ browseFoldedRails NOTIFY browseFoldedRailsChanged)
 
     // ---- Owned Steam games that are not installed ------------------------
     // The Library's NOT INSTALLED toggle. Steam keeps no complete list of what
@@ -186,6 +401,9 @@ class VortexBridge : public QObject {
     // One line for the Library to show above the grid: why the list is empty
     // or stale. Empty when there is nothing to say.
     Q_PROPERTY(QString      steamOwnedStatus READ steamOwnedStatus NOTIFY steamAccountChanged)
+    // True while a Steam or Epic owned-list fetch is running, for the
+    // Library's refresh button.
+    Q_PROPERTY(bool         ownedRefreshing  READ ownedRefreshing  NOTIFY ownedRefreshingChanged)
 
     // ---- Scan progress ---------------------------------------------------
     // The library scan used to hide behind a full-screen modal overlay with an
@@ -218,6 +436,9 @@ class VortexBridge : public QObject {
     // (-1 = unknown or none), and whether one has ever held the full pool.
     Q_PROPERTY(double  catalogAgeDays     READ catalogAgeDays     NOTIFY catalogInfoChanged)
     Q_PROPERTY(bool    fullCatalogFetched READ fullCatalogFetched NOTIFY catalogInfoChanged)
+    // The Settings "Refresh artwork" row: true from the press until the
+    // re-download it starts has swapped the new art in.
+    Q_PROPERTY(bool    artworkRefreshing READ isArtworkRefreshing NOTIFY artworkRefreshingChanged)
 
     // One sentence naming what is actually broken, or empty when nothing is.
     // Rendered on the Recommendations header because that line is always
@@ -254,6 +475,11 @@ class VortexBridge : public QObject {
     Q_PROPERTY(QVariantList browseUpcoming        READ browseUpcoming        NOTIFY browseUpcomingChanged)
     Q_PROPERTY(bool         browseUpcomingLoading READ browseUpcomingLoading NOTIFY browseUpcomingChanged)
     Q_PROPERTY(QString      browseUpcomingStatus  READ browseUpcomingStatus  NOTIFY browseUpcomingChanged)
+    // Above both: unreleased games IGDB added lately, newest entry first --
+    // the nearest thing IGDB has to an announce date.
+    Q_PROPERTY(QVariantList browseAnnounced        READ browseAnnounced        NOTIFY browseAnnouncedChanged)
+    Q_PROPERTY(bool         browseAnnouncedLoading READ browseAnnouncedLoading NOTIFY browseAnnouncedChanged)
+    Q_PROPERTY(QString      browseAnnouncedStatus  READ browseAnnouncedStatus  NOTIFY browseAnnouncedChanged)
 
     // Where each game is, by name, for the Play button: launching from the
     // press until the game is up, running until it exits. runningGames is
@@ -349,7 +575,13 @@ public:
     int          trailerQuality()     const { return m_trailerQuality; }
     double       cardScale() const { return m_cardScale; }
     bool         hideCardTitles() const { return m_hideCardTitles; }
-    bool         upcomingHypedOnly() const { return m_upcomingHypedOnly; }
+    bool         browseHypedOnly() const { return m_browseHypedOnly; }
+    bool         aiSlopFilter() const { return m_aiSlopFilter; }
+    QVariantList aiSlopMarks() const { return m_aiSlopMarks; }
+    QVariantList aiSlopAllowed() const { return m_aiSlopAllowed; }
+    QVariantList aiSlopBlocked() const { return m_aiSlopBlocked; }
+    bool         aiSlopBlockedLoading() const { return m_aiSlopBlockedLoading; }
+    QStringList  browseFoldedRails() const { return m_browseFoldedRails; }
     bool         showUninstalled() const { return m_showUninstalled; }
     QVariantList ownedSteamGames() const { return m_ownedSteamGames; }
     bool         reduceMotion() const;
@@ -383,6 +615,13 @@ public:
     QVariantList browseUpcoming()        const { return m_browseUpcoming; }
     bool         browseUpcomingLoading() const { return m_browseUpcomingLoading; }
     QString      browseUpcomingStatus()  const { return m_browseUpcomingStatus; }
+    QVariantList browseAnnounced()        const { return m_browseAnnounced; }
+    bool         browseAnnouncedLoading() const { return m_browseAnnouncedLoading; }
+    QString      browseAnnouncedStatus()  const { return m_browseAnnouncedStatus; }
+
+    // Where the usable part (above the taskbar) of the screen holding this
+    // point ends. QML's Screen only knows that for all screens together.
+    Q_INVOKABLE qreal usableScreenBottom(qreal x, qreal y) const;
 
     // The current map for one game by name, including artwork and metadata
     // that landed after the list was published. Reference artRevision in the
@@ -407,6 +646,14 @@ public:
     // library_600x900.jpg, SteamGridDB's grid for the appid, Steam's
     // header.jpg -- one link per call.
     Q_INVOKABLE void ownedSteamCoverFailed(int appId, QString url);
+    // The Library's refresh button: Steam's and Epic's owned lists again now,
+    // each only if signed in there.
+    Q_INVOKABLE void refreshOwnedLibraries();
+    // SteamLogin.qml, once it exists: the startup read of Steam's owned list,
+    // ahead of the mood picker and the scan.
+    Q_INVOKABLE void ownedStartupRefresh();
+    // SteamLogin.qml, when a library read ends however it ended.
+    Q_INVOKABLE void steamOwnedReadFinished(QString outcome);
 
     // An unowned game's cached live art URL would not load. Checked with a
     // HEAD; only a definitive miss (the CDN says it is gone) evicts it from
@@ -434,13 +681,65 @@ public:
     QVariantList switchEmulators() const;
     QVariantList switchRomFolders() const;
     bool         switchScanning() const { return m_switchScanning; }
+    QVariantList n3dsEmulators() const;
+    QVariantList n3dsRomFolders() const;
+    QVariantList dsEmulators() const;
+    QVariantList dsRomFolders() const;
+    QVariantList ps2Emulators() const;
+    QVariantList ps2RomFolders() const;
+    QVariantList ps1Emulators() const;
+    QVariantList ps1RomFolders() const;
+    QVariantList n64Emulators() const;
+    QVariantList n64RomFolders() const;
+    QVariantList nesEmulators() const;
+    QVariantList nesRomFolders() const;
+    QVariantList a2600Emulators() const;
+    QVariantList a2600RomFolders() const;
+    QVariantList a5200Emulators() const;
+    QVariantList a5200RomFolders() const;
+    QVariantList a7800Emulators() const;
+    QVariantList a7800RomFolders() const;
+    QVariantList jaguarEmulators() const;
+    QVariantList jaguarRomFolders() const;
+    QVariantList genesisEmulators() const;
+    QVariantList genesisRomFolders() const;
+    QVariantList saturnEmulators() const;
+    QVariantList saturnRomFolders() const;
+    QVariantList dreamcastEmulators() const;
+    QVariantList dreamcastRomFolders() const;
+    QVariantList cdiEmulators() const;
+    QVariantList cdiRomFolders() const;
+    QVariantList snesEmulators() const;
+    QVariantList snesRomFolders() const;
+    QVariantList gbEmulators() const;
+    QVariantList gbRomFolders() const;
+    QVariantList gcEmulators() const;
+    QVariantList gcRomFolders() const;
+    QVariantList wiiEmulators() const;
+    QVariantList wiiRomFolders() const;
+    QVariantList wiiuEmulators() const;
+    QVariantList wiiuRomFolders() const;
+    QVariantList xboxEmulators() const;
+    QVariantList xboxRomFolders() const;
+    QVariantList xbox360Emulators() const;
+    QVariantList xbox360RomFolders() const;
+    QVariantList ps3Emulators() const;
+    QVariantList ps3RomFolders() const;
+    QVariantList ps4Emulators() const;
+    QVariantList ps4RomFolders() const;
+    QVariantList vitaEmulators() const;
+    QVariantList pspEmulators() const;
+    QVariantList pspRomFolders() const;
 
-    // Looks through a folder (and four levels below it) for Switch emulators,
-    // keeping the newest of each, off the UI thread. Answers through
-    // switchScanFinished(), then rescans the library.
+    // Looks through a folder (and four levels below it) for Switch emulators
+    // and Azahar, keeping the newest of each, off the UI thread. Answers
+    // through switchScanFinished(), then rescans the library.
     Q_INVOKABLE void    scanSwitchEmulators(QString folderUrl);
-    // One emulator picked by hand. Returns "" when added, else why not.
+    // One emulator picked by hand, Switch or Azahar. Returns "" when added,
+    // else why not.
     Q_INVOKABLE QString addSwitchEmulator(QString exeUrl);
+    // Takes Azahar out of Vortex; nothing on disk is touched.
+    Q_INVOKABLE void    removeN3dsEmulator();
     Q_INVOKABLE void    removeSwitchEmulator(QString id);
     Q_INVOKABLE void    setDefaultSwitchEmulator(QString id);
     // The emulator one Switch game (by its installDir, the ROM) starts in;
@@ -448,6 +747,166 @@ public:
     Q_INVOKABLE void    setGameSwitchEmulator(QString installDir, QString id);
     // That game's own choice, "" when it follows the default.
     Q_INVOKABLE QString gameSwitchEmulator(QString installDir) const;
+    // The same for DS: remove one, make one the default, and one game's own
+    // choice (by its installDir, the ROM; "" follows the default).
+    Q_INVOKABLE void    removeDsEmulator(QString id);
+    Q_INVOKABLE void    setDefaultDsEmulator(QString id);
+    Q_INVOKABLE void    setGameDsEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameDsEmulator(QString installDir) const;
+    // DS ROM folders kept in Vortex itself, searched into subfolders. Both
+    // rescan the library.
+    Q_INVOKABLE void    addDsRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeDsRomFolder(QString folder);
+    // And all of it again for PS2.
+    Q_INVOKABLE void    removePs2Emulator(QString id);
+    Q_INVOKABLE void    setDefaultPs2Emulator(QString id);
+    Q_INVOKABLE void    setGamePs2Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gamePs2Emulator(QString installDir) const;
+    Q_INVOKABLE void    addPs2RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removePs2RomFolder(QString folder);
+    // And for PS1.
+    Q_INVOKABLE void    removePs1Emulator(QString id);
+    Q_INVOKABLE void    setDefaultPs1Emulator(QString id);
+    Q_INVOKABLE void    setGamePs1Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gamePs1Emulator(QString installDir) const;
+    Q_INVOKABLE void    addPs1RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removePs1RomFolder(QString folder);
+    // And for N64.
+    Q_INVOKABLE void    removeN64Emulator(QString id);
+    Q_INVOKABLE void    setDefaultN64Emulator(QString id);
+    Q_INVOKABLE void    setGameN64Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameN64Emulator(QString installDir) const;
+    Q_INVOKABLE void    addN64RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeN64RomFolder(QString folder);
+    // And for NES.
+    Q_INVOKABLE void    removeNesEmulator(QString id);
+    Q_INVOKABLE void    setDefaultNesEmulator(QString id);
+    Q_INVOKABLE void    setGameNesEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameNesEmulator(QString installDir) const;
+    Q_INVOKABLE void    addNesRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeNesRomFolder(QString folder);
+    // And for Atari 2600.
+    Q_INVOKABLE void    removeA2600Emulator(QString id);
+    Q_INVOKABLE void    setDefaultA2600Emulator(QString id);
+    Q_INVOKABLE void    setGameA2600Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameA2600Emulator(QString installDir) const;
+    Q_INVOKABLE void    addA2600RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeA2600RomFolder(QString folder);
+    // And for Atari 5200.
+    Q_INVOKABLE void    removeA5200Emulator(QString id);
+    Q_INVOKABLE void    setDefaultA5200Emulator(QString id);
+    Q_INVOKABLE void    setGameA5200Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameA5200Emulator(QString installDir) const;
+    Q_INVOKABLE void    addA5200RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeA5200RomFolder(QString folder);
+    // And for Atari 7800.
+    Q_INVOKABLE void    removeA7800Emulator(QString id);
+    Q_INVOKABLE void    setDefaultA7800Emulator(QString id);
+    Q_INVOKABLE void    setGameA7800Emulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameA7800Emulator(QString installDir) const;
+    Q_INVOKABLE void    addA7800RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeA7800RomFolder(QString folder);
+    // And for Atari Jaguar.
+    Q_INVOKABLE void    removeJaguarEmulator(QString id);
+    Q_INVOKABLE void    setDefaultJaguarEmulator(QString id);
+    Q_INVOKABLE void    setGameJaguarEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameJaguarEmulator(QString installDir) const;
+    Q_INVOKABLE void    addJaguarRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeJaguarRomFolder(QString folder);
+    // The ids of the ones that play this game: not every one plays a Jaguar CD.
+    Q_INVOKABLE QStringList jaguarEmulatorsFor(QString installDir) const;
+    // And for Genesis, Sega 32X and Sega CD. source is one of those three, and
+    // picks which console's default is set.
+    Q_INVOKABLE void    removeGenesisEmulator(QString id);
+    Q_INVOKABLE void    setDefaultGenesisEmulator(QString id, QString source);
+    Q_INVOKABLE void    setGameGenesisEmulator(QString installDir, QString id, QString source);
+    Q_INVOKABLE QString gameGenesisEmulator(QString installDir) const;
+    // The rows of genesisEmulators that can play source's games, isDefault
+    // being that console's.
+    Q_INVOKABLE QVariantList genesisEmulatorsFor(QString source) const;
+    Q_INVOKABLE void    addGenesisRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeGenesisRomFolder(QString folder);
+    // And for Saturn.
+    Q_INVOKABLE void    removeSaturnEmulator(QString id);
+    Q_INVOKABLE void    setDefaultSaturnEmulator(QString id);
+    Q_INVOKABLE void    setGameSaturnEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameSaturnEmulator(QString installDir) const;
+    Q_INVOKABLE void    addSaturnRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeSaturnRomFolder(QString folder);
+    // And for Dreamcast.
+    Q_INVOKABLE void    removeDreamcastEmulator(QString id);
+    Q_INVOKABLE void    setDefaultDreamcastEmulator(QString id);
+    Q_INVOKABLE void    setGameDreamcastEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameDreamcastEmulator(QString installDir) const;
+    Q_INVOKABLE void    addDreamcastRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeDreamcastRomFolder(QString folder);
+    // And for the CD-i.
+    Q_INVOKABLE void    removeCdiEmulator(QString id);
+    Q_INVOKABLE void    setDefaultCdiEmulator(QString id);
+    Q_INVOKABLE void    setGameCdiEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameCdiEmulator(QString installDir) const;
+    Q_INVOKABLE void    addCdiRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeCdiRomFolder(QString folder);
+    // And for SNES.
+    Q_INVOKABLE void    removeSnesEmulator(QString id);
+    Q_INVOKABLE void    setDefaultSnesEmulator(QString id);
+    Q_INVOKABLE void    setGameSnesEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameSnesEmulator(QString installDir) const;
+    Q_INVOKABLE void    addSnesRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeSnesRomFolder(QString folder);
+    // And for Game Boy, GBC and GBA. model is "GB" (GB and GBC games) or "GBA".
+    Q_INVOKABLE void    removeGbEmulator(QString id);
+    Q_INVOKABLE void    setDefaultGbEmulator(QString id, QString model);
+    Q_INVOKABLE void    setGameGbEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameGbEmulator(QString installDir) const;
+    // The rows of gbEmulators that can play the ROM at installDir.
+    Q_INVOKABLE QVariantList gbEmulatorsFor(QString installDir) const;
+    Q_INVOKABLE void    addGbRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeGbRomFolder(QString folder);
+    // And for GameCube.
+    Q_INVOKABLE void    removeGcEmulator(QString id);
+    Q_INVOKABLE void    setDefaultGcEmulator(QString id);
+    Q_INVOKABLE void    setGameGcEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gameGcEmulator(QString installDir) const;
+    Q_INVOKABLE void    addGcRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeGcRomFolder(QString folder);
+    Q_INVOKABLE void    removeWiiEmulator(QString id);
+    Q_INVOKABLE void    setDefaultWiiEmulator(QString id);
+    Q_INVOKABLE void    addWiiRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeWiiRomFolder(QString folder);
+    Q_INVOKABLE void    removeWiiUEmulator(QString id);
+    Q_INVOKABLE void    setDefaultWiiUEmulator(QString id);
+    Q_INVOKABLE void    addWiiURomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeWiiURomFolder(QString folder);
+    // And for the original Xbox: xemu out of Vortex (nothing on disk is
+    // touched), and Vortex's own Xbox game folders.
+    Q_INVOKABLE void    removeXboxEmulator();
+    Q_INVOKABLE void    addXboxRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeXboxRomFolder(QString folder);
+    // And for the Xbox 360: Xenia out of Vortex (nothing on disk is touched),
+    // and Vortex's own Xbox 360 game folders.
+    Q_INVOKABLE void    removeXbox360Emulator();
+    Q_INVOKABLE void    addXbox360RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removeXbox360RomFolder(QString folder);
+    // And for the PS3: RPCS3 out of Vortex (nothing on disk is touched), and
+    // Vortex's own PS3 game folders.
+    Q_INVOKABLE void    removePs3Emulator();
+    Q_INVOKABLE void    addPs3RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removePs3RomFolder(QString folder);
+    // And for the PS4: shadPS4 out of Vortex (nothing on disk is touched), and
+    // Vortex's own PS4 game folders.
+    Q_INVOKABLE void    removePs4Emulator();
+    Q_INVOKABLE void    addPs4RomFolder(QString folderUrl);
+    Q_INVOKABLE void    removePs4RomFolder(QString folder);
+    // And for the PS Vita: Vita3K out of Vortex (nothing on disk is touched).
+    Q_INVOKABLE void    removeVitaEmulator();
+    // And for the PSP, as for PS1.
+    Q_INVOKABLE void    removePspEmulator(QString id);
+    Q_INVOKABLE void    setDefaultPspEmulator(QString id);
+    Q_INVOKABLE void    setGamePspEmulator(QString installDir, QString id);
+    Q_INVOKABLE QString gamePspEmulator(QString installDir) const;
+    Q_INVOKABLE void    addPspRomFolder(QString folderUrl);
+    Q_INVOKABLE void    removePspRomFolder(QString folder);
 
     // Called by the QML mood picker on startup; triggers a full scan.
     Q_INVOKABLE void   initialize(int mood);
@@ -508,7 +967,30 @@ public:
     Q_INVOKABLE void   setHideCardTitles(bool enabled);
 
     // Persists the Upcoming rail's hype filter and refetches the rail.
-    Q_INVOKABLE void   setUpcomingHypedOnly(bool enabled);
+    Q_INVOKABLE void   setBrowseHypedOnly(bool enabled);
+
+    // The AI slop filter. Persists, re-ranks and refetches Browse, so
+    // turning it off brings hidden games straight back.
+    Q_INVOKABLE void   setAiSlopFilter(bool enabled);
+    // Hand marks for what neither Steam nor IGDB flags. Marking drops the game
+    // from Browse at once and re-ranks; unmarking re-ranks and refetches.
+    Q_INVOKABLE void   markAiSlop(qlonglong igdbId, const QString &name);
+    Q_INVOKABLE void   unmarkAiSlop(qlonglong igdbId);
+    Q_INVOKABLE bool   isAiSlopMarked(qlonglong igdbId) const;
+    // The same marks from a game card's ⋮ menu, where the card may not carry
+    // an IGDB id: igdbIdFor() finds one offline (the scan's games, then the
+    // resolution cache), 0 when neither knows the title. A mark made without
+    // one is matched on its name, as recommend.py already does.
+    Q_INVOKABLE qlonglong igdbIdFor(const QString &name) const;
+    Q_INVOKABLE bool   isAiSlopMarkedFor(qlonglong igdbId, const QString &name) const;
+    Q_INVOKABLE void   unmarkAiSlopFor(qlonglong igdbId, const QString &name);
+    // The blocked-games list: reads it fresh (ai_disclosure.py --list, plus
+    // the marks), takes a game off it -- unmarking it, and allowing it if
+    // Steam or IGDB flag it -- or puts an unblocked game back.
+    Q_INVOKABLE void   loadAiSlopBlocked();
+    Q_INVOKABLE void   unblockAiSlop(const QVariantMap &game);
+    Q_INVOKABLE void   reblockAiSlop(const QVariantMap &entry);
+    Q_INVOKABLE void   setBrowseRailFolded(const QString &rail, bool folded);
 
     // Persists the Library's NOT INSTALLED toggle. Turning it on asks for a
     // fresh owned-games list when signed in to Steam.
@@ -571,7 +1053,8 @@ public:
     Q_INVOKABLE void   signOutEpic(QObject *profile);
     // Fetches the owned list again when signed in; at most every ten minutes
     // unless force.
-    Q_INVOKABLE void   requestOwnedEpicRefresh(bool force = false);
+    Q_INVOKABLE void   requestOwnedEpicRefresh(bool force = false,
+                                               const QString &trigger = QStringLiteral("scan finished"));
     // Drives Epic games can go on, for InstallPicker; answers epicDrivesReady.
     Q_INVOKABLE void   requestEpicDrives();
     // Installs an owned game into basePath (a "<drive>:/Epic Games" folder)
@@ -624,13 +1107,20 @@ public:
     Q_INVOKABLE int    resetPreferences();
     // Takes the origin explicitly rather than defaulting it: Q_INVOKABLE default
     // parameters are unreliable across moc versions.
-    Q_INVOKABLE void   launchGameFrom(QString name, QString origin);
+    // installDir tells two copies of one game apart; "" launches by name.
+    Q_INVOKABLE void   launchGameFrom(QString name, QString origin, QString installDir);
     // Closes a running game, however it was started: asks its windows to
     // close, then terminates what is left a few seconds later. Whoever is
     // timing it sees it exit and records the session as usual.
     Q_INVOKABLE void   quitGame(QString name);
     Q_INVOKABLE void   logRecommendationClick(QString name, int rank);
-    Q_INVOKABLE void   uninstallGame(QString name);
+    // Steam, Epic and the Riot Client remove their own games; a local game's
+    // folder and an emulated game's files (see rom_uninstall.h) are deleted for
+    // good. installDir tells two games of the same name apart.
+    Q_INVOKABLE void   uninstallGame(QString name, QString installDir);
+    // What the confirm before that asks, naming what will be deleted. "" when
+    // the game cannot be uninstalled, after saying why (uninstallBlocked).
+    Q_INVOKABLE QString uninstallQuestion(QString name, QString installDir);
 
     // Hides a game from the launcher WITHOUT touching its files -- the counter
     // part to uninstallGame(), for a title that is installed and staying that
@@ -710,6 +1200,8 @@ public:
     Q_INVOKABLE void   loadNewReleases();
     // The same for the games still to come out, on the same terms.
     Q_INVOKABLE void   loadUpcoming();
+    // And for the newly announced games.
+    Q_INVOKABLE void   loadAnnounced();
 
     // Everything the Browse details page shows for one IGDB id, then Steam's
     // reviews for it when IGDB knows its Steam app. Also keeps a snapshot of
@@ -733,6 +1225,13 @@ public:
 
     // "tracked" (real playtime), "manual" (added by hand), or "none".
     Q_INVOKABLE QString playedState(QString name) const;
+
+    // "Finished": the game was played through. Kept in finished_games.json,
+    // keyed by canonical name so it survives uninstalls and renames of case.
+    // Marking an unplayed game finished also marks it played, so it shows on
+    // the Played tab's FINISHED filter. Returns the new state.
+    Q_INVOKABLE bool   isFinished(QString name) const;
+    Q_INVOKABLE bool   toggleFinished(QString name);
 
     // ---- First-run credentials -------------------------------------------
     // Vortex runs with no credentials at all: the Steam library, playtime and
@@ -768,10 +1267,19 @@ public:
     Q_INVOKABLE void   refreshCatalog();
     Q_INVOKABLE bool   isCatalogRefreshing() const { return m_catalogRefreshing; }
 
+    // Downloads every library game's SteamGridDB art again, through a full
+    // scan. The new art lands in a staging folder and replaces a slot (grid,
+    // hero, logo) only where SteamGridDB sent one, so a refresh run offline or
+    // with a refused key leaves the art there was. Also re-asks games whose
+    // last lookup found nothing. Reports through artworkRefreshFinished().
+    Q_INVOKABLE void   refreshArtwork();
+    bool               isArtworkRefreshing() const { return m_artworkRefreshing; }
+
 signals:
     void launchStateChanged();
     void wishlistChanged();
     void playedGamesChanged();
+    void finishedChanged();
     void removedGamesChanged();
     void gameListChanged();
     void favoritesChanged();
@@ -795,10 +1303,16 @@ signals:
     void trailerQualityChanged();
     void cardScaleChanged();
     void hideCardTitlesChanged();
-    void upcomingHypedOnlyChanged();
+    void browseHypedOnlyChanged();
+    void aiSlopFilterChanged();
+    void aiSlopMarksChanged();
+    void aiSlopAllowedChanged();
+    void aiSlopBlockedChanged();
+    void browseFoldedRailsChanged();
     void showUninstalledChanged();
     void ownedSteamGamesChanged();
     void steamAccountChanged();
+    void ownedRefreshingChanged();
     // Asks SteamLogin.qml to read the library through the session in the
     // WebEngine profile `profileName`; it answers through setSteamPageResult().
     void steamTokenWanted(QString profileName);
@@ -808,6 +1322,103 @@ signals:
     void switchScanFinished(QString message);
     // PLAY on a Switch game with no emulator to start it in.
     void switchEmulatorMissing(QString name);
+    void n3dsEmulatorChanged();
+    // PLAY on a 3DS game with no Azahar to start it in.
+    void n3dsEmulatorMissing(QString name);
+    void dsEmulatorsChanged();
+    // PLAY on a DS game with no emulator to start it in.
+    void dsEmulatorMissing(QString name);
+    void ps2EmulatorsChanged();
+    // PLAY on a PS2 game with no emulator to start it in.
+    void ps2EmulatorMissing(QString name);
+    void ps1EmulatorsChanged();
+    // PLAY on a PS1 game with no emulator to start it in.
+    void ps1EmulatorMissing(QString name);
+    void n64EmulatorsChanged();
+    // PLAY on an N64 game with no emulator to start it in.
+    void n64EmulatorMissing(QString name);
+    void nesEmulatorsChanged();
+    // PLAY on an NES game with no emulator to start it in.
+    void nesEmulatorMissing(QString name);
+    void a2600EmulatorsChanged();
+    // PLAY on an Atari 2600 game with no emulator to start it in.
+    void a2600EmulatorMissing(QString name);
+    void a5200EmulatorsChanged();
+    // PLAY on an Atari 5200 game with no emulator to start it in.
+    void a5200EmulatorMissing(QString name);
+    void a7800EmulatorsChanged();
+    // PLAY on an Atari 7800 game with no emulator to start it in.
+    void a7800EmulatorMissing(QString name);
+    void jaguarEmulatorsChanged();
+    // PLAY on an Atari Jaguar game with no emulator to start it in.
+    void jaguarEmulatorMissing(QString name);
+    // PLAY on one that cannot be started, and why.
+    void jaguarLaunchBlocked(QString name, QString why);
+    void genesisEmulatorsChanged();
+    // PLAY on a Genesis, Sega 32X or Sega CD game (source) with no emulator to
+    // start it in.
+    void genesisEmulatorMissing(QString name, QString source);
+    // PLAY on one its emulator cannot open: a .cue whose tracks are gone, a
+    // missing BIOS.
+    void genesisLaunchBlocked(QString name, QString why);
+    // An uninstall that was refused, or that left files behind. source is the
+    // game's, "" when it could not be told which game was meant.
+    void uninstallBlocked(QString name, QString why, QString source);
+    void saturnEmulatorsChanged();
+    // PLAY on a Saturn game with no emulator to start it in.
+    void saturnEmulatorMissing(QString name);
+    // PLAY on one its emulator cannot open: a disc type it does not read, a
+    // .cue whose tracks are gone, a missing BIOS.
+    void saturnLaunchBlocked(QString name, QString why);
+    void dreamcastEmulatorsChanged();
+    // PLAY on a Dreamcast game with no emulator to start it in.
+    void dreamcastEmulatorMissing(QString name);
+    // PLAY on one its emulator cannot open: a .gdi or .cue whose tracks are
+    // gone.
+    void dreamcastLaunchBlocked(QString name, QString why);
+    void cdiEmulatorsChanged();
+    // PLAY on a CD-i game with no emulator to start it in.
+    void cdiEmulatorMissing(QString name);
+    // PLAY on one its emulator cannot open: a disc type it does not read, a
+    // .cue whose tracks are gone, a missing BIOS.
+    void cdiLaunchBlocked(QString name, QString why);
+    void snesEmulatorsChanged();
+    // PLAY on an SNES game with no emulator to start it in.
+    void snesEmulatorMissing(QString name);
+    void gbEmulatorsChanged();
+    // PLAY on a Game Boy or GBA game with no emulator to start it in. gba:
+    // whether it is a GBA game (SameBoy cannot play it).
+    void gbEmulatorMissing(QString name, bool gba);
+    void gcEmulatorsChanged();
+    // PLAY on a GameCube game with no emulator to start it in.
+    void gcEmulatorMissing(QString name);
+    void wiiEmulatorsChanged();
+    // PLAY on a Wii game with no Dolphin to start it in.
+    void wiiEmulatorMissing(QString name);
+    void wiiuEmulatorsChanged();
+    // PLAY on a Wii U game with no Cemu to start it in.
+    void wiiuEmulatorMissing(QString name);
+    void xboxEmulatorChanged();
+    // PLAY on an Xbox game with no xemu to start it in.
+    void xboxEmulatorMissing(QString name);
+    void xbox360EmulatorChanged();
+    // PLAY on an Xbox 360 game with no Xenia to start it in.
+    void xbox360EmulatorMissing(QString name);
+    // PLAY on an Xbox 360 game Vortex could not add to Xenia Manager's list
+    // (Xenia Manager open, games.json unreadable); why says which.
+    void xbox360LaunchBlocked(QString name, QString why);
+    void ps3EmulatorChanged();
+    // PLAY on a PS3 game with no RPCS3 to start it in.
+    void ps3EmulatorMissing(QString name);
+    void ps4EmulatorChanged();
+    // PLAY on a PS4 game with no shadPS4 to start it in.
+    void ps4EmulatorMissing(QString name);
+    void vitaEmulatorChanged();
+    // PLAY on a PS Vita game with no Vita3K to start it in.
+    void vitaEmulatorMissing(QString name);
+    void pspEmulatorsChanged();
+    // PLAY on a PSP game with no emulator to start it in.
+    void pspEmulatorMissing(QString name);
     void directoryRemoved(QString folder, int gamesRemoved, int artworkDeleted);
     void credentialsChanged();
     // Per-key outcome of validateCredentials(): igdbOk, igdbDetail,
@@ -827,12 +1438,16 @@ signals:
     // rather than a generic failure, because the usual cause is a mistyped
     // client secret and the message says so.
     void catalogRefreshFinished(bool ok, QString details);
+    void artworkRefreshingChanged();
+    // ok=false: nothing was replaced, and `details` says why.
+    void artworkRefreshFinished(bool ok, QString details);
     void browseResultsChanged();
     void browseDetailsChanged();
     void browseReviewsChanged();
     void browseTrailersChanged();
     void browseNewReleasesChanged();
     void browseUpcomingChanged();
+    void browseAnnouncedChanged();
     void steamInstallsChanged();
     void familyChanged();
     // rows: { folderIndex, path, drive, label, freeBytes, totalBytes, isDefault }
@@ -874,6 +1489,8 @@ private:
     // Persisted play history. Keyed by the same playtime key stats_manager uses,
     // and only ever added to, so an uninstalled game keeps its row.
     QVariantList            m_playedLedger;
+    // Canonical name -> epoch seconds it was marked finished.
+    QHash<QString, qlonglong> m_finished;
     // Games removed from the library. Records rather than bare names: identity
     // is appid / installDir / canonical name in that order, and only a record
     // can carry all three.
@@ -886,6 +1503,11 @@ private:
     int                     m_renamesInFlight = 0;
     bool                    m_isRecommendationLoading = false;
     bool                    m_catalogRefreshing = false;
+    // refreshArtwork(): running, and asked for but not yet taken up by a
+    // scan (one already running queues the rescan that takes it).
+    bool                    m_artworkRefreshing = false;
+    bool                    m_artRefreshRequested = false;
+    void                    finishArtworkRefresh(bool ok, const QString &details);
     // When maybeAutoFetchCatalog() last started a fetch. Invalid until the
     // first one, and invalidated again when credentials start working.
     QElapsedTimer           m_catalogAutoFetchClock;
@@ -967,6 +1589,15 @@ private:
     // Riot installs handed to the Riot Client's uninstall; see
     // watchRiotUninstall(). Keyed by the lowercased install folder.
     QSet<QString>           m_pendingRiotUninstalls;
+    // Emulated games whose files are being deleted, by path, lowercase.
+    QSet<QString>           m_pendingRomUninstalls;
+    // The row of m_internalGames a card means, by folder before title: what an
+    // uninstall, PLAY or QUIT acts on. -1 when it is not clear.
+    int  uninstallIndex(const QString &name, const QString &installDir) const;
+    // Why an emulated game cannot go right now, "" when it can.
+    QString romUninstallProblem(const BridgeGame &bg) const;
+    RomUninstallContext romUninstallContext(const BridgeGame &bg) const;
+    void uninstallRom(const BridgeGame &bg);
     // store names the app doing the removal, for the log line.
     void watchRiotUninstall(const fs::path &installDir,
                             const std::string &store = "Riot Client");
@@ -1011,6 +1642,7 @@ private:
     bool         m_epicCodeAsked = false;   // one re-auth per failure
     legendary::ClipboardCodeWatcher *m_epicClipboard = nullptr;   // created on first use
     QElapsedTimer m_epicOwnedClock;
+    QString      m_epicOwnedTrigger;   // why the running fetch started, for the log
     QVariantMap  m_epicInstalls;
     QVariantMap  m_epicUpdates;
     QVariantList m_epicImportable;
@@ -1050,11 +1682,96 @@ private:
     SwitchSettings m_switch;
     bool m_switchScanning = false;
     void saveSwitchSettings();
+    // 3ds_emulator.txt, kept the same way.
+    N3dsSettings m_n3ds;
+    void saveN3dsSettings();
+    // ds_emulators.txt, kept the same way.
+    DsSettings m_ds;
+    void saveDsSettings();
+    // ps2_emulators.txt, kept the same way.
+    Ps2Settings m_ps2;
+    void savePs2Settings();
+    // ps1_emulators.txt, kept the same way.
+    Ps1Settings m_ps1;
+    void savePs1Settings();
+    // n64_emulators.txt, kept the same way.
+    N64Settings m_n64;
+    void saveN64Settings();
+    // nes_emulators.txt, kept the same way.
+    NesSettings m_nes;
+    void saveNesSettings();
+    // atari2600_emulators.txt, kept the same way.
+    A2600Settings m_a2600;
+    void saveA2600Settings();
+    // atari5200_emulators.txt, kept the same way.
+    A5200Settings m_a5200;
+    void saveA5200Settings();
+    // atari7800_emulators.txt, kept the same way.
+    A7800Settings m_a7800;
+    void saveA7800Settings();
+    // atarijaguar_emulators.txt, kept the same way.
+    JaguarSettings m_jaguar;
+    void saveJaguarSettings();
+    // genesis_emulators.txt, kept the same way.
+    GenesisSettings m_genesis;
+    void saveGenesisSettings();
+    // saturn_emulators.txt, kept the same way.
+    SaturnSettings m_saturn;
+    void saveSaturnSettings();
+    // dreamcast_emulators.txt, kept the same way.
+    DreamcastSettings m_dreamcast;
+    void saveDreamcastSettings();
+    // cdi_emulators.txt, kept the same way.
+    CdiSettings m_cdi;
+    void saveCdiSettings();
+    // snes_emulators.txt, kept the same way.
+    SnesSettings m_snes;
+    void saveSnesSettings();
+    // gameboy_emulators.txt, kept the same way.
+    GbSettings m_gb;
+    void saveGbSettings();
+    // gamecube_emulators.txt, kept the same way.
+    GcSettings m_gc;
+    void saveGcSettings();
+    // wii_emulators.txt, kept the same way.
+    WiiSettings m_wii;
+    void saveWiiSettings();
+    // wiiu_emulators.txt, kept the same way.
+    WiiUSettings m_wiiu;
+    void saveWiiUSettings();
+    // xbox_emulator.txt, kept the same way.
+    XboxSettings m_xbox;
+    void saveXboxSettings();
+    // xbox360_emulator.txt, kept the same way.
+    Xbox360Settings m_x360;
+    void saveXbox360Settings();
+    // ps3_emulator.txt, kept the same way.
+    Ps3Settings m_ps3;
+    void savePs3Settings();
+    // ps4_emulator.txt, kept the same way.
+    Ps4Settings m_ps4;
+    void savePs4Settings();
+    void refreshPs4Version();
+    // vita_emulator.txt, kept the same way.
+    VitaSettings m_vita;
+    void saveVitaSettings();
+    // psp_emulators.txt, kept the same way.
+    PspSettings m_psp;
+    void savePspSettings();
     // Lowercase install folder -> the key a running PLAY records under, and the
     // keys a scan has replaced since. See followPlayKeys().
     QHash<QString, QString> m_playKeys;
     QHash<QString, QString> m_keyMoves;
     void followPlayKeys();
+    // Keys PLAY used while a scan had not resolved the library. Both the scan
+    // thread and this one move them: see moveScanPlaytime().
+    std::mutex    m_scanPlayMutex;
+    QSet<QString> m_scanPlayKeys;
+    QHash<QString, QString> m_scanMoves;   // what it moved, old key -> new
+    QStringList moveScanPlaytime(const std::vector<BridgeGame> &games,
+                                 const std::vector<std::string> &scanKeys,
+                                 bool playedOnly);
+    void finishScanPlays(const std::vector<std::string> &scanKeys);
     QStringList currentNames(const QStringList &launched) const;
     // Names the folders in m_watchDirs from the library as it is now.
     void updateWatchRunning();
@@ -1133,7 +1850,54 @@ private:
     int                     m_trailerQuality = 0;      // 0 = Auto
     double                  m_cardScale = 0.85;
     bool                    m_hideCardTitles = true;
-    bool                    m_upcomingHypedOnly = true;
+    bool                    m_browseHypedOnly = true;
+    QStringList             m_browseFoldedRails;
+
+    // ---- AI slop filter (analytics/ai_disclosure.py) ----------------------
+    bool                    m_aiSlopFilter = true;
+    QVariantList            m_aiSlopMarks;
+    QVariantList            m_aiSlopAllowed;
+    QVariantList            m_aiSlopBlocked;
+    bool                    m_aiSlopBlockedLoading = false;
+    int                     m_aiSlopBlockedGen = 0;
+    int                     m_aiSlopRefreshGen = 0;
+    bool        isAiSlopAllowed(int steamAppId, qlonglong igdbId) const;
+    QString     aiSlopAllowedJson() const;
+    // Re-ranks and refetches Browse once the list has been still for a
+    // moment, so unblocking several games in a row runs both once.
+    void        scheduleAiSlopRefresh();
+    // Steam app ids ai_disclosure.py --check has answered this session, and
+    // the ones a check is still running for, so a revisit asks nothing.
+    QSet<int>               m_aiSlopAppIds;
+    QSet<int>               m_aiCleanAppIds;
+    QSet<int>               m_aiSlopPending;
+    // " & keywords != (...)" while the filter is on, for every Browse query;
+    // with "| id = (...)" for unblocked games.
+    std::string aiSlopWhere() const;
+    // Drops slop and marked rows from one list; true if any went.
+    bool        dropAiSlop(QVariantList &rows) const;
+    // dropAiSlop() over all four Browse lists, emitting what changed.
+    void        dropAiSlopFromBrowse();
+    // dropAiSlop() over the three rails only, for slop found while shown.
+    void        dropAiSlopFromRails();
+    // The Browse lists by number -- 0 search, 1 new releases, 2 upcoming,
+    // 3 newly announced -- so one hold can serve all four.
+    QVariantList &browseList(int list);
+    void        emitBrowseList(int list);
+    // Called where a fresh list would be emitted. When some of its Steam ids
+    // were never checked, holds the emit until ai_disclosure.py has answered
+    // the cached ones (or kAiSlopHoldMs passes) and returns true; the caller
+    // then must not emit. Ids that need a page fetch answer later: the rails
+    // animate those cards out (dropAiSlopFromRails), the search grid keeps
+    // them until the next search.
+    bool        holdForAiSlop(int list);
+    void        releaseAiSlopHold(int list, int generation);
+    QHash<int, int>         m_aiSlopHoldGen;
+    QSet<int>               m_aiSlopHeld;
+    // Refetches every Browse rail and the current search.
+    void        refetchBrowse();
+    QString     m_browseQuery;
+    QString     aiSlopMarksJson() const;
 
     // ---- Owned Steam games ------------------------------------------------
     bool                    m_showUninstalled = false;
@@ -1175,7 +1939,26 @@ private:
                                      const QVariantMap &members) const;
     QString                 m_ownedFetchError;    // last fetch's failure, "" when fine
     QElapsedTimer           m_ownedFetchClock;    // since the last successful fetch
-    void        requestOwnedSteamRefresh(bool force);
+    void        requestOwnedSteamRefresh(bool force,
+                                         const QString &trigger = QStringLiteral("scan finished"));
+
+    // ---- Owned-list refreshes beyond the scan ---------------------------
+    // At startup, every ten minutes, when the window comes back to the front
+    // and from the Library's refresh button. Each asks only a store with a
+    // live sign-in: none of them ever opens a sign-in or asks an ended
+    // session, and every step and skip goes to the log.
+    void        refreshOwnedStores(const QString &trigger, bool force, bool steam, bool epic);
+    bool        steamOwnedSignedIn(QString *why) const;
+    bool        epicOwnedSignedIn(QString *why) const;
+    void        setSteamOwnedInFlight(bool on, const QString &why = QString());
+    void        noteOwnedRefreshing();
+    bool        ownedRefreshing() const { return m_steamOwnedInFlight || m_epicOwnedInFlight; }
+    class QTimer           *m_ownedRefreshTimer = nullptr;
+    class QTimer           *m_steamOwnedTimeout = nullptr;   // a page read that never reports back
+    bool                    m_steamOwnedInFlight = false;
+    QElapsedTimer           m_steamOwnedRequestClock;
+    QString                 m_steamOwnedTrigger;
+    bool                    m_ownedRefreshingShown = false;
     void        rebuildOwnedSteamGames();
     void        loadOwnedSteamCache();
     void        saveOwnedSteamCache(unsigned long long id, const QVariantList &list) const;
@@ -1252,6 +2035,8 @@ private:
     // no row in gameList has nothing to draw a card or a details page from, so
     // each one carries a renderable copy of its metadata.
     void        loadPlayedLedger();
+    void        loadFinished();
+    void        saveFinished() const;
     void        savePlayedLedger() const;
     fs::path    playedLedgerPath() const;
 
@@ -1403,12 +2188,19 @@ private:
     QString                 m_browseNewReleasesStatus;
     // Started on each successful fetch; invalid until the first one.
     QElapsedTimer           m_browseNewReleasesClock;
+    // Bumped per fetch, so a reply from before the hype filter flipped is dropped.
+    int                     m_browseNewReleasesSeq = 0;
     QVariantList            m_browseUpcoming;
     bool                    m_browseUpcomingLoading = false;
     QString                 m_browseUpcomingStatus;
     QElapsedTimer           m_browseUpcomingClock;
     // Bumped per fetch, so a reply from before the hype filter flipped is dropped.
     int                     m_browseUpcomingSeq = 0;
+    QVariantList            m_browseAnnounced;
+    bool                    m_browseAnnouncedLoading = false;
+    QString                 m_browseAnnouncedStatus;
+    QElapsedTimer           m_browseAnnouncedClock;
+    int                     m_browseAnnouncedSeq = 0;
     // Bumped per request; a reply carrying an older number is stale.
     int                     m_browseSearchSeq  = 0;
     int                     m_browseDetailsSeq = 0;
@@ -1461,8 +2253,9 @@ private:
     QVariantList trailersForPage(const QVariantList &raw);
 
     void        applyBrowseResults(int seq, const QByteArray &json, const QString &error);
-    void        applyNewReleases(const QByteArray &json, const QString &error);
+    void        applyNewReleases(int seq, const QByteArray &json, const QString &error);
     void        applyUpcoming(int seq, const QByteArray &json, const QString &error);
+    void        applyAnnounced(int seq, const QByteArray &json, const QString &error);
     void        applyBrowseDetails(int seq, const QByteArray &game, const QByteArray &ttb,
                                    const QString &error);
     void        fetchSteamReviews(int seq, int appId);

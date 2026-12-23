@@ -54,6 +54,8 @@ Popup {
     property string gameName: ""
     // Which surface opened the page, so a launch can be attributed to it.
     property string launchOrigin: "Recommendations"
+    // The install folder of the card that was opened, "" when it has none.
+    property string gameDir: ""
     // The library or recommendation row behind the page. Kept live by the
     // Connections below, the way GameDetails keeps its gameData.
     property var gameRow: null
@@ -69,6 +71,13 @@ Popup {
     readonly property bool isLocalGame:
         browseRoot.fromRecommendation && !!browseRoot.gameRow
         && browseRoot.gameRow.source === "Local"
+    // Uninstalled by Vortex itself, for good: a local game, an emulated one, and
+    // an Epic game Legendary installed. Steam and the Epic launcher remove theirs.
+    readonly property bool deletesFiles:
+        browseRoot.isLocalGame
+        || (browseRoot.fromRecommendation && !!browseRoot.gameRow && !!browseRoot.gameRow.source
+            && browseRoot.gameRow.source !== "Steam"
+            && (browseRoot.gameRow.source !== "Epic" || browseRoot.gameRow.epicViaLegendary === true))
 
     // INSTALL asks main.qml for the drive picker, which lives there because
     // the library cards open it too.
@@ -141,6 +150,7 @@ Popup {
     property int favoriteRevision: 0
     property int wishlistRevision: 0
     property int playedRevision: 0
+    property int finishedRevision: 0
 
     readonly property bool isFavorite:
         browseRoot.favoriteRevision >= 0 && !!browseRoot.api && browseRoot.actionName !== ""
@@ -148,6 +158,9 @@ Popup {
     readonly property bool isWishlisted:
         browseRoot.wishlistRevision >= 0 && !!browseRoot.api && browseRoot.actionName !== ""
         && browseRoot.api.isWishlisted(browseRoot.actionName)
+    readonly property bool isFinished:
+        browseRoot.finishedRevision >= 0 && !!browseRoot.api && browseRoot.actionName !== ""
+        && browseRoot.api.isFinished(browseRoot.actionName)
     readonly property string playedState:
         (browseRoot.playedRevision >= 0 && !!browseRoot.api && browseRoot.actionName !== "")
             ? browseRoot.api.playedState(browseRoot.actionName) : "none"
@@ -157,6 +170,7 @@ Popup {
         function onFavoritesChanged()   { browseRoot.favoriteRevision++; browseRoot.refreshGameRow() }
         function onWishlistChanged()    { browseRoot.wishlistRevision++; browseRoot.refreshGameRow() }
         function onPlayedGamesChanged() { browseRoot.playedRevision++; browseRoot.refreshGameRow() }
+        function onFinishedChanged()    { browseRoot.finishedRevision++ }
         function onGameListChanged()    { browseRoot.refreshGameRow() }
         function onRecommendationListChanged() { browseRoot.refreshGameRow() }
         function onOwnedSteamGamesChanged() { browseRoot.refreshGameRow() }
@@ -171,6 +185,17 @@ Popup {
         return null
     }
 
+    // The library row for the card that was opened: the title alone finds the
+    // first copy of a game installed in two folders. See GameDetails.findOwned().
+    function findOwned() {
+        const list = browseRoot.api.gameList
+        const dir = browseRoot.gameDir
+        for (let i = 0; dir !== "" && i < list.length; i++) {
+            if (list[i].installDir === dir && list[i].name === browseRoot.gameName) return list[i]
+        }
+        return browseRoot.findIn(list)
+    }
+
     // The library first, so an owned game always opens as the owned copy;
     // then every list an unowned pick can be found in.
     function findGameRow() {
@@ -180,7 +205,7 @@ Popup {
         // played, favourite or recommendation lists, and those rows carry no
         // notInstalled flag -- found there first, the page took it for an
         // unowned pick and offered CHECK ON STEAM instead of INSTALL.
-        return browseRoot.findIn(browseRoot.api.gameList)
+        return browseRoot.findOwned()
             || browseRoot.findIn(browseRoot.api.ownedSteamGames)
             || browseRoot.findIn(browseRoot.api.ownedEpicGames)
             || browseRoot.findIn(browseRoot.api.recommendationList)
@@ -195,7 +220,10 @@ Popup {
     function refreshGameRow() {
         if (!browseRoot.fromRecommendation) return
         const found = browseRoot.findGameRow()
-        if (found) browseRoot.gameRow = found
+        // Never over to the other copy; see GameDetails.refreshGameData().
+        const otherCopy = !!found && !!browseRoot.gameRow && browseRoot.gameDir !== ""
+                          && !!found.installDir && found.installDir !== browseRoot.gameDir
+        if (found && !otherCopy) browseRoot.gameRow = found
     }
 
     // ── Controller ──────────────────────────────────────────────────────────
@@ -204,14 +232,15 @@ Popup {
     // ends on Uninstall when owned, Wishlist when not. Check on Steam only for
     // a game with a Steam app id -- IGDB's link, or the one the bridge's store
     // search finds when IGDB has none: without one it is taken as not on Steam.
+    // Mark as AI slop lives in the cards' ⋮ menu (TileMenu.qml).
     readonly property var actions: !browseRoot.fromRecommendation
-        ? (browseRoot.steamAppId > 0 ? ["steam", "played", "favorite", "wishlist"]
-                                     : ["played", "favorite", "wishlist"])
-        : browseRoot.isOwned ? ["play", "played", "favorite", "uninstall"]
-        : browseRoot.notInstalled ? (browseRoot.canCancel ? ["install", "pause", "cancel", "played", "favorite"]
-                                                          : ["install", "played", "favorite"])
-        : browseRoot.steamAppId > 0 ? ["steam", "played", "favorite", "wishlist"]
-                                    : ["played", "favorite", "wishlist"]
+        ? (browseRoot.steamAppId > 0 ? ["steam", "played", "favorite", "finished", "wishlist"]
+                                     : ["played", "favorite", "finished", "wishlist"])
+        : browseRoot.isOwned ? ["play", "played", "favorite", "finished", "uninstall"]
+        : browseRoot.notInstalled ? (browseRoot.canCancel ? ["install", "pause", "cancel", "played", "favorite", "finished"]
+                                                          : ["install", "played", "favorite", "finished"])
+        : browseRoot.steamAppId > 0 ? ["steam", "played", "favorite", "finished", "wishlist"]
+                                    : ["played", "favorite", "finished", "wishlist"]
     property int focusedAction: -1
     readonly property string focusedKey:
         browseRoot.focusedAction >= 0 && browseRoot.focusedAction < browseRoot.actions.length
@@ -274,13 +303,15 @@ Popup {
     }
 
     // ── Uninstall confirm step ──────────────────────────────────────────────
-    // Steam games hand off to Steam, which prompts on its own. A local game is
-    // deleted off the disk by us, with nothing to undo it, so that one gets a
-    // confirm row first. armedChoice starts on CANCEL so a stray pad press
+    // Steam games hand off to Steam, which prompts on its own. A local or an
+    // emulated game is deleted off the disk by us, with nothing to undo it, so
+    // those get a confirm row first. armedChoice starts on CANCEL so a stray pad press
     // deletes nothing.
     readonly property int armedDelete: 0
     readonly property int armedCancel: 1
     property bool uninstallArmed: false
+    // What the confirm asks, naming the files that go.
+    property string uninstallQuestion: ""
     property int armedChoice: -1
 
     // The About and Details panels' sheen plays once per visit to the page.
@@ -307,7 +338,8 @@ Popup {
     }
 
     // A Recommendations card: by name, since the pick has no IGDB id of its own.
-    function openForGame(name, origin) {
+    // installDir is the card's own folder, left out where the list has none.
+    function openForGame(name, origin, installDir) {
         if (!name || !browseRoot.api) return
         browseRoot.cancelUninstall()
         pageMedia.closeAll()
@@ -315,6 +347,7 @@ Popup {
         aboutSection.storyExpanded = false
         browseRoot.fromRecommendation = true
         browseRoot.launchOrigin = origin || "Recommendations"
+        browseRoot.gameDir = installDir || ""
         browseRoot.gameName = name
         browseRoot.gameRow = browseRoot.findGameRow()
         browseRoot.api.loadBrowseDetailsForGame(name)
@@ -344,7 +377,8 @@ Popup {
         if (browseRoot.gameRunning)
             browseRoot.api.quitGame(browseRoot.gameName)
         else if (!browseRoot.gameLaunching)
-            browseRoot.api.launchGameFrom(browseRoot.gameName, browseRoot.launchOrigin)
+            browseRoot.api.launchGameFrom(browseRoot.gameName, browseRoot.launchOrigin,
+                                          (browseRoot.gameRow && browseRoot.gameRow.installDir) || "")
     }
     function openSteam() {
         Qt.openUrlExternally(browseRoot.steamUrl)
@@ -362,6 +396,11 @@ Popup {
             browseRoot.installRequested(browseRoot.steamAppId, browseRoot.gameName,
                                         browseRoot.gameRow ? (browseRoot.gameRow.coverPath || "") : "")
     }
+    function toggleFinished() {
+        if (browseRoot.actionName === "") return
+        browseRoot.api.toggleFinished(browseRoot.actionName)
+    }
+
     function togglePlayed() {
         if (browseRoot.actionName === "" || browseRoot.playedState === "tracked") return
         browseRoot.api.togglePlayed(browseRoot.actionName)
@@ -383,19 +422,24 @@ Popup {
 
     function requestUninstall() {
         if (!browseRoot.gameRow || !browseRoot.api) return
-        if (!browseRoot.isLocalGame) {
-            browseRoot.api.uninstallGame(browseRoot.gameRow.name)
+        const dir = browseRoot.gameRow.installDir || ""
+        if (!browseRoot.deletesFiles) {
+            browseRoot.api.uninstallGame(browseRoot.gameRow.name, dir)
             browseRoot.close()
             return
         }
+        // "" when it cannot go: the bridge has said why (uninstallBlocked).
+        browseRoot.uninstallQuestion = browseRoot.api.uninstallQuestion(browseRoot.gameRow.name, dir)
+        if (browseRoot.uninstallQuestion === "") return
         browseRoot.armedChoice = browseRoot.focusedAction >= 0 ? browseRoot.armedCancel : -1
         browseRoot.uninstallArmed = true
     }
     function confirmUninstall() {
         if (!browseRoot.gameRow || !browseRoot.api) return
         const name = browseRoot.gameRow.name
+        const dir = browseRoot.gameRow.installDir || ""
         browseRoot.cancelUninstall()
-        browseRoot.api.uninstallGame(name)
+        browseRoot.api.uninstallGame(name, dir)
         browseRoot.close()
     }
     function cancelUninstall() {
@@ -455,6 +499,7 @@ Popup {
         case "cancel":    browseRoot.cancelInstall(); break
         case "played":    browseRoot.togglePlayed(); break
         case "favorite":  browseRoot.toggleFavorite(); break
+        case "finished":  browseRoot.toggleFinished(); break
         case "wishlist":  browseRoot.toggleWishlist(); break
         case "uninstall": browseRoot.requestUninstall(); break
         default: browseRoot.focusedAction = 0
@@ -964,6 +1009,7 @@ Popup {
                                 onTriggered: browseRoot.toggleFavorite()
                             }
 
+
                             // An owned recommendation's last played and playtime,
                             // read off its library row.
                             Row {
@@ -1019,6 +1065,18 @@ Popup {
                                     }
                                 }
                             }
+
+                            // Played through. Marking an unplayed game also
+                            // marks it played, for the Played tab's filter.
+                            FinishedToggle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: browseRoot.actionName !== ""
+                                checked: browseRoot.isFinished
+                                mouseInControl: browseRoot.mouseInControl
+                                focused: browseRoot.focusedKey === "finished"
+                                         && browseRoot.padInControl && browseRoot.actionsFocused
+                                onToggled: browseRoot.toggleFinished()
+                            }
                         }
 
                         ActionButton {
@@ -1050,20 +1108,26 @@ Popup {
                         }
                     }
 
-                    // Confirm step -- a local uninstall deletes the game's folder
-                    // off the disk, so it is never one click. Steam games skip this.
+                    // Confirm step -- a local or emulated uninstall deletes the game's
+                    // files off the disk, so it is never one click. Steam games skip this.
                     Row {
+                        id: uninstallConfirm
+                        width: parent.width
                         spacing: 14
                         visible: browseRoot.uninstallArmed
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Delete this game's files from disk?"
+                            width: Math.min(implicitWidth, uninstallConfirm.width
+                                            - deleteButton.width - keepButton.width - 28)
+                            wrapMode: Text.Wrap
+                            text: browseRoot.uninstallQuestion
                             color: Theme.dangerText
                             font.pixelSize: 16
                         }
 
                         ActionButton {
+                            id: deleteButton
                             label: "DELETE"
                             restColor: Theme.dangerRest
                             hoverColor: Theme.danger
@@ -1072,6 +1136,7 @@ Popup {
                         }
 
                         ActionButton {
+                            id: keepButton
                             label: "CANCEL"
                             hoverColor: Theme.bgInert
                             labelColor: Theme.textBody
@@ -1353,23 +1418,10 @@ Popup {
             Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
-            // Squares off the bottom corners; only the top follows the popup.
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: parent.radius
-                color: parent.color
-            }
-
-            // The banner, blurred and tinted, as a translucent pane.
+            // The banner, tinted, behind the title.
             BannerGlass {
                 source: heroBanner.glassSource
                 radius: stickyHeader.radius
-            }
-
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: 1
-                color: Theme.borderQuiet
             }
 
             // Keeps clicks off the content underneath. Outside the Flickable,
@@ -1379,14 +1431,11 @@ Popup {
                 onWheel: (wheel) => bodyWheel.take(wheel)
             }
 
-            Text {
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
-                          leftMargin: 40; rightMargin: 40 + 44 + 20 }
-                text: browseRoot.fromRecommendation
+            StickyTitle {
+                anchors { fill: parent; leftMargin: 40; rightMargin: 40 + 44 + 20 }
+                name: browseRoot.fromRecommendation
                       ? browseRoot.gameName : (browseRoot.details.name || "")
-                color: Theme.textPrimary
-                font.pixelSize: 24; font.bold: true
-                elide: Text.ElideRight
+                logoSource: heroBanner.shownLogo
             }
         }
 

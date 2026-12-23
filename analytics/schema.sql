@@ -3,8 +3,10 @@
 -- Rebuild with:  python reset_db.py --yes
 --
 -- `games` holds two kinds of row, distinguished by `source`:
---   'Local' / 'Steam' / 'Epic'  games the user owns, synced from the launcher's caches
 --   'IGDB_Catalog'     discovery candidates fetched by igdb_catalog.py
+--   anything else      games the user owns, synced from the launcher's caches:
+--                      'Local', 'Steam', 'Epic', or the console an emulated
+--                      game is for ('PS4', 'GBA', 'Switch', ...)
 --
 -- `canonical_name` is lowercase-alphanumeric-only and UNIQUE. It is what stops
 -- one game becoming two rows: session logs and igdb_cache.txt disagreed about
@@ -94,6 +96,11 @@ CREATE TABLE games (
     -- 'steam' = too few IGDB ratings but well reviewed on Steam. NULL is a row
     -- from before this column, which was always the IGDB rule.
     admitted_by TEXT,
+    -- Catalog rows: the IGDB keywords that say the game's art, voices, music,
+    -- text or video were AI-generated (ai_disclosure.SLOP_KEYWORDS), a JSON
+    -- array. Kept apart from `keywords` because filter_keywords() drops these
+    -- for being rare. NULL = fetched before this column existed.
+    ai_keywords TEXT,
     fetched_at TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -156,3 +163,17 @@ CREATE TABLE recommendation_events (
 );
 
 CREATE INDEX recommendation_events_type_idx ON recommendation_events(event_type);
+
+-- Steam store pages' "AI Generated Content Disclosure", as the developer wrote
+-- it (ai_disclosure.py). The raw text, not a verdict: ai_disclosure.classify()
+-- runs on read, so tuning its terms needs no refetch. '' = the page has no
+-- disclosure. Pages that could not be read are not stored at all.
+CREATE TABLE IF NOT EXISTS ai_disclosure (
+    steam_appid INTEGER PRIMARY KEY,
+    disclosure TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    -- Looked up from IGDB for the blocked-games list when no `games` row
+    -- names the game (ai_disclosure.blocked_games). NULL until then.
+    name TEXT,
+    igdb_id INTEGER
+);

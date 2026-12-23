@@ -48,21 +48,50 @@ Item {
     readonly property bool mouseInControl: !page.padInControl
 
     // main.qml steers whichever view is showing with the pad like any other
-    // tab's grid: the search results grid, or the rail the pad is on --
-    // whichever has cards, if the other is empty.
-    property string railFocus: "new"
-    readonly property Item grid: !page.showingNew ? browseGrid
-        : (page.railFocus === "upcoming" && upcomingRail.list.count > 0)
-          || newRail.list.count === 0 ? upcomingRail.list : newRail.list
+    // tab's grid: the search results grid, or the rail the pad is on -- the
+    // first open rail with cards, if that one is empty or folded.
+    // Which rails are folded to their titles, saved across restarts.
+    readonly property var foldedRails:
+        page.api && page.api.browseFoldedRails ? page.api.browseFoldedRails : []
+    function foldRail(id, fold) {
+        if (page.api)
+            page.api.setBrowseRailFolded(id, fold)
+    }
+    readonly property var railLists: [newRail.list, upcomingRail.list, announcedRail.list]
+    property int railFocus: 0
+    // A rail the pad can stand on: it has cards and is not folded away.
+    function railOpen(list) {
+        return !!list && list.count > 0 && list.parent.expanded
+    }
+    readonly property Item grid: {
+        if (!page.showingNew)
+            return browseGrid
+        const focused = page.railLists[page.railFocus]
+        if (page.railOpen(focused))
+            return focused
+        for (const list of page.railLists) {
+            if (page.railOpen(list))
+                return list
+        }
+        return page.railLists[0]
+    }
 
-    // Pad up or down on a rail: over to the other one, onto the card nearest
-    // the one left behind on screen.
+    // Pad up or down on a rail: over to the next open rail that has cards,
+    // onto the card nearest the one left behind on screen.
     function stepRail(direction) {
         const from = page.grid
-        const to = from === newRail.list && direction === "down" ? upcomingRail.list
-                 : from === upcomingRail.list && direction === "up" ? newRail.list
-                 : null
-        if (!to || to.count === 0)
+        const step = direction === "down" ? 1 : direction === "up" ? -1 : 0
+        let at = page.railLists.indexOf(from)
+        if (step === 0 || at < 0)
+            return
+        let to = null
+        for (at += step; at >= 0 && at < page.railLists.length; at += step) {
+            if (page.railOpen(page.railLists[at])) {
+                to = page.railLists[at]
+                break
+            }
+        }
+        if (!to)
             return
         const screenX = from.currentIndex >= 0
                       ? from.currentIndex * page.railPitch - from.contentX
@@ -70,23 +99,49 @@ Item {
         const target = Math.max(0, Math.min(to.count - 1,
                                             Math.round((screenX + to.contentX) / page.railPitch)))
         from.currentIndex = -1
-        page.railFocus = to === upcomingRail.list ? "upcoming" : "new"
+        page.railFocus = at
         to.currentIndex = target
         to.positionViewAtIndex(target, ListView.Contain)
+        page.revealRail(to.parent)
     }
 
-    // Rail card size. Both rails share it, and it shrinks from three quarters
+    // A short window scrolls the rails; bring the one the pad moved onto,
+    // title included, fully into view.
+    function revealRail(rail) {
+        if (!railFlick.interactive || !rail)
+            return
+        const top = rail.y
+        const bottom = rail.y + rail.height
+        const current = railScroll.running ? railScroll.to : railFlick.contentY
+        const limit = Math.max(0, railFlick.contentHeight - railFlick.height)
+        let target = current
+        if (top < current)
+            target = top
+        else if (bottom > current + railFlick.height)
+            target = bottom - railFlick.height
+        target = Math.max(0, Math.min(limit, target))
+        if (Math.abs(target - current) < 1)
+            return
+        railScroll.stop()
+        railScroll.to = target
+        railScroll.start()
+    }
+
+    // Rail card size. The rails share it, and it shrinks from three quarters
     // of a grid card toward 150 px covers so two rails fit under the search
-    // box without a page scroll, which would fight the rails' own wheel.
+    // box. A third rail keeps that size rather than shrinking every card
+    // further, so the rails scroll as a whole to reach it -- as does a window
+    // too short even for two. A folded rail still counts, so folding one
+    // does not resize the cards of the others.
     readonly property int railPopRoom: 12
     readonly property int railTitleHeight: 14
     readonly property int railTextHeight: 50
     readonly property int railsShown:
-        (newRail.list.count > 0 ? 1 : 0) + (upcomingRail.list.count > 0 ? 1 : 0)
+        page.railLists.filter(function (list) { return list.count > 0 }).length
     readonly property int railCoverHeight: {
-        const shown = Math.max(1, page.railsShown)
+        const shown = Math.max(1, Math.min(2, page.railsShown))
         // The launcher page's bottom margin, as the grid keeps it.
-        const room = page.height - railColumn.y - 40 - (shown - 1) * railColumn.spacing
+        const room = page.height - railFlick.y - 40 - (shown - 1) * railColumn.spacing
         const perRail = room / shown - page.railTitleHeight - 8 - page.railPopRoom
                         - page.railTextHeight
         return Math.max(150, Math.min(270, Math.floor(perRail)))
@@ -97,6 +152,11 @@ Item {
 
     // card is the delegate clicked, so the details page can open from it.
     signal openRequested(var item, Item card)
+    // A card's ⋮: main.qml opens the shared tile menu on anchor.
+    signal menuRequested(var item, Item anchor)
+    // The game the tile menu is open on, or "" -- set by main.qml, which owns
+    // the menu -- so that card keeps its controls up under it.
+    property string menuGameName: ""
     signal settingsRequested()
 
     function focusSearch() {
@@ -110,8 +170,12 @@ Item {
     readonly property string query: searchBox.text.trim()
     readonly property var results: page.api && page.api.browseResults ? page.api.browseResults : []
     readonly property bool searching: !!page.api && page.api.browseSearching
-    // With the box empty the rails of new and upcoming releases replace the grid.
+    // With the box empty the rails of new, upcoming and newly announced
+    // games replace the grid.
     readonly property bool showingNew: page.query.length === 0
+    readonly property var announced:
+        page.api && page.api.browseAnnounced ? page.api.browseAnnounced : []
+    readonly property bool announcedLoading: !!page.api && page.api.browseAnnouncedLoading
     readonly property var newReleases:
         page.api && page.api.browseNewReleases ? page.api.browseNewReleases : []
     readonly property bool newLoading: !!page.api && page.api.browseNewReleasesLoading
@@ -127,6 +191,7 @@ Item {
     property var gridModel: []
     property var railModel: []
     property var upcomingModel: []
+    property var announcedModel: []
     property double answerStamp: 0
     function showResults() {
         page.answerStamp = Date.now()
@@ -140,12 +205,18 @@ Item {
         page.answerStamp = Date.now()
         page.upcomingModel = page.showingNew ? page.upcoming : []
     }
+    function showAnnounced() {
+        page.answerStamp = Date.now()
+        page.announcedModel = page.showingNew ? page.announced : []
+    }
     function showAnswer() {
         page.showResults()
+        page.showAnnounced()
         page.showNew()
         page.showUpcoming()
     }
     onResultsChanged: page.showResults()
+    onAnnouncedChanged: page.showAnnounced()
     onNewReleasesChanged: page.showNew()
     onUpcomingChanged: page.showUpcoming()
     onShowingNewChanged: page.showAnswer()
@@ -153,6 +224,7 @@ Item {
     // The bridge ignores repeat calls, so every way onto the tab can ask.
     function refreshNew() {
         if (page.api && page.visible && page.igdbConfigured) {
+            page.api.loadAnnounced()
             page.api.loadNewReleases()
             page.api.loadUpcoming()
         }
@@ -239,9 +311,10 @@ Item {
                 if (!page.igdbConfigured)
                     return "BROWSE NEEDS IGDB KEYS\nAdd them in Settings to search the catalog"
                 if (page.showingNew) {
-                    if (page.newLoading || page.upcomingLoading)
+                    if (page.announcedLoading || page.newLoading || page.upcomingLoading)
                         return "LOADING RELEASES…"
-                    const status = page.api ? page.api.browseNewReleasesStatus
+                    const status = page.api ? page.api.browseAnnouncedStatus
+                                              || page.api.browseNewReleasesStatus
                                               || page.api.browseUpcomingStatus : ""
                     if (status !== "")
                         return status.toUpperCase()
@@ -313,43 +386,97 @@ Item {
         }
     }
 
-    // ── New releases and upcoming ───────────────────────────────────────────
-    Column {
-        id: railColumn
-        anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right }
-        spacing: 8
+    // ── New releases, upcoming and newly announced ──────────────────────────
+    // Still while the rails fit -- two do, by railCoverHeight -- and otherwise
+    // scrolls, by the wheel anywhere over the rails,
+    // the scrollbar, or the pad crossing to a rail out of view.
+    Flickable {
+        id: railFlick
+        anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right
+                  bottom: parent.bottom }
         visible: page.showingNew
-
-        BrowseRail {
-            id: newRail
-            width: railColumn.width
-            title: "NEW RELEASES"
-            cards: page.railModel
-            card: resultCard
-            mouseInControl: page.mouseInControl
-            padActive: page.padActive
-            popRoom: page.railPopRoom
-            titleHeight: page.railTitleHeight
-            cardWidth: page.railCardWidth
-            coverHeight: page.railCoverHeight
-            cardHeight: page.railCardHeight
-            pitch: page.railPitch
+        contentWidth: railFlick.width
+        // The launcher page's bottom margin, as the grid keeps it.
+        contentHeight: railColumn.height + 40
+        interactive: railFlick.contentHeight > railFlick.height + 1
+        boundsBehavior: Flickable.StopAtBounds
+        // Only clipped while it scrolls, so the top rail's pop room is not
+        // cut off on a window where everything fits.
+        clip: railFlick.interactive
+        onInteractiveChanged: {
+            if (!railFlick.interactive)
+                railFlick.contentY = 0
         }
 
-        BrowseRail {
-            id: upcomingRail
-            width: railColumn.width
-            title: "UPCOMING"
-            cards: page.upcomingModel
-            card: resultCard
-            mouseInControl: page.mouseInControl
-            padActive: page.padActive
-            popRoom: page.railPopRoom
-            titleHeight: page.railTitleHeight
-            cardWidth: page.railCardWidth
-            coverHeight: page.railCoverHeight
-            cardHeight: page.railCardHeight
-            pitch: page.railPitch
+        ScrollBar.vertical: VortexScrollBar { }
+        WheelScroller { view: railFlick; enabled: railFlick.interactive }
+
+        NumberAnimation {
+            id: railScroll
+            target: railFlick
+            property: "contentY"
+            duration: 240
+            easing.type: Easing.OutCubic
+        }
+
+        Column {
+            id: railColumn
+            width: railFlick.width
+            spacing: 8
+
+            BrowseRail {
+                id: newRail
+                expanded: page.foldedRails.indexOf("new") < 0
+                onToggleRequested: page.foldRail("new", newRail.expanded)
+                width: railColumn.width
+                title: "NEW RELEASES"
+                cards: page.railModel
+                card: resultCard
+                mouseInControl: page.mouseInControl
+                padActive: page.padActive
+                popRoom: page.railPopRoom
+                titleHeight: page.railTitleHeight
+                cardWidth: page.railCardWidth
+                coverHeight: page.railCoverHeight
+                cardHeight: page.railCardHeight
+                pitch: page.railPitch
+            }
+
+            BrowseRail {
+                id: upcomingRail
+                expanded: page.foldedRails.indexOf("upcoming") < 0
+                onToggleRequested: page.foldRail("upcoming", upcomingRail.expanded)
+                width: railColumn.width
+                title: "UPCOMING"
+                cards: page.upcomingModel
+                card: resultCard
+                mouseInControl: page.mouseInControl
+                padActive: page.padActive
+                popRoom: page.railPopRoom
+                titleHeight: page.railTitleHeight
+                cardWidth: page.railCardWidth
+                coverHeight: page.railCoverHeight
+                cardHeight: page.railCardHeight
+                pitch: page.railPitch
+            }
+
+            BrowseRail {
+                id: announcedRail
+                expanded: page.foldedRails.indexOf("announced") < 0
+                onToggleRequested: page.foldRail("announced", announcedRail.expanded)
+                width: railColumn.width
+                title: "NEWLY ANNOUNCED"
+                cards: page.announcedModel
+                card: resultCard
+                mouseInControl: page.mouseInControl
+                padActive: page.padActive
+                popRoom: page.railPopRoom
+                titleHeight: page.railTitleHeight
+                cardWidth: page.railCardWidth
+                coverHeight: page.railCoverHeight
+                cardHeight: page.railCardHeight
+                pitch: page.railPitch
+            }
         }
     }
 
@@ -368,8 +495,11 @@ Item {
             // The rails' cards are the smaller size.
             readonly property bool compact: page.showingNew
             // Each rail keeps a current card; only the one the pad is on lights.
+            readonly property bool menuOpen:
+                page.menuGameName !== "" && page.menuGameName === resultDelegate.modelData.name
             readonly property bool highlighted:
-                (resultArea.containsMouse && page.mouseInControl)
+                ((resultArea.containsMouse || resultOverflow.containsMouse) && page.mouseInControl)
+                || resultDelegate.menuOpen
                 || (resultDelegate.view === page.grid
                     && resultDelegate.view.currentIndex === resultDelegate.index
                     && page.padInControl)
@@ -424,6 +554,10 @@ Item {
                 }
             }
 
+            function openTileMenu() {
+                page.menuRequested(resultDelegate.modelData, resultOverflow)
+            }
+
             CoverGlow {
                 target: resultCard
                 stage: page.glowStage
@@ -434,6 +568,8 @@ Item {
             Column {
                 anchors.centerIn: parent
                 spacing: resultDelegate.compact ? 10 : 12
+                // Over resultArea, so the ⋮ takes its own clicks.
+                z: 1
 
                 Rectangle {
                     id: resultCard
@@ -483,6 +619,33 @@ Item {
                         }
                     }
 
+                    // The ⋮ menu, on hover or pad focus, over a wash so the
+                    // dots read on any art -- the library card's scrim.
+                    Rectangle {
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        height: 70
+                        opacity: resultDelegate.highlighted ? 1.0 : 0.0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 150 } }
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: "transparent" }
+                            GradientStop { position: 1.0; color: Theme.artScrim }
+                        }
+                    }
+                    CardOverflowButton {
+                        id: resultOverflow
+                        anchors { right: parent.right; bottom: parent.bottom
+                                  rightMargin: 6; bottomMargin: 6 }
+                        visible: resultDelegate.highlighted
+                        mouseInControl: page.mouseInControl
+                        menuOpen: resultDelegate.menuOpen
+                        onClicked: {
+                            if (page.padActive)
+                                resultDelegate.view.currentIndex = resultDelegate.index
+                            resultDelegate.openTileMenu()
+                        }
+                    }
+
                     scale: resultDelegate.highlighted ? 1.04 : 1.0
                     Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
                 }
@@ -505,8 +668,9 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: resultDelegate.width - 20
-                        // The rails are about when, so they get the full date.
-                        text: [page.showingNew ? resultDelegate.modelData.releaseDate
+                        // The rails are about when, so they get the full date;
+                        // a newly announced game may not have one yet.
+                        text: [page.showingNew ? resultDelegate.modelData.releaseDate || "TBA"
                                                : resultDelegate.modelData.year,
                                resultDelegate.modelData.developer]
                                   .filter(function (part) { return !!part }).join("  ·  ")

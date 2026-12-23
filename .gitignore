@@ -144,6 +144,14 @@ Images/
 /owned_steam_art.json
 /details_cache.json
 /steam_family_cache.json
+# The same two per Steam account, named with its id.
+/steam_owned_cache_*.json
+/steam_family_cache_*.json
+# Games marked finished, and the cover thumbnails.
+/finished_games.json
+/cover_thumbs/
+# Report of the games the AI slop filter found, naming ones in the library.
+/ai_slop_list.md
 # The Epic account's owned games (see ui/vortex_bridge_epic.cpp), and the raw
 # output of every Legendary install, update and import.
 /epic_owned_cache.json
@@ -164,6 +172,49 @@ Images/
 # Detected Switch emulators and their game folders (see source/switch_emulators.h).
 /switch_emulators.txt
 /switch_emulators.txt.tmp
+# The 3DS emulator (Azahar) Vortex starts games in (see source/n3ds_emulator.h).
+/3ds_emulator.txt
+/3ds_emulator.txt.tmp
+# DS emulators (melonDS, DeSmuME, RetroArch cores) and DS ROM folders (see source/ds_emulators.h).
+/ds_emulators.txt
+/ds_emulators.txt.tmp
+# The Atari 7800 emulators (A7800, RetroArch's ProSystem core), their ROM folders, and the copies made for A7800 (see source/atari7800_emulators.h).
+/atari7800_emulators.txt
+/atari7800_emulators.txt.tmp
+/atari7800_roms/
+# The Atari Jaguar emulators (BigPEmu, RetroArch's Virtual Jaguar core), their game folders, and the copies made for BigPEmu (see source/atarijaguar_emulators.h).
+/atarijaguar_emulators.txt
+/atarijaguar_emulators.txt.tmp
+/atarijaguar_roms/
+# The Genesis, 32X and Sega CD emulators (BlastEm, ares, Kega Fusion, RetroArch cores), their ROM folders, and the copies made for them (see source/genesis_emulators.h).
+/genesis_emulators.txt
+/genesis_emulators.txt.tmp
+/genesis_roms/
+# The Saturn emulators (Ymir, YabaSanshiro, Mednafen, RetroArch cores), their game folders, and the fullscreen setting Mednafen is started with (see source/saturn_emulators.h).
+/saturn_emulators.txt
+/saturn_emulators.txt.tmp
+/mednafen_fullscreen.cfg
+# The Philips CD-i emulators (openCDi, RetroArch cores) and their game folders (see source/philips_cdi_emulators.h).
+/cdi_emulators.txt
+/cdi_emulators.txt.tmp
+# The Xbox emulator (xemu) and Vortex's own Xbox game folders (see source/xbox_emulator.h).
+/xbox_emulator.txt
+/xbox_emulator.txt.tmp
+# The Xbox 360 emulator (Xenia, Xenia Manager) and Vortex's own Xbox 360 game folders (see source/xbox360_emulator.h).
+/xbox360_emulator.txt
+/xbox360_emulator.txt.tmp
+# The PS4 emulator (shadPS4) and Vortex's own PS4 game folders (see source/ps4_emulator.h).
+/ps4_emulator.txt
+/ps4_emulator.txt.tmp
+# The PS Vita emulator (Vita3K) Vortex starts games in (see source/vita_emulator.h).
+/vita_emulator.txt
+/vita_emulator.txt.tmp
+# The other platforms' emulator settings, each named the same way (NES, SNES,
+# N64, Game Boy, GameCube, Wii, Wii U, PS1-PS3, PSP, Dreamcast, Atari ...).
+/*_emulator.txt
+/*_emulators.txt
+# What an interrupted save of any of these files leaves.
+/*.tmp
 
 # =========================
 # User-specific CMake configuration

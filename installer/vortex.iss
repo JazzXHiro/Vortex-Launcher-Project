@@ -1,7 +1,7 @@
 ; Inno Setup script for Vortex.
 ;
 ; Build with:  scripts\package_release.ps1   (which stages the payload first)
-; or directly: ISCC.exe /DPayloadDir=..\dist\payload /DAppVersion=1.5.0 installer\vortex.iss
+; or directly: ISCC.exe /DPayloadDir=..\dist\payload /DAppVersion=1.6.0 installer\vortex.iss
 ;
 ; AppVersion has no default. It is project() in CMakeLists.txt, which the
 ; packaging script reads from the build's CMakeCache.txt and passes in, so the
@@ -133,6 +133,8 @@ begin
   { Artwork and candidate art -- re-downloadable, but only with an API key. }
   DelTree(AppDir + '\Images', True, True, True);
   DelTree(AppDir + '\CandidateImages', True, True, True);
+  DelTree(AppDir + '\cover_http_cache', True, True, True);
+  DelTree(AppDir + '\cover_thumbs', True, True, True);
 
   { The analytics database and anything derived from it. }
   DeleteFile(AppDir + '\analytics\vortex.sqlite3');
@@ -170,6 +172,24 @@ begin
   DeleteFile(AppDir + '\igdb_cache.txt');
   DeleteFile(AppDir + '\exe_cache.txt');
   DeleteFile(AppDir + '\game_metadata.txt');
+  DeleteFile(AppDir + '\finished_games.json');
+  DeleteFile(AppDir + '\playtime_edits.txt');
+  DeleteFile(AppDir + '\details_cache.json');
+  DeleteFile(AppDir + '\vortex.log');
+
+  { Steam: owned and family-shared games, one file per account. }
+  DelTree(AppDir + '\steam_owned_cache*.json', False, True, False);
+  DelTree(AppDir + '\steam_family_cache*.json', False, True, False);
+  DeleteFile(AppDir + '\owned_steam_art.json');
+
+  { Emulator settings, one file per platform, and the ROM copies Vortex made
+    for A7800 and BigPEmu. genesis_roms is left: ares keeps a game's saves
+    beside its ROM there (see source/genesis_emulators.h). }
+  DelTree(AppDir + '\*_emulator.txt', False, True, False);
+  DelTree(AppDir + '\*_emulators.txt', False, True, False);
+  DeleteFile(AppDir + '\mednafen_fullscreen.cfg');
+  DelTree(AppDir + '\atari7800_roms', True, True, True);
+  DelTree(AppDir + '\atarijaguar_roms', True, True, True);
 
   { Epic: the owned-games cache and Legendary's raw logs. }
   DeleteFile(AppDir + '\epic_owned_cache.json');

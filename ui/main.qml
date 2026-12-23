@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtQuick.Effects
 import Vortex
 
 Window {
@@ -10,6 +11,8 @@ Window {
     width: 1920; height: 1080; visible: true; title: "Vortex Launcher"; color: Theme.bgWindow
 
     property string activeFilter: "All"
+    // Played tab: only the games marked finished on their details page.
+    property bool playedFinishedOnly: false
     property string activeTab: "Library"
     property var api: vortexApi
 
@@ -127,10 +130,62 @@ Window {
     // `(focusedMood + step) % 4` would land on ids that are not where the user
     // sees them. Adding a mood means adding it here and nowhere else.
     readonly property var moodOrder: [3, 0, 1, 2]
-    readonly property var filters: ["All", "Steam", "Epic", "Switch", "Local"]
+    readonly property var filters: ["All", "Steam", "Epic", "Switch", "3DS", "DS", "N64", "NES", "SNES", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar", "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "CD-i", "Game Boy", "GBA", "GameCube", "Wii", "Wii U", "Xbox", "Xbox 360", "PS1", "PS2", "PS3", "PS4", "PSP", "PS Vita", "Local"]
     // NOT INSTALLED adds owned Steam and Epic games, so it belongs only on the
     // filters those can show on.
     readonly property bool filterHasStores: root.activeFilter !== "Local" && root.activeFilter !== "Switch"
+                                            && root.activeFilter !== "3DS" && root.activeFilter !== "DS"
+                                            && root.activeFilter !== "PS1" && root.activeFilter !== "PS2"
+                                            && root.activeFilter !== "N64" && root.activeFilter !== "NES"
+                                            && root.activeFilter !== "SNES" && root.activeFilter !== "GameCube"
+                                            && root.activeFilter !== "Atari 2600"
+                                            && root.activeFilter !== "Atari 5200"
+                                            && root.activeFilter !== "Atari 7800"
+                                            && root.activeFilter !== "Atari Jaguar"
+                                            && root.activeFilter !== "Genesis"
+                                            && root.activeFilter !== "Sega 32X" && root.activeFilter !== "Sega CD"
+                                            && root.activeFilter !== "Saturn"
+                                            && root.activeFilter !== "Dreamcast"
+                                            && root.activeFilter !== "CD-i"
+                                            && root.activeFilter !== "Game Boy" && root.activeFilter !== "GBA"
+                                            && root.activeFilter !== "Wii" && root.activeFilter !== "Wii U"
+                                            && root.activeFilter !== "Xbox" && root.activeFilter !== "Xbox 360"
+                                            && root.activeFilter !== "PS3" && root.activeFilter !== "PS4"
+                                            && root.activeFilter !== "PSP"
+                                            && root.activeFilter !== "PS Vita"
+
+    // The NOT INSTALLED cards fade rather than snap. The grid reads
+    // notInstalledInGrid rather than the toggle itself, so the stamp is set
+    // before the cards are built: switching on stamps the moment, and the cards
+    // the grid builds within the next beat fade in. Switching off fades the
+    // cards out while the grid still holds them, and drops them once the fade
+    // is over.
+    property double notInstalledStamp: 0
+    property bool notInstalledLeaving: false
+    property bool notInstalledInGrid: !!root.api && root.api.showUninstalled
+    readonly property int notInstalledFade: 280
+    Timer {
+        id: notInstalledLeaveTimer
+        interval: root.notInstalledFade + 20
+        onTriggered: {
+            root.notInstalledInGrid = false
+            root.notInstalledLeaving = false
+        }
+    }
+    Connections {
+        target: root.api
+        function onShowUninstalledChanged() {
+            if (root.api.showUninstalled) {
+                notInstalledLeaveTimer.stop()
+                root.notInstalledStamp = Date.now()
+                root.notInstalledLeaving = false
+                root.notInstalledInGrid = true
+            } else {
+                root.notInstalledLeaving = true
+                notInstalledLeaveTimer.restart()
+            }
+        }
+    }
 
     // Exactly one input owns the highlights at a time. A cursor parked on a
     // card keeps reporting containsMouse forever, so without this the mouse
@@ -226,6 +281,24 @@ Window {
         if (tab === "Recommendations") recLoader.visited = true
         else if (tab === "Wishlist") wishlistLoader.visited = true
         else if (tab === "Browse") browseLoader.visited = true
+    }
+
+    // The AI slop row's argument to tileMenu.openFor(): null while the filter
+    // is off, else the IGDB id the card carries or the bridge finds for it
+    // (0 when neither knows it, and the mark goes by name).
+    function aiSlopMenuArg(name, igdbId) {
+        if (!root.api || !root.api.aiSlopFilter || !name)
+            return null
+        return { igdbId: igdbId > 0 ? igdbId : root.api.igdbIdFor(name) }
+    }
+
+    // A Browse or Discover card's ⋮: Favorite and Mark as AI slop, nothing
+    // that acts on files.
+    function openCardMenu(anchor, name, igdbId) {
+        if (!name)
+            return
+        tileMenu.openFor(anchor, name, "", false, false, false, true,
+                         root.aiSlopMenuArg(name, igdbId))
     }
 
     function currentGrid() {
@@ -461,12 +534,12 @@ Window {
         // goes there too, as the mouse does: it is what offers INSTALL.
         if (root.activeTab !== "Library" || game.notInstalled === true) {
             browseDetails.focusedAction = 0
-            browseDetails.openForGame(name, root.activeTab)
+            browseDetails.openForGame(name, root.activeTab, game.installDir || "")
             return
         }
 
         detailPopup.launchOrigin = root.activeTab
-        detailPopup.selectedGameName = name
+        detailPopup.showGame(name, game.installDir || "")
         detailPopup.focusedAction = detailPopup.firstAction
         detailPopup.open()
     }
@@ -474,10 +547,11 @@ Window {
     // Start a game from its card, without going through the details page.
     // Origin is the tab it was started from, the same thing GameDetails passes,
     // so the recommender records where the launch came from.
-    function playGame(name) {
+    // installDir says which copy, when the game is installed in two folders.
+    function playGame(name, installDir) {
         if (!root.api || !name)
             return
-        root.api.launchGameFrom(name, root.activeTab)
+        root.api.launchGameFrom(name, root.activeTab, installDir || "")
     }
 
     // X — the pad's equivalent of the PLAY button on a card. A still opens the
@@ -502,8 +576,8 @@ Window {
         gameGrid.currentItem.play()
     }
 
-    // R3 — the pad's equivalent of clicking a card's overflow button. Only the
-    // library grid has one; the recommendation and wishlist cards are unchanged.
+    // R3 — the pad's equivalent of clicking a card's overflow button. Library,
+    // Discover and Browse cards have one; Wishlist cards do not.
     function controllerOptions() {
         root.padActive = true
         if (root.padBlocked || moodOverlay.visible || detailPopup.visible
@@ -513,13 +587,14 @@ Window {
             tileMenu.close()
             return
         }
-        if (root.activeTab === "Recommendations" || root.activeTab === "Wishlist"
-            || root.activeTab === "Browse")
+        if (root.activeTab === "Wishlist")
             return
-        if (gameGrid.currentIndex < 0 || !gameGrid.currentItem)
+        const grid = root.currentGrid()
+        if (!grid || grid.currentIndex < 0 || !grid.currentItem || !grid.currentItem.openTileMenu)
             return
-        gameGrid.currentItem.openTileMenu()
-        tileMenu.focusedItem = 0                     // the pad opens with a selection
+        grid.currentItem.openTileMenu()
+        if (tileMenu.visible)
+            tileMenu.focusedItem = 0                 // the pad opens with a selection
     }
 
     // B — one level back from wherever we are.
@@ -742,16 +817,27 @@ Window {
 
         // Same pin again: a local uninstall drops the row at once, and a Steam
         // one drops it when Steam finishes.
-        onUninstallRequested: (name) => {
+        onUninstallRequested: (name, installDir) => {
             gameGrid.restoreY = gameGrid.contentY
             if (root.api)
-                root.api.uninstallGame(name)
+                root.api.uninstallGame(name, installDir)
             releaseScrollPin.restart()
         }
 
         // Hearting patches the row in place, but un-hearting on Favorites
         // takes the card off that grid -- pin for it, and close the menu
         // rather than leave it hanging off a card that is no longer there.
+        // Marking hides the game from Browse and Discover; on a library card
+        // it stays, and only its menu shows the mark.
+        onAiSlopRequested: (name, igdbId, mark) => {
+            if (!root.api)
+                return
+            if (mark)
+                root.api.markAiSlop(igdbId || 0, name)
+            else
+                root.api.unmarkAiSlopFor(igdbId || 0, name)
+        }
+
         onLikeRequested: (name) => {
             gameGrid.restoreY = gameGrid.contentY
             const wasLiked = tileMenu.liked
@@ -871,11 +957,20 @@ Window {
             settingsLoader.item.open()
         }
         function close() { if (settingsLoader.item) settingsLoader.item.close() }
+        // Opens Emulators on a platform (SettingsWindow's emuPlatforms) saying
+        // text, building the panel if need be.
+        function showEmulatorStatus(platform, text) {
+            settingsRelease.stop()
+            settingsLoader.active = true
+            settingsLoader.item.showEmulatorStatus(platform, text)
+        }
         // What the controller hint bar reads.
         readonly property string padLevel: settingsLoader.item ? settingsLoader.item.padLevel : "sidebar"
         readonly property string activeSection: settingsLoader.item ? settingsLoader.item.activeSection : ""
         readonly property bool padMenuOpen: settingsLoader.item ? settingsLoader.item.padMenuOpen : false
         readonly property bool padArmed: settingsLoader.item ? settingsLoader.item.padArmed : false
+        readonly property bool aiListOpen: settingsLoader.item ? settingsLoader.item.aiListOpen : false
+        readonly property string aiListSection: settingsLoader.item ? settingsLoader.item.aiListSection : ""
         // The pad's input while the panel is up; see SettingsWindow.qml.
         function padReset() { if (settingsLoader.item) settingsLoader.item.padReset() }
         function padNavigate(direction) { if (settingsLoader.item) settingsLoader.item.padNavigate(direction) }
@@ -908,6 +1003,150 @@ Window {
         id: settingsRelease
         interval: root.kPopupKeepMs
         onTriggered: if (!settingsWindow.visible) settingsLoader.active = false
+    }
+
+    // PLAY on an emulated game that cannot start yet opens Settings at
+    // Emulators, saying why. Answered here rather than in SettingsWindow,
+    // which only exists while it is open or was just closed. An uninstall that
+    // was refused says why there too.
+    Connections {
+        target: root.api
+        // The library's name for each platform, to its id in Settings.
+        readonly property var platformOf: ({
+            "Switch": "switch", "3DS": "3ds", "DS": "ds", "N64": "n64", "NES": "nes", "SNES": "snes",
+            "Atari 2600": "a2600", "Atari 5200": "a5200", "Atari 7800": "a7800", "Atari Jaguar": "jaguar",
+            "Genesis": "genesis", "Sega 32X": "genesis", "Sega CD": "genesis", "Saturn": "saturn",
+            "Dreamcast": "dreamcast", "CD-i": "cdi", "Game Boy": "gb", "GBA": "gb",
+            "PS1": "ps1", "PSP": "psp", "PS2": "ps2", "GameCube": "gc", "Wii": "wii", "Wii U": "wiiu",
+            "Xbox": "xbox", "Xbox 360": "x360", "PS3": "ps3", "PS4": "ps4", "PS Vita": "vita"
+        })
+        function onUninstallBlocked(name, why, source) {
+            settingsWindow.showEmulatorStatus(platformOf[source] || "", "Could not uninstall " + name + ": "
+                                              + why.replace(" -- ", "; ") + ".")
+        }
+        function onSwitchEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("switch", "Set up a Switch emulator to play " + name + ".")
+        }
+        function onN3dsEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("3ds", "Set up Azahar to play " + name
+                                              + ": scan the folder it is in, or add azahar.exe.")
+        }
+        function onDsEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("ds", "Set up a DS emulator to play " + name
+                                              + ": scan the folder melonDS, DeSmuME or RetroArch is in.")
+        }
+        function onN64EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("n64", "Set up an N64 emulator to play " + name
+                                              + ": scan the folder Gopher64 or RetroArch is in.")
+        }
+        function onNesEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("nes", "Set up an NES emulator to play " + name
+                                              + ": scan the folder Mesen or RetroArch is in.")
+        }
+        function onA2600EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("a2600", "Set up an Atari 2600 emulator to play " + name
+                                              + ": scan the folder Stella or RetroArch is in.")
+        }
+        function onA5200EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("a5200", "Set up an Atari 5200 emulator to play " + name
+                                              + ": scan the folder Altirra or RetroArch is in.")
+        }
+        function onA7800EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("a7800", "Set up an Atari 7800 emulator to play " + name
+                                              + ": scan the folder A7800 or RetroArch is in.")
+        }
+        function onJaguarEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("jaguar", "Set up an Atari Jaguar emulator to play " + name
+                                              + ": scan the folder BigPEmu or RetroArch is in.")
+        }
+        function onJaguarLaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("jaguar", "Could not start " + name + ": " + why + ".")
+        }
+        function onGenesisEmulatorMissing(name, source) {
+            settingsWindow.showEmulatorStatus("genesis", "Set up a " + source + " emulator to play " + name
+                                              + ": scan the folder BlastEm, ares, Kega Fusion or RetroArch is in.")
+        }
+        function onGenesisLaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("genesis", "Could not start " + name + ": " + why + ".")
+        }
+        function onSaturnEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("saturn", "Set up a Saturn emulator to play " + name
+                                              + ": scan the folder Ymir, YabaSanshiro, Mednafen or RetroArch is in.")
+        }
+        function onSaturnLaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("saturn", "Could not start " + name + ": " + why + ".")
+        }
+        function onDreamcastEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("dreamcast", "Set up a Dreamcast emulator to play " + name
+                                              + ": scan the folder Flycast or RetroArch is in.")
+        }
+        function onDreamcastLaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("dreamcast", "Could not start " + name + ": " + why + ".")
+        }
+        function onCdiEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("cdi", "Set up a Philips CD-i emulator to play " + name
+                                              + ": scan the folder openCDi or RetroArch is in.")
+        }
+        function onCdiLaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("cdi", "Could not start " + name + ": " + why + ".")
+        }
+        function onSnesEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("snes", "Set up an SNES emulator to play " + name
+                                              + ": scan the folder Snes9x, bsnes, Mesen or RetroArch is in.")
+        }
+        function onGbEmulatorMissing(name, gba) {
+            settingsWindow.showEmulatorStatus("gb", "Set up a " + (gba ? "GBA" : "Game Boy") + " emulator to play " + name
+                                              + (gba ? ": scan the folder mGBA, Mesen or RetroArch is in."
+                                                     : ": scan the folder mGBA, SameBoy, Mesen or RetroArch is in."))
+        }
+        function onXboxEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("xbox", "Set up xemu to play " + name
+                                              + ": scan the folder it is in, or add xemu.exe.")
+        }
+        function onXbox360EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("x360", "Set up Xenia to play " + name
+                                              + ": scan the folder Xenia Manager or Xenia is in, or add XeniaManager.exe.")
+        }
+        function onPs3EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("ps3", "Set up RPCS3 to play " + name
+                                              + ": scan the folder it is in, or add rpcs3.exe.")
+        }
+        function onPs4EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("ps4", "Set up shadPS4 to play " + name
+                                              + ": scan the folder it is in, or add shadPS4QtLauncher.exe or shadPS4.exe. "
+                                              + "The QtLauncher needs a shadPS4 version downloaded in it.")
+        }
+        function onVitaEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("vita", "Set up Vita3K to play " + name
+                                              + ": scan the folder it is in, or add Vita3K.exe.")
+        }
+        function onPspEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("psp", "Set up a PSP emulator to play " + name
+                                              + ": scan the folder PPSSPP or RetroArch is in.")
+        }
+        function onXbox360LaunchBlocked(name, why) {
+            settingsWindow.showEmulatorStatus("x360", "Could not start " + name + ": " + why + ".")
+        }
+        function onGcEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("gc", "Set up a GameCube emulator to play " + name
+                                              + ": scan the folder Dolphin or RetroArch is in.")
+        }
+        function onWiiEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("wii", "Set up Dolphin to play " + name
+                                              + ": scan the folder it is in, or add Dolphin.exe.")
+        }
+        function onWiiuEmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("wiiu", "Set up Cemu to play " + name
+                                              + ": scan the folder it is in, or add Cemu.exe.")
+        }
+        function onPs1EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("ps1", "Set up a PS1 emulator to play " + name
+                                              + ": scan the folder DuckStation or RetroArch is in.")
+        }
+        function onPs2EmulatorMissing(name) {
+            settingsWindow.showEmulatorStatus("ps2", "Set up a PS2 emulator to play " + name
+                                              + ": scan the folder PCSX2 or RetroArch is in.")
+        }
     }
 
     // Shown once on a fresh install, when no API keys have been entered yet.
@@ -1109,8 +1348,13 @@ Window {
             return [h(["A"], "CHOOSE MOOD")]
 
         if (settingsWindow.visible) {
+            if (settingsWindow.aiListOpen)
+                return [h(["A"], settingsWindow.aiListSection === "Blocked" ? "UNBLOCK" : "BLOCK AGAIN"),
+                        h(["X"], "FILTER"), h(["B"], "CLOSE")]
             if (settingsWindow.padMenuOpen)
                 return [h(["A"], "CHOOSE"), h(["B"], "CLOSE")]
+            if (settingsWindow.padLevel === "platforms")
+                return [h(["A"], "SELECT"), h(["B"], "BACK")]
             if (settingsWindow.padLevel !== "page")
                 return [h(["A"], "OPEN"), h(["B"], "CLOSE SETTINGS")]
             switch (settingsWindow.activeSection) {
@@ -1361,6 +1605,53 @@ Window {
                                  : librarySearch.focusField()
                 }
 
+                // Played tab: FINISHED narrows the history to the games marked
+                // finished on their details page. A switch, like NOT INSTALLED.
+                Rectangle {
+                    id: finishedToggle
+                    readonly property bool on: root.playedFinishedOnly
+                    readonly property bool hovered:
+                        finishedArea.containsMouse && root.mouseInControl
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.activeTab === "Played"
+                    width: finishedRow.implicitWidth + 40
+                    height: 35; radius: 17
+                    color: finishedToggle.on
+                         ? (finishedToggle.hovered ? Qt.lighter(Theme.positive, 1.1) : Theme.positive)
+                         : (finishedToggle.hovered ? Theme.bgEmphasis : Theme.bgRaised)
+                    border.width: finishedToggle.on ? 0 : 1
+                    border.color: finishedToggle.hovered ? Theme.borderStrong : Theme.borderControl
+                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                    Row {
+                        id: finishedRow
+                        anchors.centerIn: parent
+                        spacing: 8
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: String.fromCharCode(0xE73E)   // checkmark
+                            font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
+                                         ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
+                            font.pixelSize: 11
+                            color: finishedToggle.on ? Theme.textInverse : Theme.textMuted
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "FINISHED"
+                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                            color: finishedToggle.on ? Theme.textInverse : Theme.textBody
+                        }
+                    }
+
+                    MouseArea {
+                        id: finishedArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.playedFinishedOnly = !root.playedFinishedOnly
+                    }
+                }
+
                 // Sits after the search field rather than beside the tabs.
                 // Only one of these three is ever visible at once — filters on
                 // Library, reset on Favorites, refresh on Recommendations — so
@@ -1437,7 +1728,22 @@ Window {
                             // True from the moment it starts opening until it starts
                             // closing, so the chevron turns with the menu, not after.
                             property bool shown: false
-                            onAboutToShow: filterMenu.shown = true
+                            // Where the menu's top edge is, down from the window's.
+                            property real topInWindow: 0
+                            // Where the window's visible part ends. It may reach behind
+                            // the taskbar, as it does at its first size on a 1080p screen.
+                            property real windowEnd: root.height
+                            onAboutToShow: {
+                                filterMenu.shown = true
+                                // Not filterMenu.y: that is where Qt has moved the menu to
+                                // so that it fits, not where it is meant to be.
+                                filterMenu.topInWindow = filterButton.mapToItem(null, 0, filterButton.height + 6).y
+                                filterMenu.windowEnd = !root.api ? root.height
+                                    : Math.min(root.height, root.api.usableScreenBottom(root.x, root.y) - root.y)
+                                const row = root.filters.indexOf(root.activeFilter) * 36
+                                filterFlick.contentY = Math.max(0, Math.min(row - filterFlick.implicitHeight / 2,
+                                                                            filterColumn.height - filterFlick.implicitHeight))
+                            }
                             onAboutToHide: filterMenu.shown = false
 
                             x: 0
@@ -1472,45 +1778,62 @@ Window {
                                 border.width: 1
                             }
 
-                            contentItem: Column {
-                                Repeater {
-                                    model: root.filters
-                                    delegate: Rectangle {
-                                        id: filterRow
-                                        required property string modelData
-                                        readonly property bool active: root.activeFilter === filterRow.modelData
+                            // Every console has its own line, more than a window is
+                            // tall: the menu ends above its bottom edge and scrolls,
+                            // opening with the current filter in view.
+                            contentItem: Flickable {
+                                id: filterFlick
+                                clip: true
+                                implicitHeight: Math.min(filterColumn.height,
+                                                         Math.max(180, filterMenu.windowEnd - filterMenu.topInWindow
+                                                                       - 2 * filterMenu.padding - 12))
+                                contentHeight: filterColumn.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: VortexScrollBar { }
+                                WheelScroller { view: filterFlick; step: 144 }
 
-                                        width: filterMenu.availableWidth
-                                        height: 36
-                                        radius: 6
-                                        color: filterRowArea.containsMouse ? Theme.bgActive : "transparent"
-                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                Column {
+                                    id: filterColumn
+                                    width: filterFlick.width
+                                    Repeater {
+                                        model: root.filters
+                                        delegate: Rectangle {
+                                            id: filterRow
+                                            required property string modelData
+                                            readonly property bool active: root.activeFilter === filterRow.modelData
 
-                                        Text {
-                                            anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                                            text: filterButton.labelFor(filterRow.modelData)
-                                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                            color: filterRow.active ? Theme.accent
-                                                 : (filterRowArea.containsMouse ? Theme.textPrimary : Theme.textMuted)
-                                        }
-                                        Text {
-                                            anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                            visible: filterRow.active
-                                            text: String.fromCharCode(0xE73E)   // checkmark
-                                            font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                                                         ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-                                            font.pixelSize: 12
-                                            color: Theme.accent
-                                        }
+                                            width: filterMenu.availableWidth
+                                            height: 36
+                                            radius: 6
+                                            color: filterRowArea.containsMouse ? Theme.bgActive : "transparent"
+                                            Behavior on color { ColorAnimation { duration: 120 } }
 
-                                        MouseArea {
-                                            id: filterRowArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.activeFilter = filterRow.modelData
-                                                filterMenu.close()
+                                            Text {
+                                                anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                                                text: filterButton.labelFor(filterRow.modelData)
+                                                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                                                color: filterRow.active ? Theme.accent
+                                                     : (filterRowArea.containsMouse ? Theme.textPrimary : Theme.textMuted)
+                                            }
+                                            Text {
+                                                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                                                visible: filterRow.active
+                                                text: String.fromCharCode(0xE73E)   // checkmark
+                                                font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
+                                                             ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
+                                                font.pixelSize: 12
+                                                color: Theme.accent
+                                            }
+
+                                            MouseArea {
+                                                id: filterRowArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.activeFilter = filterRow.modelData
+                                                    filterMenu.close()
+                                                }
                                             }
                                         }
                                     }
@@ -1532,10 +1855,14 @@ Window {
                         visible: root.filterHasStores
                         width: notInstalledRow.implicitWidth + 40
                         height: 35; radius: 17
-                        color: notInstalledToggle.on ? Theme.steamBg
+                        // On: a solid Steam-blue pill with dark Steam text and
+                        // no outline, as a card's INSTALL under the pointer.
+                        // Off: the quiet outlined chip.
+                        color: notInstalledToggle.on
+                             ? (notInstalledToggle.hovered ? Qt.lighter(Theme.steamAccent, 1.1) : Theme.steamAccent)
                              : (notInstalledToggle.hovered ? Theme.bgEmphasis : Theme.bgRaised)
-                        border.color: notInstalledToggle.on ? Theme.steamAccent
-                                    : (notInstalledToggle.hovered ? Theme.borderStrong : Theme.borderControl)
+                        border.width: notInstalledToggle.on ? 0 : 1
+                        border.color: notInstalledToggle.hovered ? Theme.borderStrong : Theme.borderControl
                         Behavior on color { ColorAnimation { duration: 150 } }
 
                         Row {
@@ -1547,7 +1874,7 @@ Window {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "NOT INSTALLED"
                                 font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                color: notInstalledToggle.on ? Theme.steamAccent
+                                color: notInstalledToggle.on ? Theme.steamBg
                                      : (notInstalledToggle.hovered ? Theme.textBody : Theme.textMuted)
                             }
                         }
@@ -1565,6 +1892,64 @@ Window {
                             anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
                             buttons: ["LB", "X"]
                             size: 18
+                        }
+                    }
+
+                    // Asks Steam and Epic for the owned lists again now, so a
+                    // game just added there shows without a relaunch. Only with
+                    // NOT INSTALLED on and a store signed in (the bridge asks
+                    // only the stores signed in). Busy, it draws in to a
+                    // circle round a spinner, as the Recommendations refresh.
+                    Rectangle {
+                        id: ownedRefreshButton
+                        readonly property bool busy: !!root.api && root.api.ownedRefreshing
+                        readonly property bool hovered:
+                            ownedRefreshArea.containsMouse && root.mouseInControl
+                        readonly property real fullWidth: ownedRefreshLabel.implicitWidth + 40
+                        readonly property real circleWidth: 35
+
+                        visible: !!root.api && root.filterHasStores && notInstalledToggle.on
+                                 && (root.api.steamSignedIn || root.api.epicSignedIn)
+                        width: ownedRefreshButton.busy ? ownedRefreshButton.circleWidth
+                                                       : ownedRefreshButton.fullWidth
+                        height: 35; radius: 17
+                        color: (ownedRefreshButton.busy || ownedRefreshButton.hovered)
+                               ? Theme.bgEmphasis : Theme.bgRaised
+                        border.width: 1
+                        border.color: ownedRefreshButton.hovered ? Theme.borderStrong : Theme.borderControl
+                        Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+                        Behavior on color { ColorAnimation { duration: 150 } }
+
+                        Text {
+                            id: ownedRefreshLabel
+                            anchors.centerIn: parent
+                            text: "REFRESH LIBRARY"
+                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                            color: ownedRefreshButton.hovered ? Theme.textBody : Theme.textMuted
+                            opacity: !ownedRefreshButton.busy
+                                     && ownedRefreshButton.width > ownedRefreshButton.fullWidth - 8 ? 1 : 0
+                            visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                        }
+
+                        Swirling {
+                            anchors.centerIn: parent
+                            width: 30; height: 30
+                            opacity: ownedRefreshButton.busy
+                                     && ownedRefreshButton.width < ownedRefreshButton.circleWidth + 12 ? 1 : 0
+                            visible: opacity > 0
+                            running: visible
+                            color: Theme.textBody
+                            strokeWidth: 64
+                            Behavior on opacity { NumberAnimation { duration: 160 } }
+                        }
+
+                        MouseArea {
+                            id: ownedRefreshArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: ownedRefreshButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
+                            onClicked: if (!ownedRefreshButton.busy) root.api.refreshOwnedLibraries()
                         }
                     }
                 }
@@ -2133,7 +2518,9 @@ Window {
                         anchors.centerIn: parent
                         visible: gameGrid.count === 0 && root.activeTab === "Played"
                                  && root.searchText.trim() === ""
-                        text: "NOTHING PLAYED YET\nLaunch a game and it lands here for good"
+                        text: root.playedFinishedOnly
+                              ? "NOTHING FINISHED YET\nMark a game finished on its details page"
+                              : "NOTHING PLAYED YET\nLaunch a game and it lands here for good"
                         horizontalAlignment: Text.AlignHCenter
                         color: Theme.textGhost
                         font.pixelSize: 16
@@ -2187,15 +2574,18 @@ Window {
                         // Everything ever played, installed or not. Comes from the
                         // bridge already ordered and de-duplicated -- see
                         // VortexBridge::playedGames().
-                        else if (root.activeTab === "Played")
+                        else if (root.activeTab === "Played") {
                             list = root.api.playedGames || [];
+                            if (root.playedFinishedOnly)
+                                list = list.filter(function(game) { return game.finished === true; });
+                        }
                         else if (!root.api.gameList)
                             list = [];
                         else {
                             // NOT INSTALLED appends the owned Steam games that are
                             // not on the disk. Never on OTHERS: all of them are
                             // Steam games.
-                            const all = (root.api.showUninstalled && root.filterHasStores)
+                            const all = (root.notInstalledInGrid && root.filterHasStores)
                                 ? root.api.gameList.concat(root.api.ownedSteamGames || [],
                                                            root.api.ownedEpicGames || [])
                                 : root.api.gameList;
@@ -2235,7 +2625,8 @@ Window {
                         readonly property bool mouseOver:
                             (cardArea.containsMouse || overflowArea.containsMouse
                              || playArea.containsMouse || installArea.containsMouse
-                             || cancelArea.containsMouse || pauseArea.containsMouse)
+                             || cancelArea.containsMouse || pauseArea.containsMouse
+                             || heartArea.containsMouse)
                             && root.mouseInControl
                         readonly property bool highlighted:
                             gameDelegate.mouseOver
@@ -2340,6 +2731,94 @@ Window {
                         // A Switch ROM, played through an emulator.
                         readonly property bool fromSwitch:
                             gameDelegate.sourceLabel === "Switch"
+                        // A 3DS ROM, played through Azahar.
+                        readonly property bool from3ds:
+                            gameDelegate.sourceLabel === "3DS"
+                        // A DS ROM, played through melonDS, DeSmuME or RetroArch.
+                        readonly property bool fromDs:
+                            gameDelegate.sourceLabel === "DS"
+                        // A PS2 disc image, played through PCSX2 or RetroArch.
+                        readonly property bool fromPs2:
+                            gameDelegate.sourceLabel === "PS2"
+                        // A PS1 disc image, played through DuckStation or RetroArch.
+                        readonly property bool fromPs1:
+                            gameDelegate.sourceLabel === "PS1"
+                        // An N64 ROM, played through Gopher64 or RetroArch.
+                        readonly property bool fromN64:
+                            gameDelegate.sourceLabel === "N64"
+                        // An NES or Famicom Disk System ROM, played through Mesen or RetroArch.
+                        readonly property bool fromNes:
+                            gameDelegate.sourceLabel === "NES"
+                        // An SNES or Super Famicom ROM, played through Snes9x, bsnes,
+                        // Mesen or RetroArch.
+                        readonly property bool fromSnes:
+                            gameDelegate.sourceLabel === "SNES"
+                        // An Atari 2600 ROM, played through Stella or RetroArch.
+                        readonly property bool fromA2600:
+                            gameDelegate.sourceLabel === "Atari 2600"
+                        // An Atari 5200 ROM, played through Altirra or RetroArch.
+                        readonly property bool fromA5200:
+                            gameDelegate.sourceLabel === "Atari 5200"
+                        // An Atari 7800 ROM, played through A7800 or RetroArch.
+                        readonly property bool fromA7800:
+                            gameDelegate.sourceLabel === "Atari 7800"
+                        // An Atari Jaguar cartridge or disc, played through BigPEmu or RetroArch.
+                        readonly property bool fromJaguar:
+                            gameDelegate.sourceLabel === "Atari Jaguar"
+                        // A Genesis, Sega 32X or Sega CD game, played through BlastEm,
+                        // ares, Kega Fusion or RetroArch.
+                        readonly property bool fromSega:
+                            gameDelegate.sourceLabel === "Genesis" || gameDelegate.sourceLabel === "Sega 32X"
+                            || gameDelegate.sourceLabel === "Sega CD"
+                        // A Saturn game, played through Ymir, YabaSanshiro, Mednafen or
+                        // RetroArch.
+                        readonly property bool fromSaturn:
+                            gameDelegate.sourceLabel === "Saturn"
+                        // A Dreamcast game, played through Flycast or RetroArch.
+                        readonly property bool fromDreamcast:
+                            gameDelegate.sourceLabel === "Dreamcast"
+                        // A Philips CD-i game, played through openCDi or RetroArch.
+                        readonly property bool fromCdi:
+                            gameDelegate.sourceLabel === "CD-i"
+                        // A Game Boy or Game Boy Color ROM, played through mGBA,
+                        // SameBoy, Mesen or RetroArch. gbModel says which ("GB", "GBC").
+                        readonly property bool fromGameBoy:
+                            gameDelegate.sourceLabel === "Game Boy"
+                        // A Game Boy Advance ROM, played through mGBA, Mesen or RetroArch.
+                        readonly property bool fromGba:
+                            gameDelegate.sourceLabel === "GBA"
+                        readonly property string gbModel:
+                            (gameDelegate.liveDetails && gameDelegate.liveDetails.gbModel)
+                                ? gameDelegate.liveDetails.gbModel
+                                : (gameDelegate.modelData.gbModel || "GB")
+                        // A GameCube disc, played through Dolphin or RetroArch.
+                        readonly property bool fromGameCube:
+                            gameDelegate.sourceLabel === "GameCube"
+                        // A Wii disc, played through Dolphin.
+                        readonly property bool fromWii:
+                            gameDelegate.sourceLabel === "Wii"
+                        // A Wii U game folder, archive or image, played through Cemu.
+                        readonly property bool fromWiiU:
+                            gameDelegate.sourceLabel === "Wii U"
+                        // An original Xbox disc, played through xemu.
+                        readonly property bool fromXbox:
+                            gameDelegate.sourceLabel === "Xbox"
+                        // An Xbox 360 game, played through Xenia (Xenia Manager).
+                        readonly property bool fromXbox360:
+                            gameDelegate.sourceLabel === "Xbox 360"
+                        // A PS3 disc folder, image or installed game, played through RPCS3.
+                        readonly property bool fromPs3:
+                            gameDelegate.sourceLabel === "PS3"
+                        // A PS4 game's folder, played through shadPS4.
+                        readonly property bool fromPs4:
+                            gameDelegate.sourceLabel === "PS4"
+                        // A PSP image, .pbp or installed game, played through PPSSPP
+                        // or RetroArch.
+                        readonly property bool fromPsp:
+                            gameDelegate.sourceLabel === "PSP"
+                        // A game installed in Vita3K, which plays it.
+                        readonly property bool fromVita:
+                            gameDelegate.sourceLabel === "PS Vita"
                         readonly property string epicAppName:
                             gameDelegate.modelData.epicAppName || ""
 
@@ -2492,10 +2971,27 @@ Window {
                             gameEnterShift.y = 18
                             gameEnterAnim.start()
                         }
-                        Component.onCompleted: {
-                            if (Date.now() - root.popStamp <= 250)
-                                gameDelegate.popIn()
+                        // NOT INSTALLED switched on: the cards it adds fade in
+                        // where they land, all together.
+                        function fadeIn() {
+                            gameEnterAnim.stop()
+                            gameExitAnim.stop()
+                            gameEnterPause.duration = 0
+                            gameEnterShift.y = 0
+                            gameEnterAnim.start()
                         }
+                        function arrive() {
+                            if (gameDelegate.notInstalled && root.notInstalledLeaving) {
+                                gameDelegate.opacity = 0
+                            } else if (gameDelegate.notInstalled
+                                       && Date.now() - root.notInstalledStamp <= 400) {
+                                gameDelegate.opacity = 0
+                                gameDelegate.fadeIn()
+                            } else if (Date.now() - root.popStamp <= 250) {
+                                gameDelegate.popIn()
+                            }
+                        }
+                        Component.onCompleted: gameDelegate.arrive()
 
                         // reuseItems: a card scrolled out is parked here and later
                         // handed another row rather than rebuilt, so neither
@@ -2507,14 +3003,14 @@ Window {
                         GridView.onPooled: {
                             gameDelegate.pooled = true
                             gameEnterAnim.stop()
+                            gameExitAnim.stop()
                             gameDelegate.opacity = 1.0
                             gameEnterShift.y = 0
                             gameGlow.armed = false
                         }
                         GridView.onReused: {
                             gameDelegate.pooled = false
-                            if (Date.now() - root.popStamp <= 250)
-                                gameDelegate.popIn()
+                            gameDelegate.arrive()
                         }
 
                         Connections {
@@ -2525,6 +3021,24 @@ Window {
                                     || root.activeTab === "Played")
                                     gameDelegate.popIn()
                             }
+                            // NOT INSTALLED switched off: fade out, then the
+                            // grid drops the card. Switched back on mid-fade:
+                            // fade back in from wherever it got to.
+                            function onNotInstalledLeavingChanged() {
+                                if (!gameDelegate.notInstalled)
+                                    return
+                                if (root.notInstalledLeaving) {
+                                    gameEnterAnim.stop()
+                                    gameExitAnim.restart()
+                                } else if (root.api && root.api.showUninstalled) {
+                                    gameDelegate.fadeIn()
+                                }
+                            }
+                        }
+                        NumberAnimation {
+                            id: gameExitAnim
+                            target: gameDelegate; property: "opacity"
+                            to: 0; duration: root.notInstalledFade; easing.type: Easing.OutCubic
                         }
                         SequentialAnimation {
                             id: gameEnterAnim
@@ -2560,7 +3074,7 @@ Window {
                             }
                             if (!gameDelegate.launchable)
                                 return
-                            root.playGame(gameDelegate.liveName)
+                            root.playGame(gameDelegate.liveName, gameDelegate.modelData.installDir)
                         }
 
                         // Opened by the card's own button and, for the pad, by
@@ -2574,19 +3088,51 @@ Window {
                             // Its actions all act on files that are not there.
                             if (gameDelegate.notInstalled)
                                 return
+                            // Nothing left in it: an uninstalled Favorites row,
+                            // whose heart is on the card instead.
+                            if (!gameDelegate.menuHasItems)
+                                return
                             tileMenu.openFor(overflowButton, gameDelegate.liveName,
                                              gameDelegate.modelData.installDir || "",
-                                             // A ROM is not Vortex's to delete.
-                                             gameDelegate.launchable && !gameDelegate.fromSwitch,
+                                             gameDelegate.menuCanUninstall,
                                              // Confirmed first when Vortex deletes the
-                                             // files itself: local games, and Epic
-                                             // games Legendary installed.
-                                             gameDelegate.sourceLabel === "Local"
-                                             || (gameDelegate.fromEpic
-                                                 && gameDelegate.modelData.epicViaLegendary === true),
-                                             // Not on an uninstalled Favorites row.
-                                             !(root.activeTab === "Favorites"
-                                               && gameDelegate.modelData.installed !== true))
+                                             // files itself: local and emulated games,
+                                             // and Epic games Legendary installed.
+                                             !gameDelegate.fromSteam
+                                             && (!gameDelegate.fromEpic
+                                                 || gameDelegate.modelData.epicViaLegendary === true),
+                                             gameDelegate.menuCanRemove,
+                                             // Favorites cards have their own heart.
+                                             !gameDelegate.onFavorites,
+                                             root.aiSlopMenuArg(gameDelegate.liveName,
+                                                                gameDelegate.modelData.igdbId || 0))
+                        }
+
+                        // What the ⋮ menu would hold. An uninstalled Favorites row
+                        // has nothing to uninstall and no library row to remove;
+                        // and on Favorites the heart sits on the card.
+                        readonly property bool onFavorites: root.activeTab === "Favorites"
+                        readonly property bool menuCanUninstall:
+                            gameDelegate.launchable
+                        readonly property bool menuCanRemove:
+                            !(gameDelegate.onFavorites && gameDelegate.modelData.installed !== true)
+                        readonly property bool menuHasItems:
+                            !gameDelegate.onFavorites
+                            || gameDelegate.menuCanUninstall || gameDelegate.menuCanRemove
+                            || (!!root.api && root.api.aiSlopFilter)
+
+                        // The heart on a Favorites card: un-hearting takes the
+                        // card off the grid, so pin the scroll for it as the
+                        // menu's Like does, and close the menu if it is open on
+                        // this game.
+                        function toggleFavorite() {
+                            if (!root.api)
+                                return
+                            gameGrid.restoreY = gameGrid.contentY
+                            if (tileMenu.visible && tileMenu.gameName === gameDelegate.liveName)
+                                tileMenu.close()
+                            root.api.updatePreference(gameDelegate.liveName, 1.0)
+                            releaseScrollPin.restart()
                         }
 
                         // Drawn on root's glowStage, behind the page: see
@@ -2909,7 +3455,7 @@ Window {
                                         visible: gameDelegate.notInstalled && !gameDelegate.installing
 
                                         color: installButton.hovered ? Theme.steamAccent : Theme.steamBg
-                                        border.color: Theme.steamAccent
+                                        border.width: 0
                                         Behavior on color { ColorAnimation { duration: 120 } }
 
                                         Text {
@@ -2956,8 +3502,9 @@ Window {
                                         anchors.verticalCenter: playButton.verticalCenter
                                         anchors.rightMargin: 10
                                         width: 38; height: 38
-                                        // No menu for a game that is not installed.
-                                        visible: !gameDelegate.notInstalled
+                                        // No menu for a game that is not installed,
+                                        // nor for one whose menu would be empty.
+                                        visible: !gameDelegate.notInstalled && gameDelegate.menuHasItems
 
                                         opacity: overflowButton.menuOpen ? 0.0 : 1.0
                                         Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -3092,6 +3639,127 @@ Window {
                                     }
                                 }
 
+                                // ── Favorite heart (Favorites only) ───────
+                                //
+                                // Top-left of the cover, in a frosted circle of
+                                // the same glass as the ⋮ menu: the cover beneath,
+                                // blurred, under a light panel tint. Arrives with
+                                // the rest of the card's controls on hover or pad
+                                // focus; the menu leaves its Like row out here.
+                                Item {
+                                    id: heartButton
+                                    readonly property bool hovered:
+                                        heartArea.containsMouse && root.mouseInControl
+                                    // favoriteGames is read so this re-reads when
+                                    // the list changes.
+                                    readonly property bool liked:
+                                        !!root.api && !!root.api.favoriteGames
+                                        && root.api.isFavorite(gameDelegate.liveName)
+
+                                    visible: gameDelegate.onFavorites
+                                    opacity: (gameDelegate.highlighted || overflowButton.menuOpen) ? 1.0 : 0.0
+                                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                                    anchors { left: parent.left; top: parent.top
+                                              leftMargin: 10; topMargin: 10 }
+                                    width: 38; height: 38
+
+                                    // Built only on Favorites: the glass is two
+                                    // framebuffers, too many for every card in the
+                                    // Library.
+                                    Loader {
+                                        anchors.fill: parent
+                                        active: heartButton.visible
+                                        sourceComponent: Item {
+                                            Item {
+                                                id: heartGlass
+                                                // A blur's edge pixels sample past
+                                                // what they blur, so the capture
+                                                // reaches a blur radius further out
+                                                // and is cut back to the circle.
+                                                readonly property real pad: heartBlur.blurMax
+                                                anchors.fill: parent
+                                                layer.enabled: true
+                                                layer.effect: MultiEffect {
+                                                    maskEnabled: true
+                                                    maskSource: heartMask
+                                                    maskThresholdMin: 0.5
+                                                    maskSpreadAtMin: 1.0
+                                                }
+
+                                                ShaderEffectSource {
+                                                    id: heartSource
+                                                    x: -heartGlass.pad; y: -heartGlass.pad
+                                                    width: heartGlass.width + 2 * heartGlass.pad
+                                                    height: heartGlass.height + 2 * heartGlass.pad
+                                                    visible: false
+                                                    sourceItem: gameCover
+                                                    // gameCover fills the capsule, so
+                                                    // the button's box is already in
+                                                    // its coordinates.
+                                                    sourceRect: Qt.rect(heartButton.x - heartGlass.pad,
+                                                                        heartButton.y - heartGlass.pad,
+                                                                        heartSource.width, heartSource.height)
+                                                }
+                                                MultiEffect {
+                                                    id: heartBlur
+                                                    anchors.fill: heartSource
+                                                    source: heartSource
+                                                    autoPaddingEnabled: false
+                                                    blurEnabled: true
+                                                    blur: 0.8
+                                                    blurMax: 16
+                                                }
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    color: Qt.alpha(Theme.bgSurface, 0.45)
+                                                }
+                                            }
+                                            Item {
+                                                id: heartMask
+                                                anchors.fill: parent
+                                                visible: false
+                                                layer.enabled: true
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: width / 2
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Lit the same whitish grey as the menu's Like
+                                    // cell, which the pink heart reads against.
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: width / 2
+                                        color: heartButton.hovered ? Qt.alpha(Theme.bgPressed, 0.7) : "transparent"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                    }
+
+                                    HeartIcon {
+                                        anchors.centerIn: parent
+                                        // The heart's lobes sit high in its box.
+                                        anchors.verticalCenterOffset: 1
+                                        color: heartButton.hovered ? Theme.textInverse : Theme.textSecondary
+                                        activeColor: Theme.favorite
+                                        active: heartButton.liked
+                                        size: 16
+                                    }
+
+                                    MouseArea {
+                                        id: heartArea
+                                        anchors.fill: parent
+                                        enabled: heartButton.visible
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (root.padActive)
+                                                gameGrid.currentIndex = gameDelegate.index
+                                            gameDelegate.toggleFavorite()
+                                        }
+                                    }
+                                }
+
                                 // Held while the card's menu is open: the button
                                 // now rides the scale, and the menu is placed over
                                 // it once, at the size it had when it opened.
@@ -3122,9 +3790,11 @@ Window {
                                     readonly property bool showMark: root.activeTab === "Library"
 
                                     Item {
+                                        id: cardMark
                                         visible: titleRow.showMark
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: 16; height: 16
+                                        // The Xbox 360's badge spells out "XBOX 360".
+                                        width: gameDelegate.fromXbox360 ? 38 : gameDelegate.fromWiiU ? 24 : 16; height: 16
 
                                         // Steam's own colours, unfiltered: the mark
                                         // is the contrast between the pipe glyph and
@@ -3178,8 +3848,7 @@ Window {
                                             visible: gameDelegate.fromEpic
                                         }
 
-                                        // A handheld, white on transparent like
-                                        // local.png. The asset is 96x96.
+                                        // The Switch's mark, in colour. The asset is 256x256.
                                         Image {
                                             anchors.fill: parent
                                             source: "assets/switch.png"
@@ -3187,8 +3856,384 @@ Window {
                                             sourceSize.height: 16
                                             fillMode: Image.PreserveAspectFit
                                             smooth: true
-                                            opacity: 0.8
                                             visible: gameDelegate.fromSwitch
+                                        }
+
+                                        // The 3DS's mark, in colour. The asset is 256x256.
+                                        Image {
+                                            anchors.fill: parent
+                                            source: gameDelegate.from3ds ? "assets/3ds.png" : ""
+                                            sourceSize.width: 16
+                                            sourceSize.height: 16
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            visible: gameDelegate.from3ds
+                                        }
+
+                                        // The DS's mark, in colour. The asset is 256x256.
+                                        Image {
+                                            anchors.fill: parent
+                                            source: gameDelegate.fromDs ? "assets/ds.png" : ""
+                                            sourceSize.width: 16
+                                            sourceSize.height: 16
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            visible: gameDelegate.fromDs
+                                        }
+
+                                        // The PS2's mark. The asset is 256x256.
+                                        Image {
+                                            anchors.fill: parent
+                                            source: gameDelegate.fromPs2 ? "assets/ps2.png" : ""
+                                            sourceSize.width: 16
+                                            sourceSize.height: 16
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            visible: gameDelegate.fromPs2
+                                        }
+
+                                        // The PS1's mark: a text badge until it has
+                                        // an asset of its own.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromPs1
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "PS1"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The PS3's mark: a text badge, as the PS1's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromPs3
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "PS3"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The PS4's mark: a text badge, as the PS1's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromPs4
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "PS4"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The PSP's mark: a text badge, as the PS1's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromPsp
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "PSP"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The PS Vita's mark: a text badge, as the PS1's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromVita
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "VITA"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The N64's mark: a text badge, as the PS1's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromN64
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "N64"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The NES's mark: a text badge, as the N64's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromNes
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "NES"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The SNES's mark: a text badge, a little wider for its
+                                        // four letters.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 20; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromSnes
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "SNES"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Atari 2600's mark: the same badge, "2600".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 22; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromA2600
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "2600"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Atari 5200's mark: the same badge, "5200".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 22; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromA5200
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "5200"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Atari 7800's mark: the same badge, "7800".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 22; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromA7800
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "7800"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Atari Jaguar's mark: the same badge, "JAG".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 22; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromJaguar
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "JAG"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Sega consoles' mark: the same badge, "GEN", "32X" or "SCD".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromSega
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: gameDelegate.sourceLabel === "Sega CD" ? "SCD"
+                                                      : gameDelegate.sourceLabel === "Sega 32X" ? "32X" : "GEN"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Saturn's mark: the same badge, "SAT".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromSaturn
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "SAT"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The Dreamcast's mark: the same badge, "DC".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromDreamcast
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "DC"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+                                        // The CD-i's mark: the same badge, "CDi".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromCdi
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "CDi"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Game Boy's mark: "GB" or "GBC", as the N64's
+                                        // badge; "GBC" a little wider.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: gameDelegate.gbModel === "GBC" ? 18 : 14
+                                            height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromGameBoy
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: gameDelegate.gbModel === "GBC" ? "GBC" : "GB"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Game Boy Advance's mark: the same badge, "GBA".
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 18; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromGba
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "GBA"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The GameCube's mark: a text badge, as the N64's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromGameCube
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "GC"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Wii's mark: a text badge, as the GameCube's.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 16; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromWii
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Wii"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Wii U's mark: the Wii's badge, a little wider.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 24; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromWiiU
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Wii U"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The original Xbox's mark: a text badge, as wide as
+                                        // the SNES's for its four letters.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 20; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromXbox
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "XBOX"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
+                                        }
+
+                                        // The Xbox 360's mark: the same badge, spelled out.
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 38; height: 10
+                                            radius: 2
+                                            color: Theme.textBody
+                                            visible: gameDelegate.fromXbox360
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "XBOX 360"
+                                                color: Theme.textInverse
+                                                font.pixelSize: 7; font.bold: true
+                                            }
                                         }
 
                                         // White on transparent, baked at build time.
@@ -3202,7 +4247,24 @@ Window {
                                             opacity: 0.7
                                             visible: !gameDelegate.fromSteam && !gameDelegate.fromEa
                                                      && !gameDelegate.fromRiot && !gameDelegate.fromEpic
-                                                     && !gameDelegate.fromSwitch
+                                                     && !gameDelegate.fromSwitch && !gameDelegate.from3ds
+                                                     && !gameDelegate.fromDs && !gameDelegate.fromPs2
+                                                     && !gameDelegate.fromPs1 && !gameDelegate.fromN64
+                                                     && !gameDelegate.fromNes && !gameDelegate.fromSnes
+                                                     && !gameDelegate.fromA2600
+                                                     && !gameDelegate.fromA5200
+                                                     && !gameDelegate.fromA7800
+                                                     && !gameDelegate.fromJaguar
+                                                     && !gameDelegate.fromSega
+                                                     && !gameDelegate.fromSaturn
+                                                     && !gameDelegate.fromDreamcast
+                                                     && !gameDelegate.fromCdi
+                                                     && !gameDelegate.fromGameBoy && !gameDelegate.fromGba
+                                                     && !gameDelegate.fromGameCube && !gameDelegate.fromWii
+                                                     && !gameDelegate.fromWiiU && !gameDelegate.fromXbox
+                                                     && !gameDelegate.fromXbox360 && !gameDelegate.fromPs3
+                                                     && !gameDelegate.fromPs4 && !gameDelegate.fromPsp
+                                                     && !gameDelegate.fromVita
                                         }
                                     }
 
@@ -3214,7 +4276,7 @@ Window {
                                         elide: Text.ElideRight
                                         // The cover less 20 across the whole row.
                                         width: Math.min(implicitWidth,
-                                                        (titleRow.showMark ? root.cardCoverWidth - 20 - 16 - titleRow.spacing : root.cardCoverWidth - 20)
+                                                        (titleRow.showMark ? root.cardCoverWidth - 20 - cardMark.width - titleRow.spacing : root.cardCoverWidth - 20)
                                                         - (familyPill.visible ? familyPill.width + titleRow.spacing : 0))
                                     }
 
@@ -3313,11 +4375,13 @@ Window {
                                 // library but open the Browse-style page.
                                 if (root.activeTab === "Favorites" || root.activeTab === "Played"
                                     || gameDelegate.notInstalled) {
-                                    browseDetails.openForGame(gameDelegate.liveName, root.activeTab)
+                                    browseDetails.openForGame(gameDelegate.liveName, root.activeTab,
+                                                              gameDelegate.modelData.installDir || "")
                                     return
                                 }
                                 detailPopup.launchOrigin = "Library"
-                                detailPopup.selectedGameName = gameDelegate.liveName
+                                detailPopup.showGame(gameDelegate.liveName,
+                                                     gameDelegate.modelData.installDir || "")
                                 detailPopup.open()
                             }
                         }
@@ -3597,8 +4661,12 @@ Window {
 
                                                     readonly property bool isFocusedSection:
                                                         root.recFocus === sectionColumn.modelData.key
+                                                    readonly property bool menuOpen:
+                                                        tileMenu.visible && tileMenu.gameName === recommendationDelegate.modelData.name
                                                     readonly property bool highlighted:
-                                                        (recommendationArea.containsMouse && root.mouseInControl)
+                                                        ((recommendationArea.containsMouse || recommendationOverflow.containsMouse)
+                                                         && root.mouseInControl)
+                                                        || recommendationDelegate.menuOpen
                                                         || (recommendationDelegate.GridView.isCurrentItem
                                                             && recommendationDelegate.isFocusedSection
                                                             && root.padInControl)
@@ -3670,10 +4738,18 @@ Window {
                                                         lit: recommendationDelegate.highlighted
                                                     }
 
+                                                    // The ⋮: Favorite and Mark as AI slop.
+                                                    function openTileMenu() {
+                                                        root.openCardMenu(recommendationOverflow,
+                                                                          recommendationDelegate.modelData.name || "", 0)
+                                                    }
+
                                                     Column {
                                                         anchors.top: parent.top
                                                         anchors.horizontalCenter: parent.horizontalCenter
                                                         spacing: 0
+                                                        // Over recommendationArea, so the ⋮ takes its own clicks.
+                                                        z: 1
 
                                                         Rectangle {
                                                             id: recommendationCard
@@ -3815,6 +4891,35 @@ Window {
                                                                     color: Theme.textFaint
                                                                     font.pixelSize: 12
                                                                     horizontalAlignment: Text.AlignHCenter
+                                                                }
+                                                            }
+
+                                                            // The ⋮ menu, on hover or pad focus, over a wash
+                                                            // so the dots read on any art.
+                                                            Rectangle {
+                                                                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                                                                height: 70
+                                                                opacity: recommendationDelegate.highlighted ? 1.0 : 0.0
+                                                                visible: opacity > 0
+                                                                Behavior on opacity { NumberAnimation { duration: 150 } }
+                                                                gradient: Gradient {
+                                                                    GradientStop { position: 0.0; color: "transparent" }
+                                                                    GradientStop { position: 1.0; color: Theme.artScrim }
+                                                                }
+                                                            }
+                                                            CardOverflowButton {
+                                                                id: recommendationOverflow
+                                                                anchors { right: parent.right; bottom: parent.bottom
+                                                                          rightMargin: 6; bottomMargin: 6 }
+                                                                visible: recommendationDelegate.highlighted
+                                                                mouseInControl: root.mouseInControl
+                                                                menuOpen: recommendationDelegate.menuOpen
+                                                                onClicked: {
+                                                                    if (root.padActive) {
+                                                                        root.recFocus = sectionColumn.modelData.key
+                                                                        sectionGrid.currentIndex = recommendationDelegate.index
+                                                                    }
+                                                                    recommendationDelegate.openTileMenu()
                                                                 }
                                                             }
 
@@ -4247,6 +5352,9 @@ Window {
                                 browseDetails.openFor(item)
                             }
                             onSettingsRequested: settingsWindow.open()
+                            menuGameName: tileMenu.visible ? tileMenu.gameName : ""
+                            onMenuRequested: (item, anchor) => root.openCardMenu(
+                                anchor, item.name || "", item.igdbId || 0)
                         }
                     }
                 }

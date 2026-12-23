@@ -217,6 +217,11 @@ void VortexBridge::initEpic() {
                 emit epicCodeWanted();
             }, Qt::QueuedConnection);
         }
+        // The owned list again at once, ahead of the mood picker and the
+        // scan: legendary needs no UI. Asked only with a live sign-in.
+        QMetaObject::invokeMethod(this, [this]() {
+            refreshOwnedStores(QStringLiteral("startup"), false, false, true);
+        }, Qt::QueuedConnection);
     });
 
     // Quitting mid-download pauses it: the job objects die with their Job,
@@ -362,6 +367,7 @@ void VortexBridge::setEpicAuthCode(QString code) {
                            std::to_string(code.size()) + " chars, redacted) -- handing it "
                            "to Legendary");
     m_epicOwnedInFlight = true;
+    noteOwnedRefreshing();
     emit epicAccountChanged();
 
     auto mutex = m_legendaryMutex;
@@ -393,6 +399,7 @@ void VortexBridge::setEpicAuthCode(QString code) {
 
 void VortexBridge::finishEpicSignIn(bool ok, const QString &account, const QString &error) {
     m_epicOwnedInFlight = false;
+    noteOwnedRefreshing();
     m_epicCodeAsked = false;
     if (ok) {
         m_epicSignedIn = true;
@@ -402,6 +409,7 @@ void VortexBridge::finishEpicSignIn(bool ok, const QString &account, const QStri
         emit epicAccountChanged();
         rebuildOwnedEpicGames();   // the cached list, until the fresh one lands
         m_epicOwnedClock.invalidate();
+        m_epicOwnedTrigger = QStringLiteral("signed in");
         fetchOwnedEpicGames();
         refreshEpicImportable();
         m_epicUpdateClock.invalidate();
@@ -466,32 +474,72 @@ void VortexBridge::signOutEpic(QObject *profile) {
 // Owned library
 // ─────────────────────────────────────────────────────────────────────────────
 
-void VortexBridge::requestOwnedEpicRefresh(bool force) {
-    if (!legendary::available() || !m_epicSignedIn || m_epicOwnedInFlight)
+void VortexBridge::requestOwnedEpicRefresh(bool force, const QString &trigger) {
+    const std::string why = "[" + s(trigger) + "] ";
+    if (!legendary::available()) {
+        vlog::line("EpicOwned", why + "skipped: this build has no Legendary");
         return;
-    if (!force && !m_showUninstalled)
+    }
+    if (!m_epicSignedIn) {
+        vlog::line("EpicOwned", why + "skipped: not signed in to Epic");
         return;
+    }
+    if (m_epicOwnedInFlight) {
+        vlog::line("EpicOwned", why + "skipped: a fetch is already running (" +
+                                std::to_string(m_epicOwnedClock.elapsed() / 1000) + " s, started by " +
+                                s(m_epicOwnedTrigger) + ")");
+        return;
+    }
+    if (!force && !m_showUninstalled) {
+        vlog::line("EpicOwned", why + "skipped: NOT INSTALLED is off");
+        return;
+    }
     constexpr qint64 kMinIntervalMs = 10 * 60 * 1000;
     if (!force && m_epicOwnedClock.isValid() && m_epicOwnedClock.elapsed() < kMinIntervalMs) {
-        vlog::line("EpicOwned", "refresh skipped: last one was " +
+        vlog::line("EpicOwned", why + "skipped: last fetch was " +
                                 std::to_string(m_epicOwnedClock.elapsed() / 60000) +
                                 " min ago (every 10 min at most)");
         return;
     }
     if (!legendary::hasStoredSession()) {
-        if (m_epicCodeAsked) return;
-        vlog::line("EpicOwned", "no Legendary session -- asking the sign-in popup for a code");
+        if (m_epicCodeAsked) {
+            vlog::line("EpicOwned", why + "skipped: no Legendary session, sign-in already asked for");
+            return;
+        }
+        vlog::line("EpicOwned", why + "no Legendary session -- asking the sign-in popup for a code");
         m_epicCodeAsked = true;
         emit epicCodeWanted();
         return;
     }
+    m_epicOwnedTrigger = trigger;
+    vlog::line("EpicOwned", why + "running `legendary list --json`" + (force ? " (forced)" : ""));
     fetchOwnedEpicGames();
+}
+
+bool VortexBridge::epicOwnedSignedIn(QString *why) const {
+    if (!legendary::available()) {
+        *why = QStringLiteral("this build has no Legendary");
+        return false;
+    }
+    if (!m_epicSignedIn) {
+        *why = QStringLiteral("not signed in to Epic");
+        return false;
+    }
+    // Without a stored session the fetch would open the sign-in popup; these
+    // refreshes never do that.
+    if (!legendary::hasStoredSession()) {
+        *why = QStringLiteral("Legendary holds no Epic session");
+        return false;
+    }
+    return true;
 }
 
 void VortexBridge::fetchOwnedEpicGames() {
     if (m_epicOwnedInFlight) return;
     m_epicOwnedInFlight = true;
     m_epicOwnedClock.start();
+    if (m_epicOwnedTrigger.isEmpty()) m_epicOwnedTrigger = QStringLiteral("scan finished");
+    noteOwnedRefreshing();
     emit epicAccountChanged();
     vlog::phase("Epic owned games");
 
@@ -586,7 +634,32 @@ void VortexBridge::fetchOwnedEpicGames() {
 
         QMetaObject::invokeMethod(this, [this, list, ok = r.ok, authFailed, error]() {
             m_epicOwnedInFlight = false;
+            const std::string tag = "[" + s(m_epicOwnedTrigger) + "] ";
+            vlog::line("EpicOwned", tag + "`legendary list` took " +
+                                    std::to_string(m_epicOwnedClock.elapsed()) + " ms");
             if (ok) {
+                // What changed since the last list, by app name.
+                QHash<QString, QString> before, after;
+                for (const QVariant &v : m_ownedEpicAll)
+                    before.insert(v.toMap().value("appName").toString(), v.toMap().value("name").toString());
+                for (const QVariant &v : list)
+                    after.insert(v.toMap().value("appName").toString(), v.toMap().value("name").toString());
+                int added = 0, removed = 0;
+                for (auto it = after.constBegin(); it != after.constEnd(); ++it)
+                    if (!before.contains(it.key())) {
+                        ++added;
+                        vlog::item("EpicOwned", s(it.value()), vlog::Status::Ok,
+                                   "new in the owned list (" + s(it.key()) + ")");
+                    }
+                for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+                    if (!after.contains(it.key())) {
+                        ++removed;
+                        vlog::item("EpicOwned", s(it.value()), vlog::Status::Skipped,
+                                   "no longer in the owned list (" + s(it.key()) + ")");
+                    }
+                vlog::line("EpicOwned", tag + std::to_string(list.size()) + " owned games (" +
+                                        std::to_string(added) + " new, " + std::to_string(removed) +
+                                        " gone since the last list)");
                 m_ownedEpicAll = list;
                 m_epicOwnedError.clear();
                 m_epicCodeAsked = false;
@@ -605,6 +678,13 @@ void VortexBridge::fetchOwnedEpicGames() {
                 m_epicOwnedError = "Couldn't refresh your Epic library (" + error +
                                    ") -- showing the last list";
             }
+            if (!ok)
+                vlog::line("EpicOwned", tag + "fetch failed" +
+                                        (authFailed ? std::string(" (session rejected)") : std::string()) +
+                                        " -- keeping the cached list of " +
+                                        std::to_string(m_ownedEpicAll.size()));
+            m_epicOwnedTrigger.clear();
+            noteOwnedRefreshing();
             emit epicAccountChanged();
         }, Qt::QueuedConnection);
     });

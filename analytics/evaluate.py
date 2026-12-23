@@ -157,7 +157,7 @@ class Corpus:
             for r in self.sessions.itertuples() if r.ended_at is not None
         ]
 
-        interest, _, stats = build_interest(self.records, self.favorites, self.lengths)
+        interest, stats = build_interest(self.records, self.favorites, self.lengths)
         # Everything in the profile: played games AND hearted ones. The name
         # matters -- these are NOT all "engaged" games. On the live profile 55
         # of 63 have never been launched, so reporting this count as a sample of
@@ -187,11 +187,11 @@ class Corpus:
             self.labels.append({str(x).lower() for x in collected})
 
     def rank_new_model(self, records, favorites, mood, exclude=()):
-        interest, disinterest, _ = build_interest(records, favorites, self.lengths)
+        interest, _ = build_interest(records, favorites, self.lengths)
         profile, _, _, _ = scoring.build_profile(
-            self.item_vectors, self.index_of, interest, disinterest, self.vectorizer, mood)
+            self.item_vectors, self.index_of, interest, self.vectorizer, mood)
         scores, _ = scoring.score_games(profile, self.item_vectors, self.quality)
-        return self._order(scores, set(exclude) | set(disinterest))
+        return self._order(scores, set(exclude))
 
     def _order(self, scores, excluded):
         rows = [i for i in range(len(self.games)) if self.ids[i] not in excluded]
@@ -348,7 +348,7 @@ def report(sweeps=False):
     print(f"  raw sessions            {len(corpus.records)}")
     print(f"  engaged sessions        {corpus.stats.get('engaged_sessions', 0)}")
     print(f"  engaged games (n)       {corpus.stats.get('engaged_games', 0)}")
-    print(f"  aborted sessions        {corpus.stats.get('abort_sessions', 0)}")
+    print(f"  short sessions          {corpus.stats.get('neutral_sessions', 0)}")
     print(f"  favourites              {len(corpus.favorites)}")
     print(f"\n  n = {len(corpus.profile_games)} is the sample size for every accuracy number below.")
 
@@ -497,9 +497,9 @@ def report(sweeps=False):
 
 
 def _scores_for(corpus, mood):
-    interest, disinterest, _ = build_interest(corpus.records, corpus.favorites, corpus.lengths)
+    interest, _ = build_interest(corpus.records, corpus.favorites, corpus.lengths)
     profile, _, _, _ = scoring.build_profile(
-        corpus.item_vectors, corpus.index_of, interest, disinterest, corpus.vectorizer, mood)
+        corpus.item_vectors, corpus.index_of, interest, corpus.vectorizer, mood)
     scores, _ = scoring.score_games(profile, corpus.item_vectors, corpus.quality)
     return scores
 

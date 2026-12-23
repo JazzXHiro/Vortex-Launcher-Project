@@ -19,6 +19,7 @@ catalog (~5k Steam ids) plus discovery candidates is about 100 calls.
 
 import json
 import sys
+import threading
 import time
 
 import requests
@@ -37,28 +38,37 @@ MAX_RETRIES = 3
 TAGS_PER_GAME = 20
 
 _last_call = 0.0
+# ai_disclosure.py fetches store pages from a few threads at once; one lock
+# keeps every caller, on any thread, behind the same spacing.
+_throttle_lock = threading.Lock()
 
 
-def _throttle():
+def _throttle(interval=MIN_INTERVAL):
     global _last_call
-    wait = MIN_INTERVAL - (time.monotonic() - _last_call)
-    if wait > 0:
-        time.sleep(wait)
-    _last_call = time.monotonic()
+    with _throttle_lock:
+        wait = interval - (time.monotonic() - _last_call)
+        if wait > 0:
+            time.sleep(wait)
+        _last_call = time.monotonic()
 
 
-def _get(url, params):
+def _request(url, params, interval=MIN_INTERVAL, session=None):
+    """GET with the shared throttle and 429 back-off. Returns the response."""
     for attempt in range(MAX_RETRIES):
-        _throttle()
-        response = requests.get(url, params=params, timeout=30)
+        _throttle(interval)
+        response = (session or requests).get(url, params=params, timeout=30)
         if response.status_code == 429:
             wait = float(response.headers.get("Retry-After", 2 ** (attempt + 1)))
             print(f"  Steam rate limited, waiting {wait:.0f}s", file=sys.stderr)
             time.sleep(wait)
             continue
         response.raise_for_status()
-        return response.json()
+        return response
     raise RuntimeError(f"Steam: giving up after {MAX_RETRIES} rate-limited attempts")
+
+
+def _get(url, params):
+    return _request(url, params).json()
 
 
 def tag_names():

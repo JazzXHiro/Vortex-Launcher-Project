@@ -1,0 +1,4 @@
+libchdr, trimmed for Vortex: decoding only, no tests, docs or build scripts.
+Upstream: https://github.com/rtissera/libchdr
+Commit: 72db197125ab29f1ef3bec4066884ec0e10851c8 (2026-11-28)
+Built as one unit through unity.c by the vortex_chd target in ../../CMakeLists.txt.

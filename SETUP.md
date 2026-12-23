@@ -68,6 +68,25 @@ you can keep using Vortex while it works.
 Settings → Directories → add a folder. Vortex scans it for game executables.
 Steam games are found automatically and don't need to be added.
 
+## Uninstalling emulated games
+
+UNINSTALL on a game's page, or in its card's ⋮ menu, deletes the game from your
+ROM folder. **The files are deleted for good; they do not go to the Recycle
+Bin.** The confirm names what goes first.
+
+- A disc sheet (`.cue`, `.gdi`, `.m3u` …) takes the tracks it lists with it, and
+  a game on several discs loses every disc.
+- PS3, PS4 and Wii U games lose their folder. A PS4 game's update folder goes
+  too; its `-mods` folder stays. A Vita game is removed from Vita3K with its
+  update and add-ons.
+- **Saves stay**: `.sav` and `.srm` files beside a ROM, and everything in the
+  emulators' own save folders. So do your playtime and favorites.
+- Also left alone: the archive you extracted the game from, a second copy of the
+  same game, and updates or add-ons you installed inside other emulators.
+
+Vortex deletes nothing and tells you why if the game is running, a file is in
+use, or the folder holds something besides the game.
+
 ## Playtime
 
 Vortex times your sessions itself and takes out the stretches where you were not

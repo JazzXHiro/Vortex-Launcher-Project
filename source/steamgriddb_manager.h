@@ -28,6 +28,10 @@ using SgdbProgressFn = std::function<void(int done, int total, const std::string
 struct SgdbArtRequest {
   std::string name;
   int steam_app_id = 0; // 0: not a Steam game, matched by name
+  // What SteamGridDB may put in brackets after the name to tell this console's
+  // game from its namesakes: "Alien vs. Predator (Atari)". Such a result is
+  // taken before any other.
+  std::vector<std::string> tags = {};
 };
 void ensure_steamgriddb_images(const std::vector<SgdbArtRequest>& games,
                                const std::string& images_root,

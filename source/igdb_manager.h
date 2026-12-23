@@ -21,6 +21,11 @@ struct IgdbGameInfo {
     // False for an entry hanging off another game -- a DLC, update, episode or
     // edition (IGDB parent_game / version_parent). Used only to rank results.
     bool standalone = true;
+    // Unix time of the entry's first release, 0 when IGDB has none, and how
+    // many ratings it has. Only asked for where an original has to be told
+    // from re-releases filed under the same name (Atari 2600, 5200 and 7800).
+    long long first_release = 0;
+    long long rating_count = 0;
 };
 
 // Queries the IGDB API and returns the canonical game name and ID for the given
@@ -36,8 +41,52 @@ struct IgdbGameInfo {
 // platformId: an IGDB platform id the game must be on, 0 for any. A Switch
 // game's name can also be a PC game's ("Bayonetta"), and the console entry is
 // the one whose metadata and art fit. Cached apart from the same name
-// searched on any platform.
+// searched on any platform. A 3DS game the same, on the Nintendo 3DS, and a
+// DS game on the Nintendo DS, a PS1 game on the PlayStation, a PS2 game on
+// the PlayStation 2, an N64 game on the Nintendo 64, an NES game on the
+// NES, the Family Computer or the Famicom Disk System (kIgdbNesPlatformList),
+// an SNES game on the SNES or the Super Famicom (kIgdbSnesPlatformList), a
+// Game Boy game on the Game Boy or the Game Boy Color (kIgdbGbPlatformList), a
+// GBA game on the Game Boy Advance, and
+// a GameCube game on the Nintendo GameCube, a Wii game on the Wii, a Wii U game on the Wii U, an Xbox game on the original
+// Xbox, an Xbox 360 game on the Xbox 360, a PS3 game on the PlayStation 3,
+// a PS4 game on the PlayStation 4, and a
+// PSP game on the PlayStation Portable, an Atari Jaguar game on the
+// Atari Jaguar or the Atari Jaguar CD (kIgdbJaguarPlatformList), and an Atari 2600, 5200 or 7800 game
+// or a Genesis, Sega 32X, Sega CD, Saturn, Dreamcast or Philips CD-i game on that console.
 constexpr int kIgdbPlatformSwitch = 130;
+constexpr int kIgdbPlatform3ds = 37;
+constexpr int kIgdbPlatformDs = 20;
+constexpr int kIgdbPlatformPs1 = 7;
+constexpr int kIgdbPlatformPs2 = 8;
+constexpr int kIgdbPlatformN64 = 4;
+constexpr int kIgdbPlatformNes = 18;
+constexpr const char *kIgdbNesPlatformList = "18,99,51";
+constexpr int kIgdbPlatformSnes = 19;
+constexpr const char *kIgdbSnesPlatformList = "19,58";
+constexpr int kIgdbPlatformGb = 33;
+constexpr const char *kIgdbGbPlatformList = "33,22";
+constexpr int kIgdbPlatformGba = 24;
+constexpr int kIgdbPlatformGameCube = 21;
+constexpr int kIgdbPlatformWii = 5;
+constexpr int kIgdbPlatformWiiU = 41;
+constexpr int kIgdbPlatformXbox = 11;
+constexpr int kIgdbPlatformXbox360 = 12;
+constexpr int kIgdbPlatformPs3 = 9;
+constexpr int kIgdbPlatformPs4 = 48;
+constexpr int kIgdbPlatformPsp = 38;
+constexpr int kIgdbPlatformVita = 46;
+constexpr int kIgdbPlatformAtari2600 = 59;
+constexpr int kIgdbPlatformAtari5200 = 66;
+constexpr int kIgdbPlatformAtari7800 = 60;
+constexpr int kIgdbPlatformJaguar = 62;
+constexpr const char *kIgdbJaguarPlatformList = "62,410";
+constexpr int kIgdbPlatformGenesis = 29;
+constexpr int kIgdbPlatformSega32x = 30;
+constexpr int kIgdbPlatformSegaCd = 78;
+constexpr int kIgdbPlatformSaturn = 32;
+constexpr int kIgdbPlatformDreamcast = 23;
+constexpr int kIgdbPlatformCdi = 117;
 IgdbGameInfo igdb_resolve_game(const std::string &folderName,
                                bool interactive = true,
                                long long steamAppId = 0,

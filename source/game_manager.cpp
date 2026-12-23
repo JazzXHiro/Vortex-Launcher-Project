@@ -9,6 +9,31 @@
 #include "stats_manager.h"
 #include "steam_manager.h"
 #include "switch_emulators.h"
+#include "n3ds_emulator.h"
+#include "ds_emulators.h"
+#include "ps1_emulators.h"
+#include "n64_emulators.h"
+#include "nes_emulators.h"
+#include "atari2600_emulators.h"
+#include "atari5200_emulators.h"
+#include "atari7800_emulators.h"
+#include "atarijaguar_emulators.h"
+#include "genesis_emulators.h"
+#include "saturn_emulators.h"
+#include "dreamcast_emulators.h"
+#include "philips_cdi_emulators.h"
+#include "snes_emulators.h"
+#include "gameboy_emulators.h"
+#include "ps2_emulators.h"
+#include "gamecube_emulators.h"
+#include "wii_emulators.h"
+#include "xbox_emulator.h"
+#include "xbox360_emulator.h"
+#include "ps3_emulator.h"
+#include "ps4_emulator.h"
+#include "vita_emulator.h"
+#include "psp_emulators.h"
+#include "wiiu_emulators.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -30,7 +55,11 @@
 #include <psapi.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
+#include <ole2.h>
+#include <UIAutomation.h>
 #pragma comment(lib, "psapi.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
 #endif
 
 using std::cerr;
@@ -515,8 +544,9 @@ std::map<DWORD, std::vector<std::wstring>> window_titles_by_pid(const std::set<D
   return std::move(context.titles);
 }
 
-// The emulator process showing a game, and how surely (switch_title_score).
-struct SwitchHit {
+// The emulator process showing a game, and how surely (switch_title_score,
+// n3ds_title_score).
+struct EmuHit {
   DWORD pid = 0;
   unsigned long long created = 0;
   std::string exe;
@@ -553,8 +583,8 @@ std::vector<SwitchProc> switch_procs(const std::vector<const DirProcess *> &proc
   return found;
 }
 
-SwitchHit best_switch_hit(const std::vector<SwitchProc> &procs, const SwitchGameRef &game) {
-  SwitchHit hit;
+EmuHit best_switch_hit(const std::vector<SwitchProc> &procs, const SwitchGameRef &game) {
+  EmuHit hit;
   for (const SwitchProc &proc : procs) {
     const int score = switch_process_score(proc.titles, proc.loadedRom, game);
     if (score > hit.score) {
@@ -567,13 +597,1214 @@ SwitchHit best_switch_hit(const std::vector<SwitchProc> &procs, const SwitchGame
   return hit;
 }
 
-SwitchHit find_switch_game(const SwitchGameRef &game, const std::vector<std::wstring> &extraExes) {
+EmuHit find_switch_game(const SwitchGameRef &game, const std::vector<std::wstring> &extraExes) {
   const std::vector<DirProcess> procs = all_procs();
   std::vector<const DirProcess *> refs;
   refs.reserve(procs.size());
   for (const DirProcess &p : procs)
     refs.push_back(&p);
   return best_switch_hit(switch_procs(refs, extraExes), game);
+}
+
+// Azahar processes, with their window titles.
+struct N3dsProc {
+  const DirProcess *p;
+  std::vector<std::wstring> titles;
+};
+
+std::vector<N3dsProc> n3ds_procs(const std::vector<const DirProcess *> &procs,
+                                 const std::vector<std::wstring> &extraExes) {
+  std::vector<N3dsProc> found;
+  for (const DirProcess *p : procs)
+    if (is_n3ds_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const N3dsProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (N3dsProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    if (it != titles.end())
+      proc.titles = std::move(it->second);
+  }
+  return found;
+}
+
+EmuHit find_n3ds_game(const N3dsGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const N3dsProc &proc : n3ds_procs(refs, extraExes)) {
+    const int score = n3ds_title_score(proc.titles, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+std::wstring process_command_line(DWORD pid);  // below, with the watcher
+
+// melonDS, DeSmuME and RetroArch processes, each with what it shows: whether
+// it is in a game, and which ROM (ds_process_view).
+struct DsProc {
+  const DirProcess *p;
+  DsProcView view;
+};
+
+std::vector<DsProc> ds_procs(const std::vector<const DirProcess *> &procs,
+                             const std::vector<std::wstring> &extraExes) {
+  std::vector<DsProc> found;
+  for (const DirProcess *p : procs)
+    if (is_ds_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const DsProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (DsProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    // The command line is only read once the titles show a game.
+    const DWORD pid = proc.p->pid;
+    proc.view = ds_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_ds_game(const DsGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const DsProc &proc : ds_procs(refs, extraExes)) {
+    const int score = ds_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// PCSX2 and RetroArch processes, each with what it shows: whether it is in a
+// PS2 game, and which image (ps2_process_view).
+struct Ps2Proc {
+  const DirProcess *p;
+  Ps2ProcView view;
+};
+
+std::vector<Ps2Proc> ps2_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<Ps2Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_ps2_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const Ps2Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (Ps2Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    // The command line is only read once the titles show a game.
+    const DWORD pid = proc.p->pid;
+    proc.view = ps2_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_ps2_game(const Ps2GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const Ps2Proc &proc : ps2_procs(refs, extraExes)) {
+    const int score = ps2_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Dolphin and RetroArch processes, each with what it shows: whether it is in a
+// GameCube game, and which (gc_process_view).
+struct GcProc {
+  const DirProcess *p;
+  GcProcView view;
+};
+
+std::vector<GcProc> gc_procs(const std::vector<const DirProcess *> &procs,
+                             const std::vector<std::wstring> &extraExes) {
+  std::vector<GcProc> found;
+  for (const DirProcess *p : procs)
+    if (is_gc_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const GcProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (GcProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    // The command line is only read once the titles show a game.
+    const DWORD pid = proc.p->pid;
+    proc.view = gc_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_gc_game(const GcGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const GcProc &proc : gc_procs(refs, extraExes)) {
+    const int score = gc_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// The game Dolphin is in, for a Wii game: as find_gc_game(), over Dolphin's
+// processes alone (RetroArch's Dolphin core does not count for Wii games).
+EmuHit find_wii_game(const GcGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  for (const DirProcess &p : procs)
+    if (is_wii_emulator_image(p.lower, extraExes))
+      refs.push_back(&p);
+  EmuHit hit;
+  for (const GcProc &proc : gc_procs(refs, extraExes)) {
+    if (!proc.view.dolphin)
+      continue;
+    const int score = gc_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// xemu processes, each with the disc in its drive (xbox_process_view). Its
+// window never names the game, so the command line and xemu.toml are read
+// for every one.
+struct XboxProc {
+  const DirProcess *p;
+  XboxProcView view;
+};
+
+std::vector<XboxProc> xbox_procs(const std::vector<const DirProcess *> &procs,
+                                 const std::vector<std::wstring> &extraExes) {
+  std::vector<XboxProc> found;
+  for (const DirProcess *p : procs)
+    if (is_xbox_emulator_image(p->lower, extraExes))
+      found.push_back({p, xbox_process_view(p->lower, p->created, process_command_line(p->pid))});
+  return found;
+}
+
+EmuHit find_xbox_game(const XboxGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const XboxProc &proc : xbox_procs(refs, extraExes)) {
+    const int score = xbox_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Xenia processes, each with what its window shows (xbox360_process_view):
+// "[<title id> ...]" while a game is up.
+struct Xbox360Proc {
+  const DirProcess *p;
+  Xbox360ProcView view;
+};
+
+std::vector<Xbox360Proc> xbox360_procs(const std::vector<const DirProcess *> &procs,
+                                       const std::vector<std::wstring> &extraExes) {
+  std::vector<const DirProcess *> xenia;
+  std::set<DWORD> pids;
+  for (const DirProcess *p : procs)
+    if (is_xbox360_emulator_image(p->lower, extraExes)) {
+      xenia.push_back(p);
+      pids.insert(p->pid);
+    }
+  std::vector<Xbox360Proc> found;
+  if (xenia.empty())
+    return found;
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (const DirProcess *p : xenia) {
+    auto it = titles.find(p->pid);
+    found.push_back({p, xbox360_process_view(it != titles.end() ? it->second
+                                                                : std::vector<std::wstring>(),
+                                             process_command_line(p->pid))});
+  }
+  return found;
+}
+
+EmuHit find_xbox360_game(const Xbox360GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const Xbox360Proc &proc : xbox360_procs(refs, extraExes)) {
+    const int score = xbox360_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// RPCS3 processes, each with what its windows show (ps3_process_view):
+// "[<serial>]" while a game is up.
+struct Ps3Proc {
+  const DirProcess *p;
+  Ps3ProcView view;
+};
+
+std::vector<Ps3Proc> ps3_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<const DirProcess *> rpcs3;
+  std::set<DWORD> pids;
+  for (const DirProcess *p : procs)
+    if (is_ps3_emulator_image(p->lower, extraExes)) {
+      rpcs3.push_back(p);
+      pids.insert(p->pid);
+    }
+  std::vector<Ps3Proc> found;
+  if (rpcs3.empty())
+    return found;
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (const DirProcess *p : rpcs3) {
+    auto it = titles.find(p->pid);
+    found.push_back({p, ps3_process_view(it != titles.end() ? it->second
+                                                            : std::vector<std::wstring>(),
+                                         process_command_line(p->pid))});
+  }
+  return found;
+}
+
+EmuHit find_ps3_game(const Ps3GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const Ps3Proc &proc : ps3_procs(refs, extraExes)) {
+    const int score = ps3_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// shadPS4 processes, each with the title id of the game its window names
+// (ps4_running_title_id), "" for none.
+struct Ps4Proc {
+  const DirProcess *p;
+  std::string titleId;
+};
+
+std::vector<Ps4Proc> ps4_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<const DirProcess *> shadps4;
+  std::set<DWORD> pids;
+  for (const DirProcess *p : procs)
+    if (is_ps4_emulator_image(p->lower, extraExes)) {
+      shadps4.push_back(p);
+      pids.insert(p->pid);
+    }
+  std::vector<Ps4Proc> found;
+  if (shadps4.empty())
+    return found;
+  const std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (const DirProcess *p : shadps4) {
+    auto it = titles.find(p->pid);
+    found.push_back({p, it != titles.end() ? ps4_running_title_id(it->second) : std::string()});
+  }
+  return found;
+}
+
+EmuHit find_ps4_game(const Ps4GameRef &game, const std::vector<std::wstring> &extraExes) {
+  EmuHit hit;
+  if (game.titleId.empty())
+    return hit;
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  for (const Ps4Proc &proc : ps4_procs(refs, extraExes)) {
+    if (proc.titleId != game.titleId)
+      continue;
+    hit.pid = proc.p->pid;
+    hit.created = proc.p->created;
+    hit.exe = file_name_of(proc.p->path);
+    hit.score = 900;
+    break;
+  }
+  return hit;
+}
+
+// Vita3K processes, each with the title id of the game a window of it shows
+// being played (vita_running_title_id), "" for none.
+struct VitaProc {
+  const DirProcess *p;
+  std::string titleId;
+};
+
+std::vector<VitaProc> vita_procs(const std::vector<const DirProcess *> &procs,
+                                 const std::vector<std::wstring> &extraExes) {
+  std::vector<const DirProcess *> vita3k;
+  std::set<DWORD> pids;
+  for (const DirProcess *p : procs)
+    if (is_vita_emulator_image(p->lower, extraExes)) {
+      vita3k.push_back(p);
+      pids.insert(p->pid);
+    }
+  std::vector<VitaProc> found;
+  if (vita3k.empty())
+    return found;
+  const std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (const DirProcess *p : vita3k) {
+    auto it = titles.find(p->pid);
+    found.push_back({p, it != titles.end() ? vita_running_title_id(it->second) : std::string()});
+  }
+  return found;
+}
+
+EmuHit find_vita_game(const VitaGameRef &game, const std::vector<std::wstring> &extraExes) {
+  EmuHit hit;
+  if (game.titleId.empty())
+    return hit;
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  for (const VitaProc &proc : vita_procs(refs, extraExes)) {
+    if (proc.titleId != game.titleId)
+      continue;
+    hit.pid = proc.p->pid;
+    hit.created = proc.p->created;
+    hit.exe = file_name_of(proc.p->path);
+    hit.score = 900;
+    break;
+  }
+  return hit;
+}
+
+// Cemu processes, each with what its windows show (wiiu_process_view):
+// "[TitleId: ...]" while a game is up.
+struct WiiUProc {
+  const DirProcess *p;
+  WiiUProcView view;
+};
+
+std::vector<WiiUProc> wiiu_procs(const std::vector<const DirProcess *> &procs,
+                                 const std::vector<std::wstring> &extraExes) {
+  std::vector<const DirProcess *> cemu;
+  std::set<DWORD> pids;
+  for (const DirProcess *p : procs)
+    if (is_wiiu_emulator_image(p->lower, extraExes)) {
+      cemu.push_back(p);
+      pids.insert(p->pid);
+    }
+  std::vector<WiiUProc> found;
+  if (cemu.empty())
+    return found;
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (const DirProcess *p : cemu) {
+    auto it = titles.find(p->pid);
+    found.push_back({p, wiiu_process_view(it != titles.end() ? it->second
+                                                             : std::vector<std::wstring>(),
+                                          process_command_line(p->pid))});
+  }
+  return found;
+}
+
+EmuHit find_wiiu_game(const WiiUGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const WiiUProc &proc : wiiu_procs(refs, extraExes)) {
+    const int score = wiiu_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// DuckStation and RetroArch processes, each with what it shows: whether it is in a
+// PS1 game, and which image (ps1_process_view).
+struct Ps1Proc {
+  const DirProcess *p;
+  Ps1ProcView view;
+};
+
+std::vector<Ps1Proc> ps1_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<Ps1Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_ps1_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const Ps1Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (Ps1Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    // The command line is only read once the titles show a game.
+    const DWORD pid = proc.p->pid;
+    proc.view = ps1_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_ps1_game(const Ps1GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const Ps1Proc &proc : ps1_procs(refs, extraExes)) {
+    const int score = ps1_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// PPSSPP and RetroArch processes, each with what it shows: whether it is in a
+// PSP game, its serial, and which file (psp_process_view).
+struct PspProc {
+  const DirProcess *p;
+  PspProcView view;
+};
+
+std::vector<PspProc> psp_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<PspProc> found;
+  for (const DirProcess *p : procs)
+    if (is_psp_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const PspProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (PspProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    // The command line is only read once the titles show a game.
+    const DWORD pid = proc.p->pid;
+    proc.view = psp_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_psp_game(const PspGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const PspProc &proc : psp_procs(refs, extraExes)) {
+    const int score = psp_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Gopher64 and RetroArch processes, each with what it shows: whether it is in
+// an N64 game, and which ROM (n64_process_view).
+struct N64Proc {
+  const DirProcess *p;
+  N64ProcView view;
+};
+
+std::vector<N64Proc> n64_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<N64Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_n64_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const N64Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (N64Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = n64_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_n64_game(const N64GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const N64Proc &proc : n64_procs(refs, extraExes)) {
+    const int score = n64_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Mesen and RetroArch processes, each with what it shows: whether it is in
+// an NES game, and which ROM (nes_process_view).
+struct NesProc {
+  const DirProcess *p;
+  NesProcView view;
+};
+
+std::vector<NesProc> nes_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<NesProc> found;
+  for (const DirProcess *p : procs)
+    if (is_nes_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const NesProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (NesProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = nes_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_nes_game(const NesGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const NesProc &proc : nes_procs(refs, extraExes)) {
+    const int score = nes_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Stella and RetroArch processes, each with what it shows: whether it is in
+// an Atari 2600 game, and which ROM (a2600_process_view).
+struct A2600Proc {
+  const DirProcess *p;
+  A2600ProcView view;
+};
+
+std::vector<A2600Proc> a2600_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<A2600Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_a2600_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const A2600Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (A2600Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = a2600_process_view(proc.p->lower, proc.p->created, own,
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_a2600_game(const A2600GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const A2600Proc &proc : a2600_procs(refs, extraExes)) {
+    const int score = a2600_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Altirra and RetroArch processes, each with what it shows: whether it is in
+// an Atari 5200 game, and which ROM (a5200_process_view).
+struct A5200Proc {
+  const DirProcess *p;
+  A5200ProcView view;
+};
+
+std::vector<A5200Proc> a5200_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<A5200Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_a5200_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const A5200Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (A5200Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = a5200_process_view(proc.p->lower, proc.p->created, own,
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_a5200_game(const A5200GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const A5200Proc &proc : a5200_procs(refs, extraExes)) {
+    const int score = a5200_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// A7800 and RetroArch processes, each with what it shows: whether it is in
+// an Atari 7800 game, and which ROM (a7800_process_view).
+struct A7800Proc {
+  const DirProcess *p;
+  A7800ProcView view;
+};
+
+std::vector<A7800Proc> a7800_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<A7800Proc> found;
+  for (const DirProcess *p : procs)
+    if (is_a7800_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const A7800Proc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (A7800Proc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = a7800_process_view(proc.p->lower, proc.p->created, own,
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_a7800_game(const A7800GameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const A7800Proc &proc : a7800_procs(refs, extraExes)) {
+    const int score = a7800_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// BigPEmu and RetroArch processes, each with what it shows: whether it is in
+// an Atari Jaguar game, and which ROM (jaguar_process_view).
+struct JaguarProc {
+  const DirProcess *p;
+  JaguarProcView view;
+};
+
+std::vector<JaguarProc> jaguar_procs(const std::vector<const DirProcess *> &procs,
+                               const std::vector<std::wstring> &extraExes) {
+  std::vector<JaguarProc> found;
+  for (const DirProcess *p : procs)
+    if (is_jaguar_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const JaguarProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (JaguarProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = jaguar_process_view(proc.p->lower, proc.p->created, own,
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_jaguar_game(const JaguarGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const JaguarProc &proc : jaguar_procs(refs, extraExes)) {
+    const int score = jaguar_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// BlastEm, ares, Kega Fusion and RetroArch processes, each with what it shows:
+// whether it is in a Sega game, and which one (genesis_process_view).
+struct GenesisProc {
+  const DirProcess *p;
+  GenesisProcView view;
+};
+
+std::vector<GenesisProc> genesis_procs(const std::vector<const DirProcess *> &procs,
+                                       const std::vector<std::wstring> &extraExes) {
+  std::vector<GenesisProc> found;
+  for (const DirProcess *p : procs)
+    if (is_genesis_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const GenesisProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (GenesisProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = genesis_process_view(proc.p->lower, proc.p->created, own,
+                                     [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_genesis_game(const GenesisGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const GenesisProc &proc : genesis_procs(refs, extraExes)) {
+    const int score = genesis_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Ymir, YabaSanshiro, Mednafen and RetroArch processes, each with what it shows:
+// whether it is in a Saturn game, and which one (saturn_process_view).
+struct SaturnProc {
+  const DirProcess *p;
+  SaturnProcView view;
+};
+
+std::vector<SaturnProc> saturn_procs(const std::vector<const DirProcess *> &procs,
+                                       const std::vector<std::wstring> &extraExes) {
+  std::vector<SaturnProc> found;
+  for (const DirProcess *p : procs)
+    if (is_saturn_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const SaturnProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (SaturnProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = saturn_process_view(proc.p->lower, proc.p->created, own,
+                                     [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_saturn_game(const SaturnGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const SaturnProc &proc : saturn_procs(refs, extraExes)) {
+    const int score = saturn_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Flycast and RetroArch processes, each with what it shows: whether it is in a
+// Dreamcast game, and which one (dreamcast_process_view).
+struct DreamcastProc {
+  const DirProcess *p;
+  DreamcastProcView view;
+};
+
+std::vector<DreamcastProc> dreamcast_procs(const std::vector<const DirProcess *> &procs,
+                                       const std::vector<std::wstring> &extraExes) {
+  std::vector<DreamcastProc> found;
+  for (const DirProcess *p : procs)
+    if (is_dreamcast_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const DreamcastProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (DreamcastProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = dreamcast_process_view(proc.p->lower, proc.p->created, own,
+                                     [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_dreamcast_game(const DreamcastGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const DreamcastProc &proc : dreamcast_procs(refs, extraExes)) {
+    const int score = dreamcast_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// openCDi and RetroArch processes, each with what it shows: whether it is in a
+// CD-i game, and which one (cdi_process_view).
+struct CdiProc {
+  const DirProcess *p;
+  CdiProcView view;
+};
+
+std::vector<CdiProc> cdi_procs(const std::vector<const DirProcess *> &procs,
+                                       const std::vector<std::wstring> &extraExes) {
+  std::vector<CdiProc> found;
+  for (const DirProcess *p : procs)
+    if (is_cdi_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const CdiProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (CdiProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = cdi_process_view(proc.p->lower, proc.p->created, own,
+                                     [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_cdi_game(const CdiGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const CdiProc &proc : cdi_procs(refs, extraExes)) {
+    const int score = cdi_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// Snes9x, bsnes, Mesen and RetroArch processes, each with what it shows:
+// whether it is in an SNES game, and which ROM (snes_process_view).
+struct SnesProc {
+  const DirProcess *p;
+  SnesProcView view;
+};
+
+std::vector<SnesProc> snes_procs(const std::vector<const DirProcess *> &procs,
+                                 const std::vector<std::wstring> &extraExes) {
+  std::vector<SnesProc> found;
+  for (const DirProcess *p : procs)
+    if (is_snes_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const SnesProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (SnesProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = snes_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                 [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_snes_game(const SnesGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const SnesProc &proc : snes_procs(refs, extraExes)) {
+    const int score = snes_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
+}
+
+// mGBA, SameBoy, Mesen and RetroArch processes, each with what it shows:
+// whether it is in a Game Boy game, and which ROM (gb_process_view).
+struct GbProc {
+  const DirProcess *p;
+  GbProcView view;
+};
+
+std::vector<GbProc> gb_procs(const std::vector<const DirProcess *> &procs,
+                             const std::vector<std::wstring> &extraExes) {
+  std::vector<GbProc> found;
+  for (const DirProcess *p : procs)
+    if (is_gb_emulator_image(p->lower, extraExes))
+      found.push_back({p, {}});
+  if (found.empty())
+    return found;
+  std::set<DWORD> pids;
+  for (const GbProc &proc : found)
+    pids.insert(proc.p->pid);
+  std::map<DWORD, std::vector<std::wstring>> titles = window_titles_by_pid(pids);
+  for (GbProc &proc : found) {
+    auto it = titles.find(proc.p->pid);
+    std::vector<std::wstring> own;
+    if (it != titles.end())
+      own = std::move(it->second);
+    const DWORD pid = proc.p->pid;
+    proc.view = gb_process_view(proc.p->lower, proc.p->created, std::move(own),
+                                [pid]() { return process_command_line(pid); });
+  }
+  return found;
+}
+
+EmuHit find_gb_game(const GbGameRef &game, const std::vector<std::wstring> &extraExes) {
+  const std::vector<DirProcess> procs = all_procs();
+  std::vector<const DirProcess *> refs;
+  refs.reserve(procs.size());
+  for (const DirProcess &p : procs)
+    refs.push_back(&p);
+  EmuHit hit;
+  for (const GbProc &proc : gb_procs(refs, extraExes)) {
+    const int score = gb_process_score(proc.view, game);
+    if (score > hit.score) {
+      hit.pid = proc.p->pid;
+      hit.created = proc.p->created;
+      hit.exe = file_name_of(proc.p->path);
+      hit.score = score;
+    }
+  }
+  return hit;
 }
 
 // The games a running session has proven outside its install folder, keyed by
@@ -1267,9 +2498,12 @@ bool recover_checkpoint(const HandoverEntry &e, const char *category, WatchedSes
 // Starts the exe with its own folder as the working directory, elevating if
 // its manifest demands it. *outProcess is the process handle, or null when the
 // shell elevated it without handing one back. args, when given, follow the
-// exe on its command line (a Switch emulator's game).
+// exe on its command line (a Switch emulator's game). startIn, when given, is
+// the working directory instead; noConsole keeps a console program from opening
+// a console window.
 bool start_process(const fs::path &gamePath, HANDLE *outProcess,
-                   const std::wstring &args = {}) {
+                   const std::wstring &args = {}, const fs::path &startIn = {},
+                   bool noConsole = false) {
   *outProcess = nullptr;
   std::wstring command = L"\"" + gamePath.wstring() + L"\"";
   if (!args.empty())
@@ -1285,9 +2519,10 @@ bool start_process(const fs::path &gamePath, HANDLE *outProcess,
   cmdBuf.push_back(L'\0');
 
   // Important: set the working directory to the game's folder
-  std::wstring workDir = gamePath.parent_path().wstring();
+  std::wstring workDir = (startIn.empty() ? gamePath.parent_path() : startIn).wstring();
 
-  if (CreateProcessW(NULL, cmdBuf.data(), NULL, NULL, FALSE, 0, NULL,
+  if (CreateProcessW(NULL, cmdBuf.data(), NULL, NULL, FALSE,
+                     noConsole ? CREATE_NO_WINDOW : 0, NULL,
                      workDir.c_str(), &si, &pi)) {
     CloseHandle(pi.hThread);
     *outProcess = pi.hProcess;
@@ -1520,6 +2755,13 @@ void rekey_play_runs(const std::string &oldKey, const std::string &newKey,
     run->tracking.name = newName;
     save_run(*run, now);
   }
+}
+
+bool play_run_open(const std::string &key) {
+  OpenRuns &all = open_runs();
+  std::lock_guard<std::mutex> lock(all.mutex);
+  return std::any_of(all.runs.begin(), all.runs.end(),
+                     [&](const GameRun::Impl *run) { return run->tracking.key == key; });
 }
 
 bool find_game_process(const fs::path &installDir, unsigned long *pid,
@@ -2085,23 +3327,98 @@ LocalSession run_epic_session(const EpicGame &game,
   return session;
 }
 
-LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &rom,
-                                const SwitchGameRef &game,
-                                const std::function<void()> &onStarted) {
-  LocalSession session;
 #ifdef _WIN32
-  std::vector<std::wstring> extraExes = switch_emulator_images(load_switch_settings());
-  extraExes.push_back(lower_copy(emulator.exe.wstring()));
-  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
-  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+// One monitor's mode as it is now and as Windows has it saved.
+struct DisplayMode {
+  std::wstring device;
+  DWORD width = 0, height = 0, hz = 0;
+  DWORD savedWidth = 0, savedHeight = 0, savedHz = 0;
+  bool at_saved() const {
+    return width == savedWidth && height == savedHeight && hz == savedHz;
+  }
+  std::string text() const {
+    return std::to_string(width) + "x" + std::to_string(height) + " " + std::to_string(hz) + " Hz";
+  }
+  std::string saved_text() const {
+    return std::to_string(savedWidth) + "x" + std::to_string(savedHeight) + " " +
+           std::to_string(savedHz) + " Hz";
+  }
+};
 
+static std::vector<DisplayMode> display_modes() {
+  std::vector<DisplayMode> modes;
+  for (DWORD i = 0;; ++i) {
+    DISPLAY_DEVICEW device{};
+    device.cb = sizeof(device);
+    if (!EnumDisplayDevicesW(nullptr, i, &device, 0))
+      break;
+    if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+      continue;
+    DEVMODEW now{}, saved{};
+    now.dmSize = saved.dmSize = sizeof(DEVMODEW);
+    if (!EnumDisplaySettingsW(device.DeviceName, ENUM_CURRENT_SETTINGS, &now) ||
+        !EnumDisplaySettingsW(device.DeviceName, ENUM_REGISTRY_SETTINGS, &saved))
+      continue;
+    DisplayMode mode;
+    mode.device = device.DeviceName;
+    mode.width = now.dmPelsWidth;
+    mode.height = now.dmPelsHeight;
+    mode.hz = now.dmDisplayFrequency;
+    mode.savedWidth = saved.dmPelsWidth;
+    mode.savedHeight = saved.dmPelsHeight;
+    mode.savedHz = saved.dmDisplayFrequency;
+    modes.push_back(mode);
+  }
+  return modes;
+}
+
+// Puts back the saved mode of each monitor that was at it when the game
+// started and is not any more. RetroArch started with -f counts as exclusive
+// fullscreen, so its "switch refresh rate in exclusive fullscreen" default
+// moves the monitor to the game's rate (59.94 Hz), and on exit it "restores"
+// its own Vertical Refresh Rate setting (60 Hz) rather than what the monitor
+// had; an emulator closed by force restores nothing at all.
+static void restore_display_modes(const std::vector<DisplayMode> &before, const std::string &shown) {
+  for (const DisplayMode &now : display_modes()) {
+    if (now.at_saved())
+      continue;
+    const auto was = std::find_if(before.begin(), before.end(), [&](const DisplayMode &mode) {
+      return mode.device == now.device;
+    });
+    if (was == before.end() || !was->at_saved())
+      continue;  // already off its saved mode before the game: the user's doing
+    const std::string name = utf8(now.device);
+    const LONG result = ChangeDisplaySettingsExW(now.device.c_str(), nullptr, nullptr, 0, nullptr);
+    if (result == DISP_CHANGE_SUCCESSFUL)
+      vlog::line("Play", shown + " left " + name + " at " + now.text() + " -- put back to " +
+                             now.saved_text());
+    else
+      vlog::item("Play", shown, vlog::Status::Fail,
+                 name + " left at " + now.text() + "; putting back " + now.saved_text() +
+                     " failed (" + std::to_string(result) + ")");
+  }
+}
+
+// Starts an emulator on rom (unless find already sees the game up) and blocks
+// until the game has closed. find says which emulator process shows the game;
+// kind ("Switch", "3DS", "DS", "PS1", "PS2", "N64", "NES", "SNES", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar", "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "CD-i", "GameCube", "Wii", "Wii U", "Xbox", "Xbox 360", "PS3", "PS4", "PSP", "PS Vita") and emu (brand and version) are for the log.
+// startIn and noConsole are start_process's.
+static LocalSession run_emulator_session(const std::string &kind, const std::string &emu,
+                                         const fs::path &exe, const std::wstring &args,
+                                         const fs::path &rom, const std::string &shown,
+                                         const std::function<EmuHit()> &find,
+                                         const std::function<void()> &onStarted,
+                                         const fs::path &startIn = {},
+                                         bool noConsole = false) {
+  LocalSession session;
   HANDLE process = nullptr;
-  const SwitchHit already = find_switch_game(game, extraExes);
+  const std::vector<DisplayMode> displaysBefore = display_modes();
+  const EmuHit already = find();
   if (already.pid) {
     vlog::line("Play", shown + " is already running in " + already.exe + " -- timing it there");
   } else {
-    vlog::line("Play", "Switch game -- starting " + emu + " with " + rom.filename().u8string());
-    if (!start_process(emulator.exe, &process, switch_launch_args(emulator, rom)))
+    vlog::line("Play", kind + " game -- starting " + emu + " with " + rom.filename().u8string());
+    if (!start_process(exe, &process, args, startIn, noConsole))
       return session;
   }
   session.started = true;
@@ -2120,7 +3437,7 @@ LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &
   std::time_t lastSeen = 0;
   for (;;) {
     const std::time_t now = std::time(nullptr);
-    const SwitchHit hit = find_switch_game(game, extraExes);
+    const EmuHit hit = find();
     if (hit.pid) {
       if (!run.is_open()) {
         run.open(now, hit.exe, hit.pid, hit.created);
@@ -2147,7 +3464,7 @@ LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &
     } else if (!seen) {
       if (process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
         vlog::item("Play", shown, vlog::Status::Skipped,
-                   emulator.exe.filename().u8string() +
+                   exe.filename().u8string() +
                        " closed before the game's title showed -- nothing recorded");
         break;
       }
@@ -2164,13 +3481,527 @@ LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &
   }
   if (process)
     CloseHandle(process);
+  restore_display_modes(displaysBefore, shown);
+  return session;
+}
+#endif
+
+LocalSession run_switch_session(const SwitchEmulator &emulator, const fs::path &rom,
+                                const SwitchGameRef &game,
+                                const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = switch_emulator_images(load_switch_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Switch", emu, emulator.exe, switch_launch_args(emulator, rom), rom,
+                              shown, [&]() { return find_switch_game(game, extraExes); },
+                              onStarted);
 #else
   std::cout << "[MOCK] Linux: Skipping Switch launch for " << rom << "\n";
   (void)emulator;
   (void)game;
   (void)onStarted;
+  return {};
 #endif
-  return session;
+}
+
+LocalSession run_n3ds_session(const N3dsEmulator &emulator, const fs::path &rom,
+                              const N3dsGameRef &game,
+                              const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = n3ds_emulator_images(load_n3ds_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("3DS", emu, emulator.exe, n3ds_launch_args(rom), rom, shown,
+                              [&]() { return find_n3ds_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping 3DS launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_ds_session(const DsEmulator &emulator, const fs::path &rom,
+                            const DsGameRef &game,
+                            const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = ds_emulator_images(load_ds_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("DS", emu, emulator.exe, ds_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_ds_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping DS launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_ps2_session(const Ps2Emulator &emulator, const fs::path &rom,
+                             const Ps2GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = ps2_emulator_images(load_ps2_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("PS2", emu, emulator.exe, ps2_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_ps2_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping PS2 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_gc_session(const GcEmulator &emulator, const fs::path &rom,
+                            const GcGameRef &game,
+                            const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = gc_emulator_images(load_gc_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("GameCube", emu, emulator.exe, gc_launch_args(emulator, rom), rom,
+                              shown, [&]() { return find_gc_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping GameCube launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_wii_session(const WiiEmulator &emulator, const fs::path &rom,
+                             const GcGameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = wii_emulator_images(load_wii_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Wii", emu, emulator.exe, wii_launch_args(emulator, rom), rom,
+                              shown, [&]() { return find_wii_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Wii launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_xbox_session(const XboxEmulator &emulator, const fs::path &rom,
+                              const XboxGameRef &game,
+                              const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = xbox_emulator_images(load_xbox_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Xbox", emu, emulator.exe, xbox_launch_args(rom), rom, shown,
+                              [&]() { return find_xbox_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Xbox launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_xbox360_session(const Xbox360Emulator &emulator, const Xbox360Launch &launch,
+                                 const fs::path &rom, const Xbox360GameRef &game,
+                                 const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = xbox360_emulator_images(load_xbox360_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  // Xenia Manager or Xenia is started; the game is watched for in Xenia
+  // either way.
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version) +
+                          " via " + launch.route;
+  return run_emulator_session("Xbox 360", emu, launch.exe, launch.args, rom, shown,
+                              [&]() { return find_xbox360_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Xbox 360 launch for " << rom << "\n";
+  (void)emulator;
+  (void)launch;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_ps3_session(const Ps3Emulator &emulator, const fs::path &rom,
+                             const Ps3GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = ps3_emulator_images(load_ps3_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("PS3", emu, emulator.exe, ps3_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_ps3_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping PS3 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_ps4_session(const Ps4Core &core, const fs::path &rom, const Ps4GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = {lower_copy(core.exe.wstring())};
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = "shadPS4" + (core.version.empty() ? "" : " " + core.version);
+  // A console program: without noConsole its console opens beside the game.
+  return run_emulator_session("PS4", emu, core.exe, ps4_launch_args(rom), rom, shown,
+                              [&]() { return find_ps4_game(game, extraExes); }, onStarted,
+                              core.workDir, true);
+#else
+  std::cout << "[MOCK] Linux: Skipping PS4 launch for " << rom << "\n";
+  (void)core;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_vita_session(const VitaEmulator &emulator, const fs::path &rom,
+                              const VitaGameRef &game,
+                              const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = vita_emulator_images(load_vita_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("PS Vita", emu, emulator.exe, vita_launch_args(rom), rom, shown,
+                              [&]() { return find_vita_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping PS Vita launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_wiiu_session(const WiiUEmulator &emulator, const fs::path &rom,
+                              const WiiUGameRef &game,
+                              const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = wiiu_emulator_images(load_wiiu_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Wii U", emu, emulator.exe, wiiu_launch_args(emulator, rom), rom,
+                              shown, [&]() { return find_wiiu_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Wii U launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_ps1_session(const Ps1Emulator &emulator, const fs::path &rom,
+                             const Ps1GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = ps1_emulator_images(load_ps1_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("PS1", emu, emulator.exe, ps1_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_ps1_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping PS1 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_psp_session(const PspEmulator &emulator, const fs::path &rom,
+                             const PspGameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = psp_emulator_images(load_psp_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("PSP", emu, emulator.exe, psp_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_psp_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping PSP launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return false;
+#endif
+}
+
+LocalSession run_n64_session(const N64Emulator &emulator, const fs::path &rom,
+                             const N64GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = n64_emulator_images(load_n64_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("N64", emu, emulator.exe, n64_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_n64_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping N64 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_nes_session(const NesEmulator &emulator, const fs::path &rom,
+                             const NesGameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = nes_emulator_images(load_nes_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("NES", emu, emulator.exe, nes_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_nes_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping NES launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_a2600_session(const A2600Emulator &emulator, const fs::path &rom,
+                             const A2600GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = a2600_emulator_images(load_a2600_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Atari 2600", emu, emulator.exe, a2600_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_a2600_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Atari 2600 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_a5200_session(const A5200Emulator &emulator, const fs::path &rom,
+                             const A5200GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = a5200_emulator_images(load_a5200_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Atari 5200", emu, emulator.exe, a5200_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_a5200_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Atari 5200 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_a7800_session(const A7800Emulator &emulator, const fs::path &rom,
+                             const A7800GameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = a7800_emulator_images(load_a7800_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  // A7800 may need a copy of the ROM made first (see atari7800_emulators.h).
+  const A7800Launch launch = a7800_launch(emulator, rom);
+  if (!launch.error.empty()) {
+    vlog::item("Play", shown, vlog::Status::Fail, launch.error);
+    return {};
+  }
+  if (!launch.note.empty())
+    vlog::line("Play", launch.note);
+  return run_emulator_session("Atari 7800", emu, emulator.exe, launch.args, rom, shown,
+                              [&]() { return find_a7800_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Atari 7800 launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_jaguar_session(const JaguarEmulator &emulator, const std::wstring &args,
+                             const fs::path &rom,
+                             const JaguarGameRef &game,
+                             const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = jaguar_emulator_images(load_jaguar_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Atari Jaguar", emu, emulator.exe, args, rom, shown,
+                              [&]() { return find_jaguar_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Atari Jaguar launch for " << rom << "\n";
+  (void)emulator;
+  (void)args;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_genesis_session(const std::string &source, const GenesisEmulator &emulator,
+                                 const std::wstring &args, const fs::path &rom,
+                                 const GenesisGameRef &game,
+                                 const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = genesis_emulator_images(load_genesis_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session(source, emu, emulator.exe, args, rom, shown,
+                              [&]() { return find_genesis_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping " << source << " launch for " << rom << "\n";
+  (void)emulator;
+  (void)args;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_saturn_session(const SaturnEmulator &emulator,
+                                 const std::wstring &args, const fs::path &rom,
+                                 const SaturnGameRef &game,
+                                 const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = saturn_emulator_images(load_saturn_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Saturn", emu, emulator.exe, args, rom, shown,
+                              [&]() { return find_saturn_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Saturn launch for " << rom << "\n";
+  (void)emulator;
+  (void)args;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_dreamcast_session(const DreamcastEmulator &emulator,
+                                 const std::wstring &args, const fs::path &rom,
+                                 const DreamcastGameRef &game,
+                                 const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = dreamcast_emulator_images(load_dreamcast_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("Dreamcast", emu, emulator.exe, args, rom, shown,
+                              [&]() { return find_dreamcast_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping Dreamcast launch for " << rom << "\n";
+  (void)emulator;
+  (void)args;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_cdi_session(const CdiEmulator &emulator,
+                                 const std::wstring &args, const fs::path &rom,
+                                 const CdiGameRef &game,
+                                 const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = cdi_emulator_images(load_cdi_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("CD-i", emu, emulator.exe, args, rom, shown,
+                              [&]() { return find_cdi_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping CD-i launch for " << rom << "\n";
+  (void)emulator;
+  (void)args;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_snes_session(const SnesEmulator &emulator, const fs::path &rom,
+                              const SnesGameRef &game,
+                              const std::function<void()> &onStarted) {
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = snes_emulator_images(load_snes_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session("SNES", emu, emulator.exe, snes_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_snes_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping SNES launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
+}
+
+LocalSession run_gb_session(const GbEmulator &emulator, const fs::path &rom,
+                            const GbGameRef &game,
+                            const std::function<void()> &onStarted) {
+  const std::string kind = gb_model_source(read_gb_rom(rom).model);
+#ifdef _WIN32
+  std::vector<std::wstring> extraExes = gb_emulator_images(load_gb_settings());
+  extraExes.push_back(lower_copy(emulator.exe.wstring()));
+  const std::string shown = game.names.empty() ? rom.filename().u8string() : game.names.front();
+  const std::string emu = emulator.brand + (emulator.version.empty() ? "" : " " + emulator.version);
+  return run_emulator_session(kind, emu, emulator.exe, gb_launch_args(emulator, rom), rom, shown,
+                              [&]() { return find_gb_game(game, extraExes); }, onStarted);
+#else
+  std::cout << "[MOCK] Linux: Skipping " << kind << " launch for " << rom << "\n";
+  (void)emulator;
+  (void)game;
+  (void)onStarted;
+  return {};
+#endif
 }
 
 bool is_game_running_in_dir(const fs::path &installDir) {
@@ -2197,6 +4028,27 @@ static BOOL CALLBACK post_close_to_pid(HWND hwnd, LPARAM lParam) {
   if (pid == static_cast<DWORD>(lParam) && IsWindowVisible(hwnd))
     PostMessageW(hwnd, WM_CLOSE, 0, 0);
   return TRUE;
+}
+
+static BOOL CALLBACK post_close_to_titled(HWND hwnd, LPARAM lParam) {
+  return GetWindowTextLengthW(hwnd) > 0 ? post_close_to_pid(hwnd, lParam) : TRUE;
+}
+
+// Only the window Vita3K plays a game in: its full window asks "Exit App?" of
+// its own when closed with a game running, and stays open for the next game.
+static BOOL CALLBACK post_close_to_vita_game(HWND hwnd, LPARAM lParam) {
+  wchar_t title[512] = L"";
+  GetWindowTextW(hwnd, title, 512);
+  return vita_window_title_id(title).empty() ? TRUE : post_close_to_pid(hwnd, lParam);
+}
+
+// Only shadPS4's game window. It is a console program, and one started with a
+// console has that window too: closing it ends shadPS4 on the spot, before it
+// saves its playtime.
+static BOOL CALLBACK post_close_to_ps4_game(HWND hwnd, LPARAM lParam) {
+  wchar_t title[512] = L"";
+  GetWindowTextW(hwnd, title, 512);
+  return ps4_window_title_id(title).empty() ? TRUE : post_close_to_pid(hwnd, lParam);
 }
 #endif
 
@@ -2281,6 +4133,210 @@ int quit_games_in_dir(const fs::path &installDir, int graceSeconds,
 #endif
 }
 
+#ifdef _WIN32
+namespace {
+
+// A UI Automation element's name, '&' mnemonics taken out, lowercase.
+std::wstring uia_name(IUIAutomationElement *element) {
+  BSTR raw = nullptr;
+  std::wstring name;
+  if (SUCCEEDED(element->get_CurrentName(&raw)) && raw)
+    for (const wchar_t *c = raw; *c; ++c)
+      if (*c != L'&')
+        name.push_back(static_cast<wchar_t>(towlower(*c)));
+  SysFreeString(raw);
+  return name;
+}
+
+// Every element of one control type under root.
+std::vector<IUIAutomationElement *> uia_find_all(IUIAutomation *uia, IUIAutomationElement *root,
+                                                 CONTROLTYPEID type) {
+  std::vector<IUIAutomationElement *> out;
+  VARIANT v;
+  VariantInit(&v);
+  v.vt = VT_I4;
+  v.lVal = type;
+  IUIAutomationCondition *cond = nullptr;
+  if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &cond)) || !cond)
+    return out;
+  IUIAutomationElementArray *found = nullptr;
+  if (SUCCEEDED(root->FindAll(TreeScope_Descendants, cond, &found)) && found) {
+    int n = 0;
+    found->get_Length(&n);
+    for (int i = 0; i < n; ++i) {
+      IUIAutomationElement *e = nullptr;
+      if (SUCCEEDED(found->GetElement(i, &e)) && e)
+        out.push_back(e);
+    }
+    found->Release();
+  }
+  cond->Release();
+  return out;
+}
+
+void uia_release(std::vector<IUIAutomationElement *> &elements) {
+  for (IUIAutomationElement *e : elements)
+    e->Release();
+  elements.clear();
+}
+
+struct PidWindows {
+  DWORD pid;
+  std::vector<HWND> windows;
+};
+
+BOOL CALLBACK collect_pid_windows(HWND hwnd, LPARAM lParam) {
+  auto *w = reinterpret_cast<PidWindows *>(lParam);
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == w->pid && IsWindowVisible(hwnd))
+    w->windows.push_back(hwnd);
+  return TRUE;
+}
+
+} // namespace
+
+// Altirra asks "Any unsaved work in emulation memory will be lost. Are you
+// sure?" under the heading "About to exit", in a plain Win32 dialog whose
+// buttons read OK and Cancel. Sends the dialog IDOK, leaving its "Don't ask
+// this again" box, a setting of the user's, alone. True once sent.
+static bool answer_altirra_exit_prompt(const std::vector<HWND> &windows) {
+  for (HWND hwnd : windows) {
+    wchar_t cls[16];
+    if (!GetClassNameW(hwnd, cls, 16) || wcscmp(cls, L"#32770") != 0 ||
+        !FindWindowExW(hwnd, nullptr, L"Static", L"About to exit"))
+      continue;
+    if (PostMessageW(hwnd, WM_COMMAND, IDOK, 0)) {
+      vlog::line("Play", "answered Altirra's exit prompt: OK");
+      return true;
+    }
+  }
+  return false;
+}
+
+// DuckStation and PCSX2 answer a close request with a game running by asking
+// "Are you sure you want to shut down the virtual machine?", with a "Save State
+// For Resume" box. Nobody answers it, so the emulator would be killed after the
+// grace period, saving neither its resume state nor its own playtime. This
+// finds that prompt among pid's windows -- a dialog with a check box and a Yes
+// button -- ticks the box and presses Yes, through UI Automation: the prompt is
+// a Qt dialog, whose controls are not windows of their own. True once pressed.
+//
+// RPCS3 asks "Do you really want to exit the game?" the same way, but its box
+// is "Don't show again", a setting of the user's: with tickBox false the box is
+// left as it is and only Yes is pressed.
+static bool answer_shutdown_prompt(DWORD pid, const std::string &exe, bool tickBox = true) {
+  PidWindows w{pid, {}};
+  EnumWindows(collect_pid_windows, reinterpret_cast<LPARAM>(&w));
+  if (w.windows.empty())
+    return false;
+  if (lower_copy(fs::path(exe).wstring()).rfind(L"altirra", 0) == 0)
+    return answer_altirra_exit_prompt(w.windows);
+
+  const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  bool answered = false;
+  IUIAutomation *uia = nullptr;
+  if (SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                 __uuidof(IUIAutomation), reinterpret_cast<void **>(&uia))) &&
+      uia) {
+    for (HWND hwnd : w.windows) {
+      IUIAutomationElement *dialog = nullptr;
+      if (FAILED(uia->ElementFromHandle(hwnd, &dialog)) || !dialog)
+        continue;
+      std::vector<IUIAutomationElement *> boxes = uia_find_all(uia, dialog, UIA_CheckBoxControlTypeId);
+      std::vector<IUIAutomationElement *> buttons;
+      IUIAutomationElement *yes = nullptr;
+      if (boxes.size() == 1) {
+        buttons = uia_find_all(uia, dialog, UIA_ButtonControlTypeId);
+        for (IUIAutomationElement *b : buttons)
+          if (uia_name(b) == L"yes")
+            yes = b;
+      }
+      if (yes) {
+        bool ticked = false;
+        IUIAutomationTogglePattern *toggle = nullptr;
+        if (SUCCEEDED(boxes.front()->GetCurrentPatternAs(UIA_TogglePatternId,
+                                                         __uuidof(IUIAutomationTogglePattern),
+                                                         reinterpret_cast<void **>(&toggle))) &&
+            toggle) {
+          ToggleState state = ToggleState_Off;
+          toggle->get_CurrentToggleState(&state);
+          if (tickBox && state != ToggleState_On)
+            toggle->Toggle();
+          toggle->get_CurrentToggleState(&state);
+          ticked = state == ToggleState_On;
+          toggle->Release();
+        }
+        IUIAutomationInvokePattern *invoke = nullptr;
+        if (SUCCEEDED(yes->GetCurrentPatternAs(UIA_InvokePatternId,
+                                               __uuidof(IUIAutomationInvokePattern),
+                                               reinterpret_cast<void **>(&invoke))) &&
+            invoke) {
+          answered = SUCCEEDED(invoke->Invoke());
+          invoke->Release();
+        }
+        if (answered && !tickBox)
+          vlog::line("Play", "answered " + exe + "'s exit prompt: Yes");
+        else if (answered)
+          vlog::line("Play", "answered " + exe + "'s shutdown prompt: Yes, " +
+                                 (ticked ? std::string("with Save State For Resume")
+                                         : std::string("but its Save State For Resume box "
+                                                       "could not be ticked")));
+      }
+      uia_release(buttons);
+      uia_release(boxes);
+      dialog->Release();
+      if (answered)
+        break;
+    }
+    uia->Release();
+  }
+  if (SUCCEEDED(init))
+    CoUninitialize();
+  return answered;
+}
+
+// Closes the emulator process find sees showing a game: WM_CLOSE, then
+// TerminateProcess if it is still showing it after graceSeconds. With
+// answerPrompt, DuckStation's and PCSX2's shutdown prompt is answered (see
+// answer_shutdown_prompt), and the grace period starts over from there so the
+// resume state has time to be written.
+// titledOnly leaves windows without a title alone.
+// closeWindows, when given, is what posts the WM_CLOSEs instead.
+static int quit_emulator_game(const std::function<EmuHit()> &find, int graceSeconds,
+                              bool answerPrompt = false, bool tickBox = true,
+                              bool titledOnly = false,
+                              WNDENUMPROC closeWindows = nullptr) {
+  const EmuHit hit = find();
+  if (!hit.pid)
+    return 0;
+  EnumWindows(closeWindows ? closeWindows
+              : titledOnly ? post_close_to_titled
+                           : post_close_to_pid,
+              static_cast<LPARAM>(hit.pid));
+  // A yuzu-family emulator asks before it closes with a game running; the
+  // answer is waited for, then the game is closed the way a PC game would be.
+  bool answered = false;
+  for (int waited = 0; waited < graceSeconds * 2; ++waited) {
+    Sleep(500);
+    if (find().pid != hit.pid)
+      return 1;
+    if (answerPrompt && !answered && answer_shutdown_prompt(hit.pid, hit.exe, tickBox)) {
+      answered = true;
+      waited = 0;
+    }
+  }
+  HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, hit.pid);
+  if (!process || !TerminateProcess(process, 0))
+    vlog::item("Play", hit.exe, vlog::Status::Fail,
+               "Windows refused to let Vortex close it (error " +
+                   std::to_string(GetLastError()) + ")");
+  if (process)
+    CloseHandle(process);
+  return 1;
+}
+#endif
+
 bool is_switch_game_running(const SwitchGameRef &game) {
 #ifdef _WIN32
   return find_switch_game(game, switch_emulator_images(load_switch_settings())).pid != 0;
@@ -2293,25 +4349,534 @@ bool is_switch_game_running(const SwitchGameRef &game) {
 int quit_switch_game(const SwitchGameRef &game, int graceSeconds) {
 #ifdef _WIN32
   const std::vector<std::wstring> extraExes = switch_emulator_images(load_switch_settings());
-  const SwitchHit hit = find_switch_game(game, extraExes);
-  if (!hit.pid)
-    return 0;
-  EnumWindows(post_close_to_pid, static_cast<LPARAM>(hit.pid));
-  // A yuzu-family emulator asks before it closes with a game running; the
-  // answer is waited for, then the game is closed the way a PC game would be.
-  for (int waited = 0; waited < graceSeconds * 2; ++waited) {
-    Sleep(500);
-    if (find_switch_game(game, extraExes).pid != hit.pid)
-      return 1;
-  }
-  HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, hit.pid);
-  if (!process || !TerminateProcess(process, 0))
-    vlog::item("Play", hit.exe, vlog::Status::Fail,
-               "Windows refused to let Vortex close it (error " +
-                   std::to_string(GetLastError()) + ")");
-  if (process)
-    CloseHandle(process);
-  return 1;
+  return quit_emulator_game([&]() { return find_switch_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_n3ds_game_running(const N3dsGameRef &game) {
+#ifdef _WIN32
+  return find_n3ds_game(game, n3ds_emulator_images(load_n3ds_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_n3ds_game(const N3dsGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = n3ds_emulator_images(load_n3ds_settings());
+  return quit_emulator_game([&]() { return find_n3ds_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_ds_game_running(const DsGameRef &game) {
+#ifdef _WIN32
+  return find_ds_game(game, ds_emulator_images(load_ds_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_ds_game(const DsGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = ds_emulator_images(load_ds_settings());
+  return quit_emulator_game([&]() { return find_ds_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_ps2_game_running(const Ps2GameRef &game) {
+#ifdef _WIN32
+  return find_ps2_game(game, ps2_emulator_images(load_ps2_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_ps1_game_running(const Ps1GameRef &game) {
+#ifdef _WIN32
+  return find_ps1_game(game, ps1_emulator_images(load_ps1_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_psp_game_running(const PspGameRef &game) {
+#ifdef _WIN32
+  return find_psp_game(game, psp_emulator_images(load_psp_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_gc_game_running(const GcGameRef &game) {
+#ifdef _WIN32
+  return find_gc_game(game, gc_emulator_images(load_gc_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_gc_game(const GcGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = gc_emulator_images(load_gc_settings());
+  // No prompt answering: Vortex starts Dolphin with its stop prompt off, and
+  // the one a Dolphin started elsewhere shows has no checkbox to answer -- UI
+  // Automation reaching into it hung Dolphin. The grace period's end closes it.
+  return quit_emulator_game([&]() { return find_gc_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_wii_game_running(const GcGameRef &game) {
+#ifdef _WIN32
+  return find_wii_game(game, wii_emulator_images(load_wii_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_wii_game(const GcGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = wii_emulator_images(load_wii_settings());
+  // As quit_gc_game: Dolphin is started with its stop prompt off.
+  return quit_emulator_game([&]() { return find_wii_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_xbox360_game_running(const Xbox360GameRef &game) {
+#ifdef _WIN32
+  return find_xbox360_game(game, xbox360_emulator_images(load_xbox360_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+// Xenia's window is closed; a Xenia Manager that started it saves the game's
+// config back and exits by itself once Xenia is gone.
+int quit_xbox360_game(const Xbox360GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = xbox360_emulator_images(load_xbox360_settings());
+  return quit_emulator_game([&]() { return find_xbox360_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_ps3_game_running(const Ps3GameRef &game) {
+#ifdef _WIN32
+  return find_ps3_game(game, ps3_emulator_images(load_ps3_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_ps4_game_running(const Ps4GameRef &game) {
+#ifdef _WIN32
+  return find_ps4_game(game, ps4_emulator_images(load_ps4_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+// The game's window is closed, which ends shadPS4 without a prompt; it saves its
+// own playtime on the way out.
+int quit_ps4_game(const Ps4GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = ps4_emulator_images(load_ps4_settings());
+  return quit_emulator_game([&]() { return find_ps4_game(game, extraExes); }, graceSeconds,
+                            false, false, false, post_close_to_ps4_game);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_vita_game_running(const VitaGameRef &game) {
+#ifdef _WIN32
+  return find_vita_game(game, vita_emulator_images(load_vita_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+// The game's window is closed. Started by Vortex, Vita3K exits with it; a game
+// started from Vita3K's own list asks "Exit App?", which is answered Yes (its
+// "Don't show this again" box left alone), and leaves Vita3K on its list.
+// Either way Vita3K stops the game itself and saves its own playtime.
+int quit_vita_game(const VitaGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = vita_emulator_images(load_vita_settings());
+  return quit_emulator_game([&]() { return find_vita_game(game, extraExes); }, graceSeconds,
+                            true, false, false, post_close_to_vita_game);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+// RPCS3's game window is closed; started with --no-gui, RPCS3 exits with it.
+// It asks "Exit Game?" first, which is answered Yes (its "Don't show again" box
+// left alone), so RPCS3 stops the game itself and saves its own playtime.
+int quit_ps3_game(const Ps3GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = ps3_emulator_images(load_ps3_settings());
+  return quit_emulator_game([&]() { return find_ps3_game(game, extraExes); }, graceSeconds,
+                            true, false);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_wiiu_game_running(const WiiUGameRef &game) {
+#ifdef _WIN32
+  return find_wiiu_game(game, wiiu_emulator_images(load_wiiu_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+// Cemu's window is closed; started on a game, Cemu exits with it and writes
+// the play it counted.
+int quit_wiiu_game(const WiiUGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = wiiu_emulator_images(load_wiiu_settings());
+  return quit_emulator_game([&]() { return find_wiiu_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_xbox_game_running(const XboxGameRef &game) {
+#ifdef _WIN32
+  return find_xbox_game(game, xbox_emulator_images(load_xbox_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_xbox_game(const XboxGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = xbox_emulator_images(load_xbox_settings());
+  return quit_emulator_game([&]() { return find_xbox_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_ps2_game(const Ps2GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = ps2_emulator_images(load_ps2_settings());
+  return quit_emulator_game([&]() { return find_ps2_game(game, extraExes); }, graceSeconds, true);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_ps1_game(const Ps1GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = ps1_emulator_images(load_ps1_settings());
+  return quit_emulator_game([&]() { return find_ps1_game(game, extraExes); }, graceSeconds, true);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+// The emulator's window is closed. Neither PPSSPP nor RetroArch asks first,
+// and PPSSPP saves its playtime and settings as it exits.
+int quit_psp_game(const PspGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = psp_emulator_images(load_psp_settings());
+  return quit_emulator_game([&]() { return find_psp_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_n64_game_running(const N64GameRef &game) {
+#ifdef _WIN32
+  return find_n64_game(game, n64_emulator_images(load_n64_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_n64_game(const N64GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = n64_emulator_images(load_n64_settings());
+  return quit_emulator_game([&]() { return find_n64_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_nes_game_running(const NesGameRef &game) {
+#ifdef _WIN32
+  return find_nes_game(game, nes_emulator_images(load_nes_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_nes_game(const NesGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = nes_emulator_images(load_nes_settings());
+  return quit_emulator_game([&]() { return find_nes_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_a2600_game_running(const A2600GameRef &game) {
+#ifdef _WIN32
+  return find_a2600_game(game, a2600_emulator_images(load_a2600_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_a5200_game_running(const A5200GameRef &game) {
+#ifdef _WIN32
+  return find_a5200_game(game, a5200_emulator_images(load_a5200_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_a7800_game_running(const A7800GameRef &game) {
+#ifdef _WIN32
+  return find_a7800_game(game, a7800_emulator_images(load_a7800_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_jaguar_game_running(const JaguarGameRef &game) {
+#ifdef _WIN32
+  return find_jaguar_game(game, jaguar_emulator_images(load_jaguar_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_genesis_game_running(const GenesisGameRef &game) {
+#ifdef _WIN32
+  return find_genesis_game(game, genesis_emulator_images(load_genesis_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_saturn_game_running(const SaturnGameRef &game) {
+#ifdef _WIN32
+  return find_saturn_game(game, saturn_emulator_images(load_saturn_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_dreamcast_game_running(const DreamcastGameRef &game) {
+#ifdef _WIN32
+  return find_dreamcast_game(game, dreamcast_emulator_images(load_dreamcast_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+bool is_cdi_game_running(const CdiGameRef &game) {
+#ifdef _WIN32
+  return find_cdi_game(game, cdi_emulator_images(load_cdi_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_a2600_game(const A2600GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = a2600_emulator_images(load_a2600_settings());
+  return quit_emulator_game([&]() { return find_a2600_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_a5200_game(const A5200GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = a5200_emulator_images(load_a5200_settings());
+  // Altirra asks before it closes; "Don't ask this again" is left unticked.
+  return quit_emulator_game([&]() { return find_a5200_game(game, extraExes); }, graceSeconds,
+                            true, false);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_a7800_game(const A7800GameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = a7800_emulator_images(load_a7800_settings());
+  return quit_emulator_game([&]() { return find_a7800_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_jaguar_game(const JaguarGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = jaguar_emulator_images(load_jaguar_settings());
+  return quit_emulator_game([&]() { return find_jaguar_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_genesis_game(const GenesisGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = genesis_emulator_images(load_genesis_settings());
+  // ares hangs when the untitled window it shows a game fullscreen in is closed
+  // along with its main one.
+  return quit_emulator_game([&]() { return find_genesis_game(game, extraExes); }, graceSeconds,
+                            false, true, true);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_saturn_game(const SaturnGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = saturn_emulator_images(load_saturn_settings());
+  return quit_emulator_game([&]() { return find_saturn_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_dreamcast_game(const DreamcastGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = dreamcast_emulator_images(load_dreamcast_settings());
+  return quit_emulator_game([&]() { return find_dreamcast_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+int quit_cdi_game(const CdiGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = cdi_emulator_images(load_cdi_settings());
+  return quit_emulator_game([&]() { return find_cdi_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_snes_game_running(const SnesGameRef &game) {
+#ifdef _WIN32
+  return find_snes_game(game, snes_emulator_images(load_snes_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_snes_game(const SnesGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = snes_emulator_images(load_snes_settings());
+  return quit_emulator_game([&]() { return find_snes_game(game, extraExes); }, graceSeconds);
+#else
+  (void)game;
+  (void)graceSeconds;
+  return 0;
+#endif
+}
+
+bool is_gb_game_running(const GbGameRef &game) {
+#ifdef _WIN32
+  return find_gb_game(game, gb_emulator_images(load_gb_settings())).pid != 0;
+#else
+  (void)game;
+  return false;
+#endif
+}
+
+int quit_gb_game(const GbGameRef &game, int graceSeconds) {
+#ifdef _WIN32
+  const std::vector<std::wstring> extraExes = gb_emulator_images(load_gb_settings());
+  return quit_emulator_game([&]() { return find_gb_game(game, extraExes); }, graceSeconds);
 #else
   (void)game;
   (void)graceSeconds;
@@ -2409,10 +4974,62 @@ struct GameWatcher::Impl {
     std::wstring installDirLower;  // the same without it
     std::wstring launchedLower, launchedDirLower;
     bool steam = false, store = false, riot = false;
-    // A Switch ROM: up while an emulator's window title names it, which is
-    // all that tells it apart from every other game the same emulator runs.
+    // A Switch, 3DS, DS, PS1, PS2, N64, NES, SNES, Atari 2600, Atari 5200, Atari 7800, Atari Jaguar, Genesis, Sega 32X, Sega CD, Saturn, Dreamcast, CD-i, GameCube, Wii, Wii U, Xbox, Xbox 360, PS3, PSP or PS Vita game: up while its emulator shows it in a game,
+    // which is all that tells it apart from every other game the same
+    // emulator runs. emuGame is any of them.
     bool switchGame = false;
     SwitchGameRef switchRef;
+    bool n3dsGame = false;
+    N3dsGameRef n3dsRef;
+    bool dsGame = false;
+    DsGameRef dsRef;
+    bool ps1Game = false;
+    Ps1GameRef ps1Ref;
+    bool ps2Game = false;
+    Ps2GameRef ps2Ref;
+    bool n64Game = false;
+    N64GameRef n64Ref;
+    bool nesGame = false;
+    NesGameRef nesRef;
+    bool a2600Game = false;
+    A2600GameRef a2600Ref;
+    bool a5200Game = false;
+    A5200GameRef a5200Ref;
+    bool a7800Game = false;
+    A7800GameRef a7800Ref;
+    bool jaguarGame = false;
+    JaguarGameRef jaguarRef;
+    bool genesisGame = false;
+    GenesisGameRef genesisRef;
+    bool saturnGame = false;
+    SaturnGameRef saturnRef;
+    bool dreamcastGame = false;
+    DreamcastGameRef dreamcastRef;
+    bool cdiGame = false;
+    CdiGameRef cdiRef;
+    bool snesGame = false;
+    SnesGameRef snesRef;
+    bool gbGame = false;  // "Game Boy" (GB, GBC) or "GBA"
+    GbGameRef gbRef;
+    bool gcGame = false;
+    GcGameRef gcRef;
+    bool wiiGame = false;
+    GcGameRef wiiRef;
+    bool xboxGame = false;
+    XboxGameRef xboxRef;
+    bool x360Game = false;
+    Xbox360GameRef x360Ref;
+    bool ps3Game = false;
+    Ps3GameRef ps3Ref;
+    bool ps4Game = false;
+    Ps4GameRef ps4Ref;
+    bool vitaGame = false;
+    VitaGameRef vitaRef;
+    bool pspGame = false;
+    PspGameRef pspRef;
+    bool wiiuGame = false;
+    WiiUGameRef wiiuRef;
+    bool emuGame = false;
 
     // Settled the first time anything runs from the folder: the walk for
     // engine files is a disk read, and most of the library never runs.
@@ -2463,6 +5080,81 @@ struct GameWatcher::Impl {
   // Emulators set up in Vortex under a name Vortex would not know them by.
   std::vector<std::wstring> switchExes;
   bool anySwitch = false;
+  // The same for Azahar.
+  std::vector<std::wstring> n3dsExes;
+  bool anyN3ds = false;
+  // And for the DS emulators.
+  std::vector<std::wstring> dsExes;
+  bool anyDs = false;
+  // And for DuckStation and RetroArch's PS1 cores.
+  std::vector<std::wstring> ps1Exes;
+  bool anyPs1 = false;
+  // And for PCSX2 and RetroArch's PS2 core.
+  std::vector<std::wstring> ps2Exes;
+  bool anyPs2 = false;
+  // And for Gopher64 and RetroArch's N64 cores.
+  std::vector<std::wstring> n64Exes;
+  bool anyN64 = false;
+  // And for Mesen and RetroArch's NES cores.
+  std::vector<std::wstring> nesExes;
+  bool anyNes = false;
+  // And for Stella and RetroArch's Stella core.
+  std::vector<std::wstring> a2600Exes;
+  bool anyA2600 = false;
+  // And for Altirra and RetroArch's a5200 core.
+  std::vector<std::wstring> a5200Exes;
+  bool anyA5200 = false;
+  // And for A7800 and RetroArch's ProSystem core.
+  std::vector<std::wstring> a7800Exes;
+  bool anyA7800 = false;
+  // And for BigPEmu and RetroArch's Virtual Jaguar core.
+  std::vector<std::wstring> jaguarExes;
+  bool anyJaguar = false;
+  // And for BlastEm, ares, Kega Fusion and RetroArch's Sega cores.
+  std::vector<std::wstring> genesisExes;
+  bool anyGenesis = false;
+  // And for Ymir, YabaSanshiro, Mednafen and RetroArch's Saturn cores.
+  std::vector<std::wstring> saturnExes;
+  bool anySaturn = false;
+  // And for Flycast and RetroArch's Flycast core.
+  std::vector<std::wstring> dreamcastExes;
+  bool anyDreamcast = false;
+  // And for openCDi and RetroArch's CD-i cores.
+  std::vector<std::wstring> cdiExes;
+  bool anyCdi = false;
+  // And for Snes9x, bsnes, Mesen and RetroArch's SNES cores.
+  std::vector<std::wstring> snesExes;
+  bool anySnes = false;
+  // And for mGBA, SameBoy, Mesen and RetroArch's Game Boy cores.
+  std::vector<std::wstring> gbExes;
+  bool anyGb = false;
+  // And for Dolphin and RetroArch's Dolphin core.
+  std::vector<std::wstring> gcExes;
+  bool anyGc = false;
+  // And for Dolphin, for Wii games.
+  std::vector<std::wstring> wiiExes;
+  bool anyWii = false;
+  // And for xemu.
+  std::vector<std::wstring> xboxExes;
+  bool anyXbox = false;
+  // And for Xenia, however it was started (Xenia Manager or not).
+  std::vector<std::wstring> x360Exes;
+  bool anyX360 = false;
+  // And for RPCS3.
+  std::vector<std::wstring> ps3Exes;
+  bool anyPs3 = false;
+  // And for shadPS4.
+  std::vector<std::wstring> ps4Exes;
+  bool anyPs4 = false;
+  // And for Vita3K.
+  std::vector<std::wstring> vitaExes;
+  bool anyVita = false;
+  // And for PPSSPP and RetroArch's PPSSPP core.
+  std::vector<std::wstring> pspExes;
+  bool anyPsp = false;
+  // And for Cemu.
+  std::vector<std::wstring> wiiuExes;
+  bool anyWiiU = false;
   std::set<std::string> claimed;
   std::set<std::wstring> claimedDirs;
   std::vector<Target> targets;
@@ -2739,7 +5431,10 @@ struct GameWatcher::Impl {
       const bool running = e.pid != 0 && alive(e.pid, e.created);
       if (running)
         livePids.insert(e.pid);
-      if (is_claimed(e.key))
+      // A run a scan rekeyed is no longer under the key its play thread claimed.
+      // Left alone while that thread has it open: the game may just have closed,
+      // and the thread is about to record it.
+      if (is_claimed(e.key) || play_run_open(e.key))
         continue;
 
       const int where = running ? procs[e.pid].target : -1;
@@ -2760,7 +5455,7 @@ struct GameWatcher::Impl {
                   live.count(static_cast<size_t>(index)) == 0;
         if (carryOn) {
           // An emulator up is not its game up; the title decides that.
-          if (running && where < 0 && !t.switchGame)
+          if (running && where < 0 && !t.emuGame)
             t.adopted.push_back({e.pid, e.created});
           live.emplace(static_cast<size_t>(index), e);
         }
@@ -2817,7 +5512,32 @@ struct GameWatcher::Impl {
         continue;
       if (handedPids.count(proc.p.pid))
         continue;
-      if (is_switch_emulator_image(proc.p.lower, switchExes))
+      if (is_switch_emulator_image(proc.p.lower, switchExes) ||
+          is_n3ds_emulator_image(proc.p.lower, n3dsExes) ||
+          is_ds_emulator_image(proc.p.lower, dsExes) ||
+          is_ps1_emulator_image(proc.p.lower, ps1Exes) ||
+          is_ps2_emulator_image(proc.p.lower, ps2Exes) ||
+          is_n64_emulator_image(proc.p.lower, n64Exes) ||
+          is_nes_emulator_image(proc.p.lower, nesExes) ||
+          is_a2600_emulator_image(proc.p.lower, a2600Exes) ||
+          is_a5200_emulator_image(proc.p.lower, a5200Exes) ||
+          is_a7800_emulator_image(proc.p.lower, a7800Exes) ||
+          is_jaguar_emulator_image(proc.p.lower, jaguarExes) ||
+          is_genesis_emulator_image(proc.p.lower, genesisExes) ||
+          is_saturn_emulator_image(proc.p.lower, saturnExes) ||
+          is_dreamcast_emulator_image(proc.p.lower, dreamcastExes) ||
+          is_cdi_emulator_image(proc.p.lower, cdiExes) ||
+          is_snes_emulator_image(proc.p.lower, snesExes) ||
+          is_gb_emulator_image(proc.p.lower, gbExes) ||
+          is_gc_emulator_image(proc.p.lower, gcExes) ||
+          is_wii_emulator_image(proc.p.lower, wiiExes) ||
+          is_xbox_emulator_image(proc.p.lower, xboxExes) ||
+          is_xbox360_emulator_image(proc.p.lower, x360Exes) ||
+          is_ps3_emulator_image(proc.p.lower, ps3Exes) ||
+          is_ps4_emulator_image(proc.p.lower, ps4Exes) ||
+          is_vita_emulator_image(proc.p.lower, vitaExes) ||
+          is_psp_emulator_image(proc.p.lower, pspExes) ||
+          is_wiiu_emulator_image(proc.p.lower, wiiuExes))
         continue;
       // Anti-cheat is never probed, wherever it runs.
       if (proc.p.lower.find(L"\\riot") != std::wstring::npos ||
@@ -2945,7 +5665,7 @@ struct GameWatcher::Impl {
 
     // Each emulator process shows at most one game: the one its titles name
     // most surely.
-    std::map<size_t, SwitchHit> switchHits;
+    std::map<size_t, EmuHit> switchHits;
     if (anySwitch) {
       std::vector<const DirProcess *> readable;
       for (const auto &entry : procs)
@@ -2968,7 +5688,790 @@ struct GameWatcher::Impl {
         }
         if (bestScore <= 0)
           continue;
-        SwitchHit &hit = switchHits[bestTarget];
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // Azahar the same way; its targets are never Switch ones, so the two
+    // passes fill the map without meeting.
+    if (anyN3ds) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const N3dsProc &proc : n3ds_procs(readable, n3dsExes)) {
+        if (proc.titles.empty())
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].n3dsGame)
+            continue;
+          const int score = n3ds_title_score(proc.titles, targets[i].n3dsRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the DS emulators. A RetroArch running any other system's core is
+    // never in a DS game, so it scores nothing here.
+    if (anyDs) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const DsProc &proc : ds_procs(readable, dsExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].dsGame)
+            continue;
+          const int score = ds_process_score(proc.view, targets[i].dsRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the PS1 emulators, the same way: RetroArch scores here only while
+    // it runs one of its PS1 cores.
+    if (anyPs1) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const Ps1Proc &proc : ps1_procs(readable, ps1Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].ps1Game)
+            continue;
+          const int score = ps1_process_score(proc.view, targets[i].ps1Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the N64 emulators, the same way: RetroArch scores here only while
+    // it runs one of its N64 cores, Gopher64 only in a process started on a ROM.
+    if (anyN64) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const N64Proc &proc : n64_procs(readable, n64Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].n64Game)
+            continue;
+          const int score = n64_process_score(proc.view, targets[i].n64Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the NES emulators, the same way: RetroArch scores here only while
+    // it runs one of its NES cores, Mesen only with an NES game up.
+    if (anyNes) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const NesProc &proc : nes_procs(readable, nesExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].nesGame)
+            continue;
+          const int score = nes_process_score(proc.view, targets[i].nesRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Atari 2600 emulators, the same way: RetroArch scores here only
+    // while it runs its Stella core, Stella only with a game up.
+    if (anyA2600) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const A2600Proc &proc : a2600_procs(readable, a2600Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].a2600Game)
+            continue;
+          const int score = a2600_process_score(proc.view, targets[i].a2600Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Atari 5200 emulators, the same way: RetroArch scores here only
+    // while it runs its a5200 core, Altirra only with a 5200 ROM loaded.
+    if (anyA5200) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const A5200Proc &proc : a5200_procs(readable, a5200Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].a5200Game)
+            continue;
+          const int score = a5200_process_score(proc.view, targets[i].a5200Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Atari 7800 emulators, the same way: RetroArch scores here only
+    // while it runs its ProSystem core, A7800 only with a 7800 ROM loaded.
+    if (anyA7800) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const A7800Proc &proc : a7800_procs(readable, a7800Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].a7800Game)
+            continue;
+          const int score = a7800_process_score(proc.view, targets[i].a7800Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Atari Jaguar emulators, the same way: RetroArch scores here only
+    // while it runs its Virtual Jaguar core, BigPEmu only with a game loaded.
+    if (anyJaguar) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const JaguarProc &proc : jaguar_procs(readable, jaguarExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].jaguarGame)
+            continue;
+          const int score = jaguar_process_score(proc.view, targets[i].jaguarRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Sega emulators, the same way: RetroArch scores here only while
+    // it runs one of its Sega cores, and only for a game in the library: those
+    // cores play Master System and Game Gear games too.
+    if (anyGenesis) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const GenesisProc &proc : genesis_procs(readable, genesisExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].genesisGame)
+            continue;
+          const int score = genesis_process_score(proc.view, targets[i].genesisRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Saturn emulators, the same way: RetroArch scores here only while
+    // it runs one of its Saturn cores, and Mednafen only for a game in the
+    // library: it plays other consoles' too.
+    if (anySaturn) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const SaturnProc &proc : saturn_procs(readable, saturnExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].saturnGame)
+            continue;
+          const int score = saturn_process_score(proc.view, targets[i].saturnRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Dreamcast emulators, the same way. Flycast and RetroArch's core
+    // of it play arcade games too, which match no game in the library.
+    if (anyDreamcast) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const DreamcastProc &proc : dreamcast_procs(readable, dreamcastExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].dreamcastGame)
+            continue;
+          const int score = dreamcast_process_score(proc.view, targets[i].dreamcastRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the CD-i emulators, the same way: RetroArch scores here only while it
+    // runs one of its CD-i cores.
+    if (anyCdi) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const CdiProc &proc : cdi_procs(readable, cdiExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].cdiGame)
+            continue;
+          const int score = cdi_process_score(proc.view, targets[i].cdiRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the SNES emulators, the same way: RetroArch scores here only while
+    // it runs one of its SNES cores, Mesen only with an SNES game up. Mesen
+    // is read by both loops; each keeps only its own console's ROMs.
+    if (anySnes) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const SnesProc &proc : snes_procs(readable, snesExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].snesGame)
+            continue;
+          const int score = snes_process_score(proc.view, targets[i].snesRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the Game Boy emulators, the same way: RetroArch scores here only
+    // while it runs its mGBA or SameBoy core, Mesen only with a Game Boy game
+    // up, SameBoy only when started on one.
+    if (anyGb) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const GbProc &proc : gb_procs(readable, gbExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].gbGame)
+            continue;
+          const int score = gb_process_score(proc.view, targets[i].gbRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the PS2 emulators, the same way: RetroArch scores here only while
+    // it runs its PS2 core.
+    if (anyPs2) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const Ps2Proc &proc : ps2_procs(readable, ps2Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].ps2Game)
+            continue;
+          const int score = ps2_process_score(proc.view, targets[i].ps2Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And the GameCube and Wii emulators, in one pass so one Dolphin is
+    // credited to one game: RetroArch scores here only while it runs its
+    // Dolphin core, and only for GameCube games.
+    if (anyGc || anyWii) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      std::vector<std::wstring> dolphinExes = gcExes;
+      dolphinExes.insert(dolphinExes.end(), wiiExes.begin(), wiiExes.end());
+      for (const GcProc &proc : gc_procs(readable, dolphinExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          const bool wii = targets[i].wiiGame && proc.view.dolphin;
+          if (!targets[i].gcGame && !wii)
+            continue;
+          const int score = gc_process_score(proc.view, wii ? targets[i].wiiRef : targets[i].gcRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And xemu: in a game while a disc is in its drive (xbox_process_view).
+    if (anyXbox) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const XboxProc &proc : xbox_procs(readable, xboxExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].xboxGame)
+            continue;
+          const int score = xbox_process_score(proc.view, targets[i].xboxRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And Xenia: in a game while its window shows a title id
+    // (xbox360_process_view).
+    if (anyX360) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const Xbox360Proc &proc : xbox360_procs(readable, x360Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].x360Game)
+            continue;
+          const int score = xbox360_process_score(proc.view, targets[i].x360Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And RPCS3: in a game while its window shows a serial
+    // (ps3_process_view).
+    if (anyPs3) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const Ps3Proc &proc : ps3_procs(readable, ps3Exes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].ps3Game)
+            continue;
+          const int score = ps3_process_score(proc.view, targets[i].ps3Ref);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And shadPS4: in a game while its window names the game's title id
+    // (ps4_window_title_id).
+    if (anyPs4) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const Ps4Proc &proc : ps4_procs(readable, ps4Exes)) {
+        if (proc.titleId.empty())
+          continue;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].ps4Game || targets[i].ps4Ref.titleId != proc.titleId)
+            continue;
+          EmuHit &hit = switchHits[i];
+          if (hit.score < 900) {
+            hit.pid = proc.p->pid;
+            hit.created = proc.p->created;
+            hit.exe = file_name_of(proc.p->path);
+            hit.score = 900;
+          }
+          break;
+        }
+      }
+    }
+
+    // And Vita3K: in a game while a window of it shows the game's title id
+    // (vita_window_title_id).
+    if (anyVita) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const VitaProc &proc : vita_procs(readable, vitaExes)) {
+        if (proc.titleId.empty())
+          continue;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].vitaGame || targets[i].vitaRef.titleId != proc.titleId)
+            continue;
+          EmuHit &hit = switchHits[i];
+          if (hit.score < 900) {
+            hit.pid = proc.p->pid;
+            hit.created = proc.p->created;
+            hit.exe = file_name_of(proc.p->path);
+            hit.score = 900;
+          }
+          break;
+        }
+      }
+    }
+
+    // And PPSSPP and RetroArch's PPSSPP core: RetroArch scores here only while
+    // it runs that core (psp_process_view).
+    if (anyPsp) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const PspProc &proc : psp_procs(readable, pspExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].pspGame)
+            continue;
+          const int score = psp_process_score(proc.view, targets[i].pspRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
+        if (bestScore > hit.score) {
+          hit.pid = proc.p->pid;
+          hit.created = proc.p->created;
+          hit.exe = file_name_of(proc.p->path);
+          hit.score = bestScore;
+        }
+      }
+    }
+
+    // And Cemu: in a game while its window shows a title id
+    // (wiiu_process_view).
+    if (anyWiiU) {
+      std::vector<const DirProcess *> readable;
+      for (const auto &entry : procs)
+        if (entry.second.readable)
+          readable.push_back(&entry.second.p);
+      for (const WiiUProc &proc : wiiu_procs(readable, wiiuExes)) {
+        if (!proc.view.inGame)
+          continue;
+        int bestScore = 0;
+        size_t bestTarget = 0;
+        for (size_t i = 0; i < targets.size(); ++i) {
+          if (!targets[i].wiiuGame)
+            continue;
+          const int score = wiiu_process_score(proc.view, targets[i].wiiuRef);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = i;
+          }
+        }
+        if (bestScore <= 0)
+          continue;
+        EmuHit &hit = switchHits[bestTarget];
         if (bestScore > hit.score) {
           hit.pid = proc.p->pid;
           hit.created = proc.p->created;
@@ -2993,10 +6496,10 @@ struct GameWatcher::Impl {
                                        return !alive(a.pid, a.created);
                                      }),
                       t.adopted.end());
-      const auto switchHit = t.switchGame ? switchHits.find(i) : switchHits.end();
-      if (t.switchGame && switchHit == switchHits.end() && !t.inGame)
+      const auto switchHit = t.emuGame ? switchHits.find(i) : switchHits.end();
+      if (t.emuGame && switchHit == switchHits.end() && !t.inGame)
         continue;
-      if (!t.switchGame && bucket.empty() && t.outside.empty() && t.adopted.empty() &&
+      if (!t.emuGame && bucket.empty() && t.outside.empty() && t.adopted.empty() &&
           t.lastLaunchers.empty() && !t.steamRunning && !t.inGame)
         continue;
 
@@ -3153,7 +6656,7 @@ struct GameWatcher::Impl {
         if (from && from->start > 0 && from->start <= now) {
           // Carried on: the checkpoint says when its run started.
           start = from->start;
-        } else if (!t.switchGame && began > 0 && began <= now &&
+        } else if (!t.emuGame && began > 0 && began <= now &&
                    (firstPoll || began + 2 >= lastPoll)) {
           // Already running when the watch began, or started since the last
           // sweep: from when it started, not from when a sweep happened to see
@@ -3328,6 +6831,16 @@ GameWatcher::GameWatcher(std::vector<WatchTarget> targets, Owner owner,
   d->owner = owner;
   d->handedBy = std::move(handedBy);
   d->targets.reserve(targets.size());
+  Ps1Settings ps1Settings;
+  bool ps1SettingsRead = false;
+  Ps2Settings ps2Settings;
+  bool ps2SettingsRead = false;
+  GcSettings gcSettings;
+  bool gcSettingsRead = false;
+  WiiSettings wiiSettings;
+  bool wiiSettingsRead = false;
+  WiiUSettings wiiuSettings;
+  bool wiiuSettingsRead = false;
   for (WatchTarget &w : targets) {
     if (w.key.empty() || w.installDir.empty())
       continue;
@@ -3335,14 +6848,244 @@ GameWatcher::GameWatcher(std::vector<WatchTarget> targets, Owner owner,
     t.steam = w.source == "Steam";
     t.riot = w.source == "Riot";
     t.switchGame = w.source == "Switch";
-    // Nothing of a Switch game runs from its "folder" (the ROM), so none of
-    // the launcher learning a local game gets applies to it.
-    t.store = t.riot || t.switchGame || w.source == "EA" || w.source == "Epic";
+    t.n3dsGame = w.source == "3DS";
+    t.dsGame = w.source == "DS";
+    t.ps1Game = w.source == "PS1";
+    t.ps2Game = w.source == "PS2";
+    t.n64Game = w.source == "N64";
+    t.nesGame = w.source == "NES";
+    t.a2600Game = w.source == "Atari 2600";
+    t.a5200Game = w.source == "Atari 5200";
+    t.a7800Game = w.source == "Atari 7800";
+    t.jaguarGame = w.source == "Atari Jaguar";
+    t.genesisGame = is_sega_source(w.source);
+    t.saturnGame = w.source == "Saturn";
+    t.dreamcastGame = w.source == "Dreamcast";
+    t.cdiGame = w.source == "CD-i";
+    t.snesGame = w.source == "SNES";
+    t.gbGame = w.source == "Game Boy" || w.source == "GBA";
+    t.gcGame = w.source == "GameCube";
+    t.wiiGame = w.source == "Wii";
+    t.xboxGame = w.source == "Xbox";
+    t.x360Game = w.source == "Xbox 360";
+    t.ps3Game = w.source == "PS3";
+    t.ps4Game = w.source == "PS4";
+    t.vitaGame = w.source == "PS Vita";
+    t.pspGame = w.source == "PSP";
+    t.wiiuGame = w.source == "Wii U";
+    t.emuGame = t.switchGame || t.n3dsGame || t.dsGame || t.ps1Game || t.ps2Game || t.n64Game ||
+                t.nesGame || t.snesGame || t.a2600Game || t.a5200Game || t.a7800Game || t.jaguarGame || t.genesisGame || t.saturnGame || t.dreamcastGame || t.cdiGame || t.gbGame || t.gcGame || t.wiiGame || t.xboxGame || t.x360Game ||
+                t.ps3Game || t.ps4Game || t.vitaGame || t.pspGame || t.wiiuGame;
+    // Nothing of an emulated game runs from its "folder" (the ROM), so none
+    // of the launcher learning a local game gets applies to it.
+    t.store = t.riot || t.emuGame || w.source == "EA" || w.source == "Epic";
     if (t.switchGame) {
       t.switchRef.titleId = switch_title_id_of(w.gamePath);
       t.switchRef.names = {w.name, switch_clean_name(w.gamePath.stem().u8string())};
       t.switchRef.rom = w.gamePath;
       d->anySwitch = true;
+    }
+    if (t.n3dsGame) {
+      t.n3dsRef.titleId = n3ds_title_id_of(w.gamePath);
+      t.n3dsRef.names = {w.name, n3ds_smdh_title(w.gamePath),
+                         emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.n3dsRef.rom = w.gamePath;
+      d->anyN3ds = true;
+    }
+    if (t.dsGame) {
+      const DsRom rom = read_ds_rom(w.gamePath);
+      t.dsRef.names = {w.name, rom.bannerTitle,
+                       emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.dsRef.rom = w.gamePath;
+      d->anyDs = true;
+    }
+    if (t.ps1Game) {
+      if (!ps1SettingsRead) {
+        ps1Settings = load_ps1_settings();
+        ps1SettingsRead = true;
+      }
+      const Ps1Rom rom = read_ps1_rom(w.gamePath, ps1Settings);
+      t.ps1Ref.names = {w.name, rom.title, rom.titleOther, rom.cacheTitle, rom.name};
+      t.ps1Ref.rom = w.gamePath;
+      d->anyPs1 = true;
+    }
+    if (t.ps2Game) {
+      if (!ps2SettingsRead) {
+        ps2Settings = load_ps2_settings();
+        ps2SettingsRead = true;
+      }
+      const Ps2Rom rom = read_ps2_rom(w.gamePath, ps2Settings);
+      t.ps2Ref.names = {w.name, rom.title, rom.titleEn, rom.cacheTitle, rom.name};
+      t.ps2Ref.rom = w.gamePath;
+      d->anyPs2 = true;
+    }
+    if (t.n64Game) {
+      const N64Rom rom = read_n64_rom(w.gamePath);
+      t.n64Ref.names = {w.name, rom.internalName,
+                        emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.n64Ref.rom = w.gamePath;
+      d->anyN64 = true;
+    }
+    if (t.nesGame) {
+      t.nesRef.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.nesRef.rom = w.gamePath;
+      d->anyNes = true;
+    }
+    if (t.a2600Game) {
+      t.a2600Ref.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.a2600Ref.rom = w.gamePath;
+      d->anyA2600 = true;
+    }
+    if (t.a5200Game) {
+      t.a5200Ref.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.a5200Ref.rom = w.gamePath;
+      d->anyA5200 = true;
+    }
+    if (t.a7800Game) {
+      t.a7800Ref.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.a7800Ref.rom = w.gamePath;
+      d->anyA7800 = true;
+    }
+    if (t.jaguarGame) {
+      t.jaguarRef.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.jaguarRef.rom = w.gamePath;
+      d->anyJaguar = true;
+    }
+    if (t.genesisGame) {
+      t.genesisRef.names = genesis_game_names(w.gamePath);
+      t.genesisRef.names.insert(t.genesisRef.names.begin(), w.name);
+      t.genesisRef.rom = w.gamePath;
+      d->anyGenesis = true;
+    }
+    if (t.saturnGame) {
+      t.saturnRef.names = saturn_game_names(w.gamePath);
+      t.saturnRef.names.insert(t.saturnRef.names.begin(), w.name);
+      t.saturnRef.rom = w.gamePath;
+      t.saturnRef.discs = saturn_game_discs(w.gamePath);
+      d->anySaturn = true;
+    }
+    if (t.dreamcastGame) {
+      t.dreamcastRef.names = dreamcast_game_names(w.gamePath);
+      t.dreamcastRef.names.insert(t.dreamcastRef.names.begin(), w.name);
+      t.dreamcastRef.rom = w.gamePath;
+      t.dreamcastRef.discs = dreamcast_game_discs(w.gamePath);
+      d->anyDreamcast = true;
+    }
+    if (t.cdiGame) {
+      t.cdiRef.names = cdi_game_names(w.gamePath);
+      t.cdiRef.names.insert(t.cdiRef.names.begin(), w.name);
+      t.cdiRef.rom = w.gamePath;
+      t.cdiRef.discs = cdi_game_discs(w.gamePath);
+      d->anyCdi = true;
+    }
+    if (t.snesGame) {
+      const SnesRom rom = read_snes_rom(w.gamePath);
+      t.snesRef.names = {w.name, rom.internalName,
+                         emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.snesRef.rom = w.gamePath;
+      d->anySnes = true;
+    }
+    if (t.gbGame) {
+      const GbRom rom = read_gb_rom(w.gamePath);
+      t.gbRef.names = {w.name, rom.internalName,
+                       emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.gbRef.rom = w.gamePath;
+      d->anyGb = true;
+    }
+    if (t.gcGame) {
+      if (!gcSettingsRead) {
+        gcSettings = load_gc_settings();
+        gcSettingsRead = true;
+      }
+      const GcRom rom = read_gc_rom(w.gamePath, gcSettings);
+      t.gcRef.gameId = rom.gameId;
+      t.gcRef.names = {w.name, rom.title, rom.internalName, rom.name};
+      t.gcRef.rom = w.gamePath;
+      d->anyGc = true;
+    }
+    if (t.wiiGame) {
+      if (!wiiSettingsRead) {
+        wiiSettings = load_wii_settings();
+        wiiSettingsRead = true;
+      }
+      const WiiRom rom = read_wii_rom(w.gamePath, wiiSettings);
+      t.wiiRef.gameId = rom.gameId;
+      t.wiiRef.names = {w.name, rom.title, rom.internalName, rom.name};
+      t.wiiRef.rom = w.gamePath;
+      d->anyWii = true;
+    }
+    if (t.xboxGame) {
+      const XboxDisc disc = read_xbox_disc(w.gamePath);
+      t.xboxRef.titleId = disc.titleId;
+      t.xboxRef.names = {w.name, disc.titleName,
+                         emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.xboxRef.rom = w.gamePath;
+      d->anyXbox = true;
+    }
+    if (t.x360Game) {
+      const X360Title title = read_xbox360_title(w.gamePath);
+      t.x360Ref.titleId = title.titleId;
+      t.x360Ref.names = {w.name, title.titleName,
+                         emu::rom_clean_name(w.gamePath.stem().u8string())};
+      t.x360Ref.rom = w.gamePath;
+      d->anyX360 = true;
+    }
+    if (t.ps3Game) {
+      Ps3Rom rom;
+      if (read_ps3_rom(w.gamePath, rom)) {
+        t.ps3Ref.serial = rom.serial;
+        t.ps3Ref.names = {w.name, rom.title, rom.name};
+      } else {
+        t.ps3Ref.names = {w.name};
+      }
+      t.ps3Ref.rom = w.gamePath;
+      d->anyPs3 = true;
+    }
+    if (t.ps4Game) {
+      Ps4Rom rom;
+      // Moved or deleted meanwhile: its folder is usually named for it.
+      t.ps4Ref.titleId = read_ps4_rom(w.gamePath, rom)
+                             ? rom.titleId
+                             : emu::upper_ascii(w.gamePath.filename().u8string());
+      t.ps4Ref.names = {w.name};
+      t.ps4Ref.rom = w.gamePath;
+      d->anyPs4 = true;
+    }
+    if (t.vitaGame) {
+      VitaRom rom;
+      // Uninstalled from Vita3K meanwhile: its folder was named for it.
+      t.vitaRef.titleId = read_vita_rom(w.gamePath, rom)
+                              ? rom.titleId
+                              : emu::upper_ascii(w.gamePath.filename().u8string());
+      t.vitaRef.names = {w.name};
+      t.vitaRef.rom = w.gamePath;
+      d->anyVita = true;
+    }
+    if (t.pspGame) {
+      PspRom rom;
+      if (read_psp_rom(w.gamePath, rom)) {
+        t.pspRef.serial = rom.serial;
+        t.pspRef.names = {w.name, rom.title, rom.name};
+      } else {
+        t.pspRef.names = {w.name, emu::rom_clean_name(w.gamePath.stem().u8string())};
+      }
+      t.pspRef.rom = w.gamePath;
+      d->anyPsp = true;
+    }
+    if (t.wiiuGame) {
+      if (!wiiuSettingsRead) {
+        wiiuSettings = load_wiiu_settings();
+        wiiuSettingsRead = true;
+      }
+      WiiURom rom;
+      if (read_wiiu_rom(w.gamePath, wiiuSettings, rom)) {
+        t.wiiuRef.titleId = rom.titleId;
+        t.wiiuRef.names = {w.name, rom.title, rom.name};
+      } else {
+        t.wiiuRef.names = {w.name};
+      }
+      t.wiiuRef.rom = w.gamePath;
+      d->anyWiiU = true;
     }
     t.prefix = dir_prefix(w.installDir);
     t.installDirLower = strip_separators(lower_copy(w.installDir.wstring()));
@@ -3356,6 +7099,56 @@ GameWatcher::GameWatcher(std::vector<WatchTarget> targets, Owner owner,
   d->buckets.resize(d->targets.size());
   if (d->anySwitch)
     d->switchExes = switch_emulator_images(load_switch_settings());
+  if (d->anyN3ds)
+    d->n3dsExes = n3ds_emulator_images(load_n3ds_settings());
+  if (d->anyDs)
+    d->dsExes = ds_emulator_images(load_ds_settings());
+  if (d->anyPs1)
+    d->ps1Exes = ps1_emulator_images(ps1Settings);
+  if (d->anyPs2)
+    d->ps2Exes = ps2_emulator_images(ps2Settings);
+  if (d->anyN64)
+    d->n64Exes = n64_emulator_images(load_n64_settings());
+  if (d->anyNes)
+    d->nesExes = nes_emulator_images(load_nes_settings());
+  if (d->anyA2600)
+    d->a2600Exes = a2600_emulator_images(load_a2600_settings());
+  if (d->anyA5200)
+    d->a5200Exes = a5200_emulator_images(load_a5200_settings());
+  if (d->anyA7800)
+    d->a7800Exes = a7800_emulator_images(load_a7800_settings());
+  if (d->anyJaguar)
+    d->jaguarExes = jaguar_emulator_images(load_jaguar_settings());
+  if (d->anyGenesis)
+    d->genesisExes = genesis_emulator_images(load_genesis_settings());
+  if (d->anySaturn)
+    d->saturnExes = saturn_emulator_images(load_saturn_settings());
+  if (d->anyDreamcast)
+    d->dreamcastExes = dreamcast_emulator_images(load_dreamcast_settings());
+  if (d->anyCdi)
+    d->cdiExes = cdi_emulator_images(load_cdi_settings());
+  if (d->anySnes)
+    d->snesExes = snes_emulator_images(load_snes_settings());
+  if (d->anyGb)
+    d->gbExes = gb_emulator_images(load_gb_settings());
+  if (d->anyGc)
+    d->gcExes = gc_emulator_images(gcSettings);
+  if (d->anyWii)
+    d->wiiExes = wii_emulator_images(wiiSettings);
+  if (d->anyXbox)
+    d->xboxExes = xbox_emulator_images(load_xbox_settings());
+  if (d->anyX360)
+    d->x360Exes = xbox360_emulator_images(load_xbox360_settings());
+  if (d->anyPs3)
+    d->ps3Exes = ps3_emulator_images(load_ps3_settings());
+  if (d->anyPs4)
+    d->ps4Exes = ps4_emulator_images(load_ps4_settings());
+  if (d->anyVita)
+    d->vitaExes = vita_emulator_images(load_vita_settings());
+  if (d->anyPsp)
+    d->pspExes = psp_emulator_images(load_psp_settings());
+  if (d->anyWiiU)
+    d->wiiuExes = wiiu_emulator_images(wiiuSettings);
 #else
   (void)targets;
   (void)owner;
