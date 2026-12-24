@@ -12,6 +12,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QPointer>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <filesystem>
@@ -51,7 +52,9 @@ namespace fs = std::filesystem;
 // Internal game record — holds real paths needed for launching / uninstalling.
 // Not exposed to QML directly; QML gets a QVariantMap built from this.
 struct EpicGame;
+class LibraryFacts;
 class LibraryWatch;
+struct LibraryEntry;
 namespace legendary { class Job; class ClipboardCodeWatcher; }
 
 struct BridgeGame {
@@ -424,6 +427,8 @@ class VortexBridge : public QObject {
     // and this counter changes, so only the bindings that mention it
     // re-evaluate. See gameDetailsFor().
     Q_PROPERTY(int     artRevision READ artRevision NOTIFY artRevisionChanged)
+    // The images swapArt() is fetching, each as "<installDir>|<slot>".
+    Q_PROPERTY(QStringList artSwapsRunning READ artSwapsRunning NOTIFY artSwapsRunningChanged)
 
     // ---- Discovery catalog download --------------------------------------
     // Discover needs a one-time ~5,700-game fetch from IGDB. It runs for
@@ -595,6 +600,7 @@ public:
     int          scanDone()   const { return m_scanDone;   }
     int          scanTotal()  const { return m_scanTotal;  }
     int          artRevision() const { return m_artRevision; }
+    QStringList  artSwapsRunning() const { return m_artSwaps.values(); }
     QString      catalogPhase()   const { return m_catalogPhase; }
     int          catalogFetched() const { return m_catalogFetched; }
     double       catalogAgeDays() const { return m_catalogAgeDays; }
@@ -1133,11 +1139,21 @@ public:
     Q_INVOKABLE bool   openInstallFolder(QString path);
 
     // How much an install folder holds, in bytes: the sum of its files' sizes,
-    // as Explorer's "Size" reports it. Returns this session's last answer for
-    // the folder at once (-1 when there is none) and starts a fresh walk off
+    // as Explorer's "Size" reports it. Returns the last answer for the
+    // folder at once (-1 when there is none) and starts a fresh walk off
     // the UI thread, which answers through installSizeReady() -- a game that
     // updated since the last look gets its new figure without a restart.
     Q_INVOKABLE double requestInstallSize(QString installDir);
+
+    // The Library tab's rows as its filter panel wants them. `filter` is
+    // LibraryFilter.qml's spec (see LibraryFilter::fromMap()), and withOwned
+    // adds the owned games that are not installed.
+    Q_INVOKABLE QVariantList libraryRows(QVariantMap filter, bool withOwned) const;
+    // Changes when libraryRows() would hold other games, or in another order.
+    Q_INVOKABLE QString      libraryOrderKey(QVariantMap filter, bool withOwned) const;
+    // What there is to tick: { genres, modes, platforms, libraries, yearMin,
+    // yearMax } over the whole library.
+    Q_INVOKABLE QVariantMap  libraryFacets(bool withOwned) const;
 
     // Points a local game at a different .exe and records it in exe_cache.txt
     // so the choice survives rescans. Returns the new path, "" if refused.
@@ -1273,6 +1289,10 @@ public:
     // with a refused key leaves the art there was. Also re-asks games whose
     // last lookup found nothing. Reports through artworkRefreshFinished().
     Q_INVOKABLE void   refreshArtwork();
+    // The "change image" button: another SteamGridDB image for one installed
+    // game's slot -- "grid" (the card), "hero" or "logo". See art_swap.h.
+    // Ignored while that image is already being changed.
+    Q_INVOKABLE void   swapArt(QString installDir, QString slot);
     bool               isArtworkRefreshing() const { return m_artworkRefreshing; }
 
 signals:
@@ -1427,6 +1447,10 @@ signals:
     void credentialsValidated(QVariantMap result);
     void scanProgressChanged();
     void artRevisionChanged();
+    void artSwapsRunningChanged();
+    // One swapArt() is over. key as in artSwapsRunning; message is empty when
+    // the image changed, else why it did not.
+    void artSwapFinished(QString key, bool changed, QString message);
     // One owned row was rewritten in place (a rename, and again once its new
     // art and metadata land). The grid follows through artRevision; this is
     // for a details page, which holds a copy of the row.
@@ -1469,6 +1493,9 @@ signals:
     // A walk requestInstallSize() started has finished. bytes is -1 when the
     // folder could not be read at all.
     void installSizeReady(QString installDir, double bytes);
+    // Something the filter panel sorts or filters by changed on a row in
+    // place, without gameListChanged. Coalesced.
+    void libraryDataChanged();
 
 private:
     QVariantList            m_gameList;
@@ -1544,6 +1571,9 @@ private:
     int                     m_scanDone  = 0;
     int                     m_scanTotal = 0;
     int                     m_artRevision = 0;
+    // "<image folder>|<slot>" being swapped, to the key QML asked under.
+    QHash<QString, QString> m_artSwaps;
+    void                    showSwappedArt(const fs::path &gameDir, const std::string &folder);
     // Coalesces artwork/metadata updates: without it a fast cache-hit scan
     // would emit a notify per game and re-run every bound expression in the
     // grid dozens of times a second.
@@ -2164,8 +2194,37 @@ private:
     // requestInstallSize(): last answer per lower-cased install folder, and
     // the folders whose walk is still running, so reopening the page while a
     // big install is being counted does not start a second walk.
-    QHash<QString, qint64>  m_installSizes;
     QSet<QString>           m_installSizesPending;
+
+    // The Library tab's filter panel (vortex_bridge_library.cpp).
+    struct OwnedMatch { qint64 id = 0; qint64 at = 0; };   // id 0: IGDB has none
+    void    startLibraryFacts();
+    void    stopLibraryWork();
+    void    noteLibraryDataChanged();
+    // Called on the scan thread, before its rows are built.
+    void    recordInstalledGames(const std::vector<BridgeGame> &games);
+    void    addLibraryFacts(QVariantMap &row, const BridgeGame &game) const;
+    void    describeOwnedRow(QVariantMap &row) const;
+    void    applyInstallSize(const QString &installDir, qint64 bytes);
+    void    measureLibrarySizes();
+    void    queueMetadataFill();
+    void    startMetadataFill();
+    void    applyFilledMetadata();
+    void    saveOwnedIgdbIds() const;
+    QVariantList          allLibraryRows(bool withOwned) const;
+    QVector<LibraryEntry> libraryEntries(const QVariantList &rows) const;
+    std::shared_ptr<LibraryFacts>     m_facts;
+    std::shared_ptr<std::atomic_bool> m_libraryStop;      // set when the app quits
+    class QTimer           *m_libraryDataTimer = nullptr;
+    class QTimer           *m_metadataFillTimer = nullptr;
+    class QThread          *m_sizeThread = nullptr;
+    bool                    m_sizePassQueued = false;
+    bool                    m_metadataFilling = false;
+    bool                    m_metadataFillQueued = false;
+    QSet<qint64>            m_metadataFillAsked;
+    // owned_igdb_ids.json: which IGDB game an owned one is, by its
+    // LibraryFacts key.
+    QHash<QString, OwnedMatch> m_ownedIgdb;
 
     class QNetworkAccessManager *m_network = nullptr;
     // Coalesces bursts of refresh requests. A member, not a function-local

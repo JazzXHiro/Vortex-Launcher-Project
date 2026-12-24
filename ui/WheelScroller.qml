@@ -24,6 +24,10 @@ WheelHandler {
     // Pixels per wheel notch (an angleDelta of 120).
     property real step: 280
 
+    // For a list inside a view that scrolls too: that view's WheelScroller,
+    // which gets the wheel once this one has nowhere further to go.
+    property var outer: null
+
     orientation: Qt.Vertical
 
     property NumberAnimation glide: NumberAnimation {
@@ -40,6 +44,12 @@ WheelHandler {
         return Math.max(top, Math.min(Math.max(top, bottom), y))
     }
 
+    // Whether the view has any way left to go for this delta (up is positive).
+    function canMove(delta) {
+        const at = scroller.glide.running ? scroller.glide.to : scroller.view.contentY
+        return Math.abs(scroller.clamp(at - delta) - at) > 0.5
+    }
+
     onWheel: (event) => scroller.take(event)
 
     // Also for a wheel that arrives somewhere the handler cannot see -- a
@@ -48,6 +58,11 @@ WheelHandler {
     // WheelEvent: both carry pixelDelta and angleDelta.
     function take(event) {
         const v = scroller.view
+
+        if (scroller.outer && !scroller.canMove(event.pixelDelta.y || event.angleDelta.y)) {
+            scroller.outer.take(event)
+            return
+        }
 
         // A touchpad reports pixels and brings its own momentum; follow it
         // one to one rather than gliding on top of it.

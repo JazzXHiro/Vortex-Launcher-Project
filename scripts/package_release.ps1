@@ -243,6 +243,9 @@ $PersonalFiles = @(
     '*_emulator.txt', '*_emulators.txt', 'mednafen_fullscreen.cfg',
     # Games marked finished, and playtime set by hand.
     'finished_games.json', 'playtime_edits.txt',
+    # The Library filter panel's records: when each game was added, how much
+    # room it takes, and which IGDB game each owned one is.
+    'library_added.json', 'install_sizes.json', 'owned_igdb_ids.json',
     # The developer's Epic account: the games it owns.
     'epic_owned_cache.json',
     # Store pages fetched for the details page, for games in this library.

@@ -339,12 +339,15 @@ static IgdbGameInfo extract_info_at(const string &json, size_t &from) {
     pos += std::strlen(key);
     while (pos < root_obj.size() && (root_obj[pos] == ' ' || root_obj[pos] == ':'))
       pos++;
+    const bool negative = pos < root_obj.size() && root_obj[pos] == '-';
+    if (negative)
+      pos++;
     long long value = 0;
     while (pos < root_obj.size() && std::isdigit((unsigned char)root_obj[pos])) {
       value = value * 10 + (root_obj[pos] - '0');
       pos++;
     }
-    return value;
+    return negative ? -value : value;
   };
 
   info.id = root_int("\"id\"");
@@ -516,7 +519,7 @@ static IgdbGameInfo extract_info_at(const string &json, size_t &from) {
 static const char *const IGDB_FIELDS =
     "fields id, name, total_rating, involved_companies.company.name, "
     "involved_companies.developer, genres.name, themes.name, game_modes.name, "
-    "parent_game, version_parent;";
+    "parent_game, version_parent, first_release_date;";
 
 // Reduce a store name to bare words for IGDB's fuzzy `search`.
 //
@@ -547,8 +550,8 @@ static string search_friendly(const string &name) {
 // a dated one over an undated one, then the earlier date, then the one more
 // people have rated. A full tie keeps the one IGDB sent first.
 static bool is_more_original(const IgdbGameInfo &a, const IgdbGameInfo &b) {
-  if ((a.first_release > 0) != (b.first_release > 0))
-    return a.first_release > 0;
+  if ((a.first_release != 0) != (b.first_release != 0))
+    return a.first_release != 0;
   if (a.first_release != b.first_release)
     return a.first_release < b.first_release;
   return a.rating_count > b.rating_count;
@@ -705,6 +708,19 @@ static void load_igdb_cache() {
   }
 }
 
+static void add_cache_line(const std::string &query, const IgdbGameInfo &info) {
+  s_igdb_cache[query] = info;
+  std::ofstream file(IGDB_CACHE_FILE, std::ios::app);
+  if (file.is_open()) {
+    file.seekp(0, std::ios::end);
+    if (file.tellp() == 0) {
+      file << "# IGDB Resolution Cache\n";
+      file << "# Format: SEARCH_QUERY=IGDB_ID|CANONICAL_NAME\n";
+    }
+    file << query << "=" << info.id << "|" << info.name << "\n";
+  }
+}
+
 // allowNegative controls whether a miss (id 0) is remembered.
 //
 // Only pass true when IGDB actually answered and had nothing -- that is a fact
@@ -717,16 +733,7 @@ static void save_to_cache(const std::string &query, const IgdbGameInfo &info,
   if (info.id <= 0 && !allowNegative)
     return;
 
-  s_igdb_cache[query] = info;
-  std::ofstream file(IGDB_CACHE_FILE, std::ios::app);
-  if (file.is_open()) {
-    file.seekp(0, std::ios::end);
-    if (file.tellp() == 0) {
-      file << "# IGDB Resolution Cache\n";
-      file << "# Format: SEARCH_QUERY=IGDB_ID|CANONICAL_NAME\n";
-    }
-    file << query << "=" << info.id << "|" << info.name << "\n";
-  }
+  add_cache_line(query, info);
 
   if (info.id <= 0)
     return; // nothing to hang metadata off
@@ -739,6 +746,7 @@ static void save_to_cache(const std::string &query, const IgdbGameInfo &info,
   meta.all_genres = info.genres;
   meta.themes = info.themes;
   meta.game_modes = info.game_modes;
+  meta.release_year = release_year_from_epoch(info.first_release);
 
   string ttb_body = "where game_id = " + std::to_string(info.id) + "; fields normally;";
   try {
@@ -873,10 +881,72 @@ long long igdb_cached_id_for(const std::string &name) {
   return 0;
 }
 
+// A game installed from the Epic Games Store. IGDB can hold several PC games of
+// one name (two are called "Saturnalia"), and the plain search takes whichever
+// comes first; the one IGDB links to Epic's store is the one installed.
+//
+// The answer is filed under "<title> (Epic)", so each title is asked about once
+// even when a plain search had settled on another game before. It goes under the
+// plain title as well, which is what igdb_cached_id_for() is given. The Epic
+// line carries the store's title rather than IGDB's: sync_local_data.py names
+// the game by it, and that is the name the launcher shows.
+static IgdbGameInfo resolve_epic_game(const string &title, bool interactive) {
+  const string key = title + " (Epic)";
+  const auto known = s_igdb_cache.find(key);
+  if (known != s_igdb_cache.end()) {
+    vlog::item("IGDB", title, vlog::Status::Cached,
+               known->second.id > 0 ? "id " + std::to_string(known->second.id)
+                                    : "previously unmatched");
+    return known->second;
+  }
+
+  string safe;
+  for (const char c : title) {
+    if (c == '"' || c == '\\')
+      safe += '\\';
+    safe += c;
+  }
+  IgdbGameInfo found;
+  try {
+    found = extract_best_info(
+        igdb_query("games", "where name ~ \"" + safe +
+                                "\" & external_games.external_game_source = 26; " +
+                                IGDB_FIELDS + " limit 10;"),
+        title, false);
+  } catch (const std::exception &e) {
+    // Not answered, so not settled either: the plain search's answer will do
+    // until the next scan.
+    vlog::item("IGDB", title, vlog::Status::Fail,
+               string("Epic store lookup failed: ") + e.what());
+    return igdb_resolve_game(title, interactive);
+  }
+
+  if (found.id <= 0) {
+    found = igdb_resolve_game(title, interactive);
+  } else {
+    vlog::item("IGDB", title, vlog::Status::Ok,
+               "-> " + found.name + " (id " + std::to_string(found.id) +
+                   ", by its Epic store page)");
+    const auto plain = s_igdb_cache.find(title);
+    if (plain == s_igdb_cache.end() || plain->second.id != found.id)
+      save_to_cache(title, found);
+  }
+  // A plain search that got no answer left nothing in the cache.
+  if (s_igdb_cache.count(title) > 0) {
+    IgdbGameInfo filed = found;
+    filed.name = title;
+    add_cache_line(key, filed);
+  }
+  return found;
+}
+
 IgdbGameInfo igdb_resolve_game(const std::string &folderName,
                                bool interactive, long long steamAppId,
-                               int platformId) {
+                               int platformId, bool onEpic) {
   load_igdb_cache();
+
+  if (onEpic)
+    return resolve_epic_game(folderName, interactive);
 
   // A platform-bound search is its own cache entry: "Bayonetta" on any
   // platform and on the Switch are different answers.
@@ -932,7 +1002,7 @@ IgdbGameInfo igdb_resolve_game(const std::string &folderName,
                               platformId == kIgdbPlatformAtari7800;
   string fields = IGDB_FIELDS;
   if (preferOriginal)
-    fields.insert(fields.size() - 1, ", first_release_date, total_rating_count");
+    fields.insert(fields.size() - 1, ", total_rating_count");
 
   // Check cache first
   auto it = s_igdb_cache.find(cacheKey);

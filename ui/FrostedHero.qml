@@ -67,13 +67,29 @@ Rectangle {
     // goes in with the old source already cleared, so it reloads nothing.
     // `loaded` is the plain path last asked for; source itself is a resolved
     // URL that no longer compares equal to one.
+    //
+    // New art in the same file -- the "change image" button -- is the exception:
+    // what is on show stays until it can take over, so the source is swapped
+    // first and the size corrected after. The old file is already gone.
     function loadArt(img, src) {
         if (img.loaded === src) return
+        const inPlace = img.shown && hero.artFile(img.loaded) === hero.artFile(src)
         img.loaded = src
+        if (inPlace) {
+            img.decodedAt = hero.artSize(img, src)
+            img.source = src
+            img.sourceSize = img.decodedAt
+            return
+        }
         img.source = ""
         img.decodedAt = hero.artSize(img, src)
         img.sourceSize = img.decodedAt
         img.source = src
+    }
+
+    // A source less its extension and "?r=" revision.
+    function artFile(src) {
+        return src.replace(/\?.*$/, "").replace(/\.\w+$/, "")
     }
 
     // The same art at the size the current screen wants, decoded in place:
@@ -411,6 +427,16 @@ Rectangle {
     // oversized images outright, and a link can simply be dead. Still loading
     // counts as having one, so the portrait does not flash in ahead of it.
     readonly property bool hasLogo: hero.shownLogo !== "" && logoArt.status !== Image.Error
+
+    // Where the logo is actually painted, in the banner's own coordinates: it
+    // is fitted inside its box, which is wider or taller than it. Without a
+    // logo, an empty rect in the middle of that box.
+    readonly property rect logoRect: {
+        const w = hero.hasLogo && logoArt.shown ? logoArt.paintedWidth : 0
+        const h = hero.hasLogo && logoArt.shown ? logoArt.paintedHeight : 0
+        return Qt.rect(logoArt.x + (logoArt.width - w) / 2,
+                       logoArt.y + (logoArt.height - h) / 2, w, h)
+    }
 
     // Centre art, in order of preference: the logo when there is one, else the
     // sharp portrait over its own blur, else nothing — real wide art reads

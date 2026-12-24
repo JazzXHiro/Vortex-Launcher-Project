@@ -64,7 +64,7 @@ constexpr int kStickPress   = 12000;
 constexpr int kStickRelease = 9000;
 
 // Same idea for the analog triggers (0–255). XInput's own recommended
-// threshold is 30, which is low enough that a resting finger toggles filters.
+// threshold is 30, which is low enough that a resting finger switches tabs.
 constexpr int kTriggerPress   = 90;
 constexpr int kTriggerRelease = 50;
 
@@ -115,8 +115,6 @@ signals:
     void search();                 // Y — the search box
     void quickMenu();              // LB + Y — the details page's folder button
     void toggleNotInstalled();     // LB + X — the NOT INSTALLED switch
-    void filterPrevious();         // LB, on release when it chorded nothing
-    void filterNext();             // RB
     void showHints();              // Start held for kHintsHoldMs — the hints
     void tabPrevious();            // LT
     void tabNext();                // RT
@@ -142,11 +140,6 @@ private:
     // The same for the right stick.
     QString m_heldAdjust;
     qint64  m_nextAdjustMs = 0;
-
-    // LB is both a button and a modifier: X and Y pressed while it is held
-    // mean something else, so its own action waits for the release and is
-    // dropped if it chorded anything.
-    bool    m_shoulderChorded = false;
 
     // Start is a tap (settings, on release) or a hold (the hints, once the
     // hold reaches kHintsHoldMs). Set once the hold has fired, or the press
@@ -267,7 +260,6 @@ bool ControllerSupport::eventFilter(QObject *watched, QEvent *event) {
 void ControllerSupport::releaseAllInput() {
     m_heldDirection.clear();
     m_heldAdjust.clear();
-    m_shoulderChorded = true;   // a release after focus returns is not a tap
     m_startSpent = true;
 #ifdef Q_OS_WIN
     m_prevButtons      = 0;
@@ -417,11 +409,9 @@ void ControllerSupport::poll() {
     const WORD released = static_cast<WORD>(m_prevButtons & ~pad.wButtons);
     m_prevButtons = pad.wButtons;
 
-    constexpr WORD kLB = XINPUT_GAMEPAD_LEFT_SHOULDER;
-    const bool shoulderHeld = (pad.wButtons & kLB) != 0;
-    if (pressed & kLB) m_shoulderChorded = false;
-    // Anything else pressed with LB down makes it a modifier this time.
-    if (shoulderHeld && (pressed & ~kLB)) m_shoulderChorded = true;
+    // LB does nothing by itself: X and Y pressed while it is held mean
+    // something else.
+    const bool shoulderHeld = (pad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
 
     // Start: settings on a tap, the hints once held for kHintsHoldMs. The
     // hold fires while still held, so the user sees it land without letting go.
@@ -457,11 +447,6 @@ void ControllerSupport::poll() {
         if (shoulderHeld) emit quickMenu();
         else              emit search();
     }
-    if (released & kLB) {
-        if (!m_shoulderChorded) { acted = true; emit filterPrevious(); }
-        m_shoulderChorded = false;
-    }
-    if (pressed & XINPUT_GAMEPAD_RIGHT_SHOULDER) emit filterNext();
 
     // ── Triggers: analog, so edges come from the thresholds above ────────────
     const bool leftNow = triggerHeld(pad.bLeftTrigger, m_leftTriggerHeld);

@@ -11,6 +11,7 @@
 #include "vortex_bridge.h"
 
 #include "epic_manager.h"
+#include "library_facts.h"
 #include "legendary_runner.h"
 #include "preference_manager.h"
 #include "stats_manager.h"
@@ -707,6 +708,14 @@ void VortexBridge::rebuildOwnedEpicGames() {
         if (bg.source == "Epic" && !bg.epicAppName.empty())
             installed.insert(QString::fromStdString(bg.epicAppName));
 
+    QStringList keys;
+    for (const QVariant &v : m_ownedEpicAll) {
+        const QString app = v.toMap().value("appName").toString();
+        if (!app.isEmpty())
+            keys << LibraryFacts::epicKey(app);
+    }
+    m_facts->recordOwned("epic:" + m_epicAccount, keys);
+
     const fs::path imageRoot = m_baseDir / "Images";
     QVariantList rows;
     for (const QVariant &v : m_ownedEpicAll) {
@@ -750,10 +759,12 @@ void VortexBridge::rebuildOwnedEpicGames() {
         row["playtimeSeconds"] = epicSeconds;
         row["lastPlayedAt"]    = 0;
         row["status"]        = get_game_preference(name.toStdString());
+        describeOwnedRow(row);
         rows << row;
     }
     m_ownedEpicGames = rows;
     emit ownedEpicGamesChanged();
+    queueMetadataFill();
 }
 
 void VortexBridge::loadOwnedEpicCache() {

@@ -139,6 +139,14 @@ find_preference(std::unordered_map<std::string, double>& prefs,
     return best;
 }
 
+std::unordered_set<std::string> favorite_game_names() {
+    std::unordered_set<std::string> names;
+    for (const auto& [name, score] : load_preferences())
+        if (score > 0.0) names.insert(make_canonical(name));
+    names.erase("");   // a title with nothing Latin in it matches no other by this
+    return names;
+}
+
 double get_game_preference(const std::string& game_name) {
     auto prefs = load_preferences();
     auto it = find_preference(prefs, game_name);

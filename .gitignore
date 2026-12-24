@@ -150,6 +150,11 @@ Images/
 # Games marked finished, and the cover thumbnails.
 /finished_games.json
 /cover_thumbs/
+# The Library filter panel's records: dates added, install sizes, and which IGDB
+# game each owned one is (see ui/library_facts.h, ui/vortex_bridge_library.cpp).
+/library_added.json
+/install_sizes.json
+/owned_igdb_ids.json
 # Report of the games the AI slop filter found, naming ones in the library.
 /ai_slop_list.md
 # The Epic account's owned games (see ui/vortex_bridge_epic.cpp), and the raw

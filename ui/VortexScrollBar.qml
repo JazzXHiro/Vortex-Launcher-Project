@@ -8,7 +8,7 @@ import Vortex
 //   idle      3px hairline, dim: just enough to say "this scrolls"
 //   scrolling 6px, brighter, for ~0.9s after the position last moved
 //   hover     8px on a faint pill track, the size worth grabbing
-// A view that fits on one screen shows nothing (AsNeeded hides the bar).
+// A view that fits on one screen shows nothing.
 //
 // "Scrolling" is tracked from position changes rather than ScrollBar.active:
 // WheelScroller animates contentY directly, so the Flickable never reports
@@ -20,6 +20,9 @@ ScrollBar {
     id: control
 
     policy: ScrollBar.AsNeeded
+    // Qt's own AsNeeded only fades its stock handle, and this one draws its own.
+    visible: control.policy === ScrollBar.AlwaysOn
+             || (control.policy === ScrollBar.AsNeeded && control.size < 1.0)
     minimumSize: 0.06
 
     property bool recentlyMoved: false

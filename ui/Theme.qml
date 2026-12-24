@@ -221,6 +221,13 @@ QtObject {
     readonly property color overlayMenu:     "#8C000000"  // trailer quality menu, video shows through
     readonly property color overlayPositive: "#D91e4d2f"  // the INSTALLED badge
 
+    // The Library's filter panel. The boxes are a light grey at low alpha, not a
+    // dark one at high: that way they stay lighter than the panel over any cover.
+    readonly property color filterPanel:     "#D9000000"
+    readonly property color filterBox:       "#4D8c8c8c"
+    readonly property color filterBoxEdge:   "#33ffffff"  // box and panel outlines, header rules
+    readonly property color filterRowHover:  "#1fffffff"  // a row or header under the pointer
+
     // The settings panel while its card-size slider is held: every fill drops
     // out and the panel is drawn as outlines, so the cards resizing behind it
     // stay in view.

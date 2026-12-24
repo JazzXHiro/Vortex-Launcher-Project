@@ -1,12 +1,14 @@
 #include "vortex_bridge.h"
 #include "library_watch.h"
 #include "app_paths.h"
+#include "art_swap.h"
 #include <sstream>
 #include "ea_manager.h"
 #include "game_manager.h"
 #include "idle_tracker.h"
 #include "igdb_manager.h"
 #include "json_text.h"
+#include "library_facts.h"
 #include "metadata_manager.h"
 #include "preference_manager.h"
 #include "riot_manager.h"
@@ -97,6 +99,7 @@ static void writeTrayWatchlist(const fs::path &baseDir,
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_baseDir(resolveBaseDir()) {
+    startLibraryFacts();
     init_stats_manager(m_baseDir.string());
     repair_metadata_cache_file();
     m_switch = load_switch_settings();
@@ -511,6 +514,7 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     // The details cache saves on a short debounce; whatever is still waiting
     // when the app quits is written now rather than lost.
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this]() {
+        stopLibraryWork();
         if (m_detailsSaveTimer && m_detailsSaveTimer->isActive()) {
             m_detailsSaveTimer->stop();
             saveDetailsCache();
@@ -743,7 +747,8 @@ static void resolveIgdb(BridgeGame &bg) {
     // An Epic install is searched by Epic's own DisplayName for the same
     // reason: its folder can be a code name ("Calluna" was once one).
     else if (bg.isRiot || bg.source == "Epic")
-        info = igdb_resolve_game(bg.scannedName.empty() ? bg.name : bg.scannedName);
+        info = igdb_resolve_game(bg.scannedName.empty() ? bg.name : bg.scannedName,
+                                 true, 0, 0, bg.source == "Epic");
     else
         info = igdb_resolve_game(local_game_title(bg.installDir));
 
@@ -867,6 +872,25 @@ static bool isDefinitiveMiss(QNetworkReply::NetworkError error) {
 // is all the thumbnail provider and the checks below go by.
 static std::atomic<int> g_artUrlRevision{0};
 
+// The same for one image, keyed by its slot folder ("...\Game_img\grid"):
+// swapArt() replaces one file, and only that one may reload.
+static std::mutex g_slotUrlRevisionMutex;
+static QHash<QString, int> g_slotUrlRevisions;
+
+static QString slotRevisionKey(const fs::path &gameDir, const std::string &type) {
+    return QString::fromStdString((gameDir / type).string());
+}
+
+static int slotUrlRevision(const fs::path &gameDir, const std::string &type) {
+    std::lock_guard<std::mutex> lock(g_slotUrlRevisionMutex);
+    return g_slotUrlRevisions.value(slotRevisionKey(gameDir, type));
+}
+
+static void bumpSlotUrlRevision(const fs::path &gameDir, const std::string &type) {
+    std::lock_guard<std::mutex> lock(g_slotUrlRevisionMutex);
+    ++g_slotUrlRevisions[slotRevisionKey(gameDir, type)];
+}
+
 // Not static: vortex_bridge_epic.cpp finds artwork the same way.
 QString findImagePath(const fs::path &gameDir, const std::string &type) {
     for (const std::string &ext : {".jpg", ".png", ".jpeg"}) {
@@ -887,8 +911,9 @@ QString findImagePath(const fs::path &gameDir, const std::string &type) {
             QString abs = QString::fromStdString(fs::absolute(full).string());
             QString url = QUrl::fromLocalFile(abs).toString();
             const int revision = g_artUrlRevision.load();
-            if (revision > 0)
-                url += QStringLiteral("?r=") + QString::number(revision);
+            const int slotRevision = slotUrlRevision(gameDir, type);
+            if (revision > 0 || slotRevision > 0)
+                url += QStringLiteral("?r=%1.%2").arg(revision).arg(slotRevision);
             return url;
         }
     }
@@ -1719,13 +1744,16 @@ static QVariantMap findGameByName(const QVariantList &games, const QString &name
 //
 // Every slot is written on both paths, so calling this on a row that already
 // carries stale placeholders replaces them.
-static void applyGameMetadata(QVariantMap &game, long long igdbId) {
+void applyGameMetadata(QVariantMap &game, long long igdbId) {
     if (igdbId <= 0) {
         game["developer"]  = QString("Unknown");
         game["rating"]     = 0.0;
         game["timeToBeat"] = QString("N/A");
         game["genres"]     = QString("Unknown");
         game["tags"]       = QString("Unknown");
+        game["timeToBeatSeconds"] = 0;
+        game["releaseYear"]       = 0;
+        game["gameModes"]         = QStringList();
         return;
     }
 
@@ -1747,6 +1775,14 @@ static void applyGameMetadata(QVariantMap &game, long long igdbId) {
     const QString tags   = join(meta.all_genres);
     game["genres"] = genres.isEmpty() ? QString("Unknown") : genres;
     game["tags"]   = tags.isEmpty()   ? QString("Unknown") : tags;
+
+    // For the filter panel: figures rather than the labels above.
+    QStringList modes;
+    for (const std::string &mode : meta.game_modes)
+        modes << QString::fromStdString(mode);
+    game["timeToBeatSeconds"] = static_cast<qlonglong>(meta.time_to_beat_seconds);
+    game["releaseYear"]       = meta.release_year;
+    game["gameModes"]         = modes;
 }
 
 // Whether a row still has nothing but the placeholders applyGameMetadata()
@@ -2306,6 +2342,7 @@ QVariantMap VortexBridge::buildGameMap(const BridgeGame &bg) const {
     game["lastPlayedAt"] = static_cast<qlonglong>(lastPlayedAt);
 
     applyGameMetadata(game, bg.igdb_id);
+    addLibraryFacts(game, bg);
 
     game["status"] = get_game_preference(bg.name);
     return game;
@@ -5465,7 +5502,7 @@ static QString igdbImageUrl(const QString &imageId, const char *size) {
 }
 
 // Apicalypse strings are double-quoted; the query is whatever the user typed.
-static std::string apicalypseQuoted(const QString &text) {
+std::string apicalypseQuoted(const QString &text) {
     std::string out;
     for (const char c : text.toStdString()) {
         if (c == '"' || c == '\\')
@@ -5565,7 +5602,7 @@ static QString browseErrorMessage(const QString &error) {
 // The typed text in the shape of an IGDB slug: "Majora's Mask" ->
 // "majoras-mask", "PokÃ©mon" -> "pokemon". Empty when nothing alphanumeric
 // is left.
-static QString igdbSlug(const QString &text) {
+QString igdbSlug(const QString &text) {
     QString slug;
     for (const QChar c : text.normalized(QString::NormalizationForm_D).toLower()) {
         if (c.category() == QChar::Mark_NonSpacing || c == '\'' || c == QChar(0x2019))
@@ -6806,6 +6843,7 @@ void VortexBridge::applyBrowseDetails(int seq, const QByteArray &gameJson,
     meta["genres"]     = genres;
     meta["themes"]     = themes;
     meta["modes"]      = modes;
+    meta["releaseYear"] = release_year_from_epoch(released);
     m_browseMetadata.insert(QString::fromStdString(make_canonical(name.toStdString())), meta);
 
     if (steamAppId > 0)
@@ -7203,6 +7241,7 @@ bool VortexBridge::togglePlayed(QString name) {
         data.all_genres           = toStd(meta.value("genres"));
         data.themes               = toStd(meta.value("themes"));
         data.game_modes           = toStd(meta.value("modes"));
+        data.release_year         = meta.value("releaseYear").toInt();
         save_game_metadata(data);
     }
 
@@ -7309,6 +7348,7 @@ static int swapInRefreshedArt(const fs::path &staging, const fs::path &live,
             if (!fs::is_directory(src, ec) || fs::is_empty(src, ec))
                 continue;
             const fs::path dst = to / slot;
+            std::lock_guard<std::mutex> lock(artFolderMutex());
             fs::create_directories(to, ec);
             fs::remove_all(dst, ec);
             ec.clear();
@@ -8389,6 +8429,7 @@ void VortexBridge::loadGames() {
 
         // Publish now. From here the library is on screen and usable; the two
         // passes below only enrich rows that already exist.
+        recordInstalledGames(internalGames);
         {
             QVariantList list;
             list.reserve(total);
@@ -9988,6 +10029,8 @@ void VortexBridge::loadGames() {
                 // IGDB ids are final now: fetch every installed game's details
                 // ahead of its page. Free when everything is cached and fresh.
                 prefetchLibraryDetails();
+                measureLibrarySizes();
+                queueMetadataFill();
             }
         }, Qt::QueuedConnection);
     });
@@ -11738,7 +11781,7 @@ void VortexBridge::uninstallRom(const BridgeGame &bg) {
                    failure.empty() ? "deleted; saves kept" : failure);
         QMetaObject::invokeMethod(this, [this, name, key, failure, gone, source]() {
             m_pendingRomUninstalls.remove(key);
-            m_installSizes.remove(key);
+            m_facts->forgetInstallSize(key);
             if (!failure.empty())
                 emit uninstallBlocked(name, QString::fromStdString(failure),
                                       QString::fromStdString(source));
@@ -12440,6 +12483,20 @@ void VortexBridge::rebuildOwnedSteamGames() {
         candidates << shared;
     }
 
+    // Before the rows are built, which carry the dates.
+    const auto keysOf = [](const QVariantList &games) {
+        QStringList keys;
+        for (const QVariant &entry : games) {
+            const int appid = entry.toMap().value("appid").toInt();
+            if (appid > 0)
+                keys << LibraryFacts::steamKey(appid);
+        }
+        return keys;
+    };
+    const QString account = QString::number(m_steamActiveId);
+    m_facts->recordOwned("steam:" + account, keysOf(m_ownedSteamAll));
+    m_facts->recordOwned("family:" + account, keysOf(m_familySteamAll));
+
     const fs::path imageRoot = m_baseDir / "Images";
     QVariantList rows;
     for (const QVariant &entry : candidates) {
@@ -12497,11 +12554,13 @@ void VortexBridge::rebuildOwnedSteamGames() {
         row["playtimeSeconds"] = seconds;
         row["lastPlayedAt"]    = owned.value("lastPlayed").toLongLong();
         row["status"]       = get_game_preference(name.toStdString());
+        describeOwnedRow(row);
         rows << row;
     }
 
     m_ownedSteamGames = rows;
     emit ownedSteamGamesChanged();
+    queueMetadataFill();
     pumpOwnedArtLookups();
 }
 
@@ -12867,6 +12926,7 @@ void VortexBridge::setShowUninstalled(bool enabled) {
     if (enabled) {
         requestOwnedSteamRefresh(false, QStringLiteral("NOT INSTALLED turned on"));
         requestOwnedEpicRefresh(false, QStringLiteral("NOT INSTALLED turned on"));
+        queueMetadataFill();
     }
 }
 
@@ -13178,72 +13238,6 @@ bool VortexBridge::openInstallFolder(QString path) {
     if (path.isEmpty() || !QFileInfo(path).isDir())
         return false;
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-}
-
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// requestInstallSize â€” the details page's "on disk" figure.
-//
-// A walk of a 100 GB install touches tens of thousands of files and can take
-// seconds on a cold HDD, so it runs on its own thread like every other blocking
-// call in here. Symlinks and junctions are not followed (the iterator's
-// default), so a folder linking back up the tree cannot loop, and nothing
-// outside the install is counted. Folders it may not read are skipped rather
-// than failing the whole walk.
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-double VortexBridge::requestInstallSize(QString installDir) {
-    installDir = installDir.trimmed();
-    if (installDir.isEmpty())
-        return -1;
-
-    const QString key = installDir.toLower();
-    const double cached = m_installSizes.contains(key)
-                              ? static_cast<double>(m_installSizes.value(key)) : -1.0;
-    if (m_installSizesPending.contains(key))
-        return cached;
-    m_installSizesPending.insert(key);
-
-    QThread *thread = QThread::create([this, installDir, key]() {
-        const fs::path root(installDir.toStdWString());
-        std::error_code ec;
-        qint64 total = -1;
-        // An emulated game's ROM: with its tracks when it is only the sheet
-        // that lists them (.cue, .gdi, .m3u).
-        if (fs::is_regular_file(root, ec)) {
-            for (const fs::path &file : disc_files(root)) {
-                const auto size = fs::file_size(file, ec);
-                if (!ec)
-                    total = std::max<qint64>(total, 0) + static_cast<qint64>(size);
-            }
-        } else if (fs::is_directory(root, ec)) {
-            total = 0;
-            fs::recursive_directory_iterator it(
-                root, fs::directory_options::skip_permission_denied, ec);
-            const fs::recursive_directory_iterator end;
-            while (!ec && it != end) {
-                std::error_code fileEc;
-                if (it->is_regular_file(fileEc)) {
-                    const auto size = it->file_size(fileEc);
-                    if (!fileEc)
-                        total += static_cast<qint64>(size);
-                }
-                // skip_permission_denied already steps past locked folders; any
-                // other failure leaves the iterator unusable, so keep what was
-                // counted rather than report nothing.
-                it.increment(ec);
-            }
-        }
-        QMetaObject::invokeMethod(this, [this, installDir, key, total]() {
-            m_installSizesPending.remove(key);
-            if (total >= 0)
-                m_installSizes.insert(key, total);
-            else
-                m_installSizes.remove(key);
-            emit installSizeReady(installDir, static_cast<double>(total));
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-    thread->start(QThread::LowPriority);
-    return cached;
 }
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -17161,6 +17155,100 @@ void VortexBridge::refreshArtwork() {
     vlog::line("Artwork", "refresh asked for from Settings");
     // Queues behind a scan already running; loadGames() takes the flag.
     loadGames();
+}
+
+void VortexBridge::swapArt(QString installDir, QString slot) {
+    static const QStringList slotNames{ "grid", "hero", "logo" };
+    if (!slotNames.contains(slot))
+        return;
+    const auto found = std::find_if(
+        m_internalGames.begin(), m_internalGames.end(), [&](const BridgeGame &bg) {
+            return QString::compare(QString::fromStdString(bg.installDir.string()),
+                                    installDir, Qt::CaseInsensitive) == 0;
+        });
+    if (installDir.isEmpty() || found == m_internalGames.end())
+        return;
+
+    const QString key = installDir + QLatin1Char('|') + slot;
+    // Artwork is filed by title, and until a scan has asked IGDB these can
+    // still take another one. Steam's and Epic's never do.
+    if (!m_libraryResolved && found->customName.empty()
+        && found->source != "Steam" && found->source != "Epic") {
+        emit artSwapFinished(key, false, QStringLiteral("Still scanning, try again in a moment"));
+        return;
+    }
+
+    // One at a time per image. By folder as well, since a game installed twice
+    // has two cards on one set of art.
+    const SgdbArtRequest request = artRequestOf(*found);
+    const std::string folder = steamgriddb_image_folder_name(request.name);
+    const QString image = QString::fromStdString(folder) + QLatin1Char('|') + slot;
+    if (m_artSwaps.contains(image))
+        return;
+    m_artSwaps.insert(image, key);
+    emit artSwapsRunningChanged();
+
+    const fs::path gameDir = m_baseDir / "Images" / folder;
+    QThread *thread = QThread::create([this, request, gameDir, folder, image, key,
+                                       type = slot.toStdString()]() {
+        const ArtSwapResult result =
+            ::swapArt(steamGridDbSource(request, type), gameDir, type);
+        vlog::item("Artwork", request.name,
+                   result.changed ? vlog::Status::Ok : vlog::Status::Skipped,
+                   "change " + type + ": " + result.detail);
+
+        QMetaObject::invokeMethod(this, [this, result, gameDir, folder, image, key, type]() {
+            m_artSwaps.remove(image);
+            if (result.changed) {
+                bumpSlotUrlRevision(gameDir, type);
+                showSwappedArt(gameDir, folder);
+            }
+            const bool authOk = steamgriddb_last_auth_ok();
+            if (m_artworkAuthOk != authOk) {
+                m_artworkAuthOk = authOk;
+                emit credentialsChanged();
+            }
+            emit artSwapsRunningChanged();
+            emit artSwapFinished(key, result.changed, QString::fromStdString(result.message));
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+}
+
+// Points every row filed under this artwork folder at what is in it now. In
+// place and through artRevision, like updateGameRow(). Only the art: a scan may
+// be filling in the rest of the row.
+void VortexBridge::showSwappedArt(const fs::path &gameDir, const std::string &folder) {
+    const auto rebind = [&](QVariantList &list) {
+        QStringList dirs;
+        for (QVariant &entry : list) {
+            QVariantMap row = entry.toMap();
+            if (steamgriddb_image_folder_name(row.value("name").toString().toStdString()) != folder)
+                continue;
+            for (const auto &slot : kPlayedArtSlots) {
+                const QString path = findImagePath(gameDir, slot.second);
+                if (!path.isEmpty())
+                    row[slot.first] = path;
+            }
+            // As buildGameMap(): the cover stands in for a hero there is none of.
+            if (findImagePath(gameDir, "hero").isEmpty())
+                row["heroPath"] = row["coverPath"];
+            entry = row;
+            dirs << row.value("installDir").toString();
+        }
+        return dirs;
+    };
+    // What these hold of an installed game only shows once it is uninstalled,
+    // so nothing is notified.
+    rebind(m_playedLedger);
+    rebind(m_favoriteSnapshots);
+
+    const QStringList dirs = rebind(m_gameList);
+    ++m_artRevision;
+    emit artRevisionChanged();
+    for (const QString &dir : dirs)
+        emit gameRowChanged(dir);
 }
 
 void VortexBridge::finishArtworkRefresh(bool ok, const QString &details) {

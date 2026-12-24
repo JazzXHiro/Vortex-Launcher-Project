@@ -139,6 +139,9 @@ qt_add_executable(VortexLauncher
     ui/cover_http_cache.h
     ui/cover_thumb_provider.cpp
     ui/cover_thumb_provider.h
+    # The "change image" button: which image a press shows, and what it keeps.
+    ui/art_swap.cpp
+    ui/art_swap.h
     ui/background_trim.cpp
     ui/background_trim.h
     # Gamepad navigation. Declares its QObject inline and includes its own .moc,
@@ -151,6 +154,12 @@ qt_add_executable(VortexLauncher
     ui/vortex_bridge_epic.cpp
     ui/legendary_runner.cpp
     ui/legendary_runner.h
+    # The Library tab's filter panel: rows, sizes, dates added, metadata.
+    ui/vortex_bridge_library.cpp
+    ui/library_facts.cpp
+    ui/library_facts.h
+    ui/library_query.cpp
+    ui/library_query.h
     # Times games started outside Vortex while the launcher is open.
     source/library_watch.cpp
     source/library_watch.h
@@ -223,6 +232,8 @@ qt_add_qml_module(VortexLauncher
         ui/AiSlopListWindow.qml
         ui/TileMenu.qml
         ui/VortexScrollBar.qml
+        ui/FilterPanel.qml
+        ui/LibraryFilter.qml
         ui/SearchField.qml
         ui/BrowsePage.qml
         ui/BrowseRail.qml
@@ -232,6 +243,7 @@ qt_add_qml_module(VortexLauncher
         ui/StickyTitle.qml
         ui/FinishedToggle.qml
         ui/CardOverflowButton.qml
+        ui/ArtSwapButton.qml
         ui/LoadingBar.qml
         ui/LoadingGamepad.qml
         ui/Swirling.qml
@@ -272,6 +284,7 @@ qt_add_qml_module(VortexLauncher
         ui/SessionAssignPrompt.qml
     RESOURCES
         ui/assets/steam.png
+        ui/assets/filter.png
         ui/assets/local.png
         ui/assets/ea.png
         ui/assets/riot.png
@@ -285,6 +298,7 @@ qt_add_qml_module(VortexLauncher
         ui/assets/arrow_left.png
         ui/assets/arrow_right.png
         ui/assets/close.png
+        ui/assets/shuffle.png
         ui/assets/trash.png
         ui/assets/trash_open.png
         ui/assets/play.png
@@ -403,7 +417,7 @@ add_dependencies(VortexLauncher sync_legendary)
 # parsing, launcher-session detection, clipboard watch and sign-in paths, run
 # against the real legendary.exe. Off by default; configure with
 # -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
-option(VORTEX_BUILD_TESTS "Build VortexEpicTest and VortexRomUninstallTest" OFF)
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest and VortexArtSwapTest" OFF)
 if(VORTEX_BUILD_TESTS)
     add_executable(VortexEpicTest
         tests/epic_signin_test.cpp
@@ -441,6 +455,46 @@ if(VORTEX_BUILD_TESTS)
     endif()
     if(MSVC)
         target_compile_options(VortexRomUninstallTest PRIVATE /EHsc /utf-8)
+    endif()
+
+    # The Library tab's sorting, filtering, dates added and sizes
+    # (tests/library_query_test.cpp), on made-up games in a temporary folder.
+    add_executable(VortexLibraryQueryTest
+        tests/library_query_test.cpp
+        ui/library_facts.cpp
+        ui/library_facts.h
+        ui/library_query.cpp
+        ui/library_query.h
+        ${VORTEX_MANIFEST}
+    )
+    target_include_directories(VortexLibraryQueryTest PRIVATE ui)
+    target_link_libraries(VortexLibraryQueryTest PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(VortexLibraryQueryTest PRIVATE /EHsc /utf-8)
+        if(VORTEX_DEBUG_WITH_RELEASE_QT)
+            set_property(TARGET VortexLibraryQueryTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        endif()
+    endif()
+
+    # The "change image" button's rules (tests/art_swap_test.cpp), on made-up
+    # images in a temporary folder.
+    add_executable(VortexArtSwapTest
+        tests/art_swap_test.cpp
+        ui/art_swap.cpp
+        ui/art_swap.h
+        ${VORTEX_ENGINE_SOURCES}
+        ${VORTEX_MANIFEST}
+    )
+    target_include_directories(VortexArtSwapTest PRIVATE ui)
+    target_link_libraries(VortexArtSwapTest PRIVATE Qt6::Core Qt6::Gui vortex_chd)
+    if(WIN32)
+        target_link_libraries(VortexArtSwapTest PRIVATE winsqlite3 winhttp)
+    endif()
+    if(MSVC)
+        target_compile_options(VortexArtSwapTest PRIVATE /EHsc /utf-8)
+        if(VORTEX_DEBUG_WITH_RELEASE_QT)
+            set_property(TARGET VortexArtSwapTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        endif()
     endif()
 endif()
 

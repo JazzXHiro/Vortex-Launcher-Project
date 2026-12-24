@@ -94,6 +94,28 @@ SgdbArtUrls steamgriddb_art_urls(const std::string& game_name);
 // does not have. Only `grid` is filled; `reachable` as above. Blocking.
 SgdbArtUrls steamgriddb_grid_url_for_steam_app(int app_id);
 
+// ── Every image SteamGridDB has for a game (ui/art_swap.h) ──────────────────
+// Ok is SteamGridDB answering, with nothing if it has nothing. The others are
+// no answer, and say nothing about the game. All blocking.
+enum class SgdbAnswer { Ok, NoKey, Refused, Failed };
+
+// The game's SteamGridDB id, matched as ensure_steamgriddb_images() does: the
+// Steam appid first, then the name and tags. Empty when no entry is this game.
+SgdbAnswer steamgriddb_find_game(const SgdbArtRequest& game, std::string& id,
+                                 std::string& detail);
+
+// One page (from 0) of the images of one kind, best first: slot is "grid"
+// (600x900 only), "hero" or "logo". `more` is whether another page follows.
+SgdbAnswer steamgriddb_list_images(const std::string& id, const std::string& slot,
+                                   int page, std::vector<std::string>& urls,
+                                   bool& more, std::string& detail);
+
+// Saves one of those images to dest_path; a logo is shrunk like any other.
+// Gone means it no longer exists upstream; Failed is worth trying again.
+enum class SgdbDownload { Ok, Gone, Failed };
+SgdbDownload steamgriddb_download_image(const std::string& url, const std::string& slot,
+                                        const std::string& dest_path, std::string& detail);
+
 // Deletes the artwork folders of `game_names`, skipping any name that also
 // appears in `keep_names` (compared case-insensitively). Artwork is keyed by
 // game name, not by install location, so a game still reachable from another

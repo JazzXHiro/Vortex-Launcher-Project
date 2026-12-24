@@ -144,8 +144,10 @@ def test_names():
     ok = True
     with Scratch() as s:
         s.write("installed_games.txt",
-                INSTALLED + "Mortal Kombat II|Genesis|1619|0|0|D:\\Roms\\mk2.md\n")
-        s.write("igdb_cache.txt", CACHE + "MK2 (Genesis)=1619|Mortal Kombat II\n")
+                INSTALLED + "Mortal Kombat II|Genesis|1619|0|0|D:\\Roms\\mk2.md\n"
+                "Saturnalia|Epic|142101|0|0|C:\\Games\\Saturnalia\n")
+        s.write("igdb_cache.txt", CACHE + "MK2 (Genesis)=1619|Mortal Kombat II\n"
+                "Saturnalia=142101|Saturnalia\nSaturnalia (Epic)=142101|Saturnalia\n")
         s.execute([_game("Mortal Kombat 2", "1619", "IGDB_Catalog", 0, ["gore"])])
         s.write("manual_played.txt", "Neverness To Everness|308535|1759500000\n")
         sync_local_data.sync_data()
@@ -154,6 +156,10 @@ def test_names():
                        "WHERE external_id = '1619'")
         ok &= check(rows == [("Mortal Kombat II", "Genesis", 1, ["gore"])],
                     "the catalog's row for an installed game is folded into it")
+
+        rows = s.query("SELECT name, source FROM games WHERE external_id = '142101'")
+        ok &= check(rows == [("Saturnalia", "Epic")],
+                    "an Epic game's own lookup adds no second row")
 
         rows = s.query("SELECT canonical_name FROM games WHERE external_id = '113739'")
         ok &= check(len(rows) == 2, "two uninstalled games sharing an id stay apart")

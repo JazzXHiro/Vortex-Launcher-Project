@@ -7,11 +7,19 @@
 #include <filesystem>
 #include <sstream>
 #include <algorithm>
+#include <cstdint>
+#include <ctime>
+#include <mutex>
 #include <utility>
 
 namespace fs = std::filesystem;
 
 static const fs::path METADATA_FILE_PATH = app_data_path("game_metadata.txt");
+
+// The scan, the details pages and the release-year fill all write this file,
+// each on its own thread, and every write is read-change-rewrite: without the
+// lock one of two overlapping writers would undo the other.
+static std::mutex s_metadata_mutex;
 
 static std::vector<std::string> split_str(const std::string& s, char delimiter) {
     std::vector<std::string> tokens;
@@ -131,10 +139,12 @@ static std::unordered_map<long long, GameMetadata> load_metadata(bool* repaired 
             // extensible: an absent field is simply absent.
             //
             //   0 Developer  1 Rating  2 TimeToBeat  3 AllGenres
-            //   4 MainGenres  5 Themes  6 GameModes
+            //   4 MainGenres  5 Themes  6 GameModes  7 ReleaseYear
+            //   8 RatingChecked
             //
             // Shorter lines are older records and stay valid: 5 fields predate
-            // themes, 6 predate game modes.
+            // themes, 6 predate game modes, 7 predate the release year,
+            // 8 predate the rating's date.
             const std::vector<std::string> fields = split_fields(rest, '|');
             auto field = [&fields](size_t i) -> std::string {
                 return i < fields.size() ? fields[i] : std::string();
@@ -152,6 +162,8 @@ static std::unordered_map<long long, GameMetadata> load_metadata(bool* repaired 
                 data.main_genres = repair_all(split_str(field(4), ','), repaired);
                 data.themes      = repair_all(split_str(field(5), ','), repaired);
                 data.game_modes  = repair_all(split_str(field(6), ','), repaired);
+                if (!field(7).empty()) data.release_year = std::stoi(field(7));
+                if (!field(8).empty()) data.rating_checked = std::stoll(field(8));
             }
             cache[id] = data;
         } catch (...) {
@@ -165,28 +177,96 @@ static void save_metadata_cache(const std::unordered_map<long long, GameMetadata
     if (!file.is_open()) return;
 
     file << "# Vortex Game Metadata\n";
-    file << "# Format: IGDB_ID=Developer|Rating|Time_To_Beat_Seconds|All_Genres|Main_Genres|Themes|Game_Modes\n";
+    file << "# Format: IGDB_ID=Developer|Rating|Time_To_Beat_Seconds|All_Genres|Main_Genres|Themes|Game_Modes|Release_Year|Rating_Checked\n";
     for (const auto& [id, data] : cache) {
         file << id << "=" << data.developer << "|" << data.rating << "|" << data.time_to_beat_seconds
              << "|" << join_str(data.all_genres, ',') << "|" << join_str(data.main_genres, ',')
-             << "|" << join_str(data.themes, ',') << "|" << join_str(data.game_modes, ',') << "\n";
+             << "|" << join_str(data.themes, ',') << "|" << join_str(data.game_modes, ',')
+             << "|" << data.release_year << "|" << data.rating_checked << "\n";
     }
+}
+
+// The file as last read, kept while the file on disk is the one it came from.
+// Every library row asks for its record, and there can be several hundred.
+// Call with s_metadata_mutex held.
+static const std::unordered_map<long long, GameMetadata>& cached_metadata() {
+    static std::unordered_map<long long, GameMetadata> cache;
+    static fs::file_time_type stamp{};
+    static std::uintmax_t size = 0;
+    static bool loaded = false;
+
+    std::error_code ec;
+    const auto now_stamp = fs::last_write_time(METADATA_FILE_PATH, ec);
+    const auto now_size = ec ? 0 : fs::file_size(METADATA_FILE_PATH, ec);
+    if (ec) {
+        cache.clear();
+        loaded = false;
+        return cache;
+    }
+    if (!loaded || now_stamp != stamp || now_size != size) {
+        cache = load_metadata();
+        stamp = now_stamp;
+        size = now_size;
+        loaded = true;
+    }
+    return cache;
 }
 
 void save_game_metadata(const GameMetadata& data) {
-    if (data.igdb_id <= 0) return;
+    save_game_metadata_batch({ data });
+}
+
+void save_game_metadata_batch(const std::vector<GameMetadata>& batch) {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
     auto cache = load_metadata();
-    
-    GameMetadata copy = data;
-    if (copy.main_genres.empty() && !copy.all_genres.empty()) {
-        copy.main_genres = derive_main_genres(copy.all_genres);
+    bool changed = false;
+    for (GameMetadata record : batch) {
+        if (record.igdb_id <= 0) continue;
+        if (record.main_genres.empty() && !record.all_genres.empty())
+            record.main_genres = derive_main_genres(record.all_genres);
+        // A source that did not ask for the date must not wipe a known one.
+        if (record.release_year == 0) {
+            const auto known = cache.find(record.igdb_id);
+            if (known != cache.end()) record.release_year = known->second.release_year;
+        }
+        cache[record.igdb_id] = std::move(record);
+        changed = true;
     }
-    
-    cache[copy.igdb_id] = copy;
-    save_metadata_cache(cache);
+    if (changed) save_metadata_cache(cache);
+}
+
+void save_release_years(const std::unordered_map<long long, int>& years) {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    auto cache = load_metadata();
+    bool changed = false;
+    for (const auto& [id, year] : years) {
+        const auto it = cache.find(id);
+        if (it == cache.end() || year == 0 || it->second.release_year == year) continue;
+        it->second.release_year = year;
+        changed = true;
+    }
+    if (changed) save_metadata_cache(cache);
+}
+
+void save_ratings(const std::vector<long long>& asked,
+                  const std::unordered_map<long long, double>& ratings) {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    auto cache = load_metadata();
+    const long long now = static_cast<long long>(std::time(nullptr));
+    bool changed = false;
+    for (const long long id : asked) {
+        const auto it = cache.find(id);
+        if (it == cache.end()) continue;
+        const auto rating = ratings.find(id);
+        if (rating != ratings.end()) it->second.rating = rating->second;
+        it->second.rating_checked = now;
+        changed = true;
+    }
+    if (changed) save_metadata_cache(cache);
 }
 
 bool repair_metadata_cache_file() {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
     bool repaired = false;
     auto cache = load_metadata(&repaired);
     // Rewriting is not only cosmetic: analytics/sync_local_data.py reads this
@@ -202,10 +282,44 @@ GameMetadata get_game_metadata(long long igdb_id) {
     fallback.igdb_id = igdb_id;
     if (igdb_id <= 0) return fallback;
 
-    auto cache = load_metadata();
-    auto it = cache.find(igdb_id);
-    if (it != cache.end()) {
-        return it->second;
-    }
-    return fallback;
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    const auto& cache = cached_metadata();
+    const auto it = cache.find(igdb_id);
+    return it != cache.end() ? it->second : fallback;
+}
+
+bool has_game_metadata(long long igdb_id) {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    return cached_metadata().count(igdb_id) > 0;
+}
+
+std::vector<long long> metadata_ids_without_release_year() {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    std::vector<long long> ids;
+    for (const auto& [id, data] : cached_metadata())
+        if (data.release_year == 0) ids.push_back(id);
+    return ids;
+}
+
+std::vector<long long> metadata_ids_with_rating_before(long long epoch_seconds) {
+    std::lock_guard<std::mutex> lock(s_metadata_mutex);
+    std::vector<long long> ids;
+    for (const auto& [id, data] : cached_metadata())
+        if (data.rating_checked < epoch_seconds) ids.push_back(id);
+    return ids;
+}
+
+int release_year_from_epoch(long long epoch_seconds) {
+    if (epoch_seconds == 0) return 0;
+    // Days to civil year, valid either side of 1970 (Howard Hinnant's
+    // civil_from_days); gmtime on Windows refuses negative times.
+    long long days = epoch_seconds / 86400;
+    if (epoch_seconds % 86400 < 0) --days;
+    days += 719468;
+    const long long era = (days >= 0 ? days : days - 146096) / 146097;
+    const long long doe = days - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long month = (5 * doy + 2) / 153;
+    return static_cast<int>(yoe + era * 400 + (month >= 10 ? 1 : 0));
 }

@@ -396,7 +396,7 @@ static std::vector<UnifiedGame> get_local_games() {
   // The Epic Games Launcher's own install list.
   for (size_t e = 0; e < epicGames.size(); ++e) {
       if (epicListed[e]) continue;
-      const IgdbGameInfo info = igdb_resolve_game(epicGames[e].displayName);
+      const IgdbGameInfo info = igdb_resolve_game(epicGames[e].displayName, true, 0, 0, true);
       UnifiedGame ug;
       ug.source = GameSource::Epic;
       ug.name = epicGames[e].displayName;

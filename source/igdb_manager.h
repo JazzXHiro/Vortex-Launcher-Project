@@ -21,9 +21,10 @@ struct IgdbGameInfo {
     // False for an entry hanging off another game -- a DLC, update, episode or
     // edition (IGDB parent_game / version_parent). Used only to rank results.
     bool standalone = true;
-    // Unix time of the entry's first release, 0 when IGDB has none, and how
-    // many ratings it has. Only asked for where an original has to be told
-    // from re-releases filed under the same name (Atari 2600, 5200 and 7800).
+    // Unix time of the entry's first release, 0 when IGDB has none and negative
+    // before 1970, and how many ratings it has. The rating count is only asked
+    // for where an original has to be told from re-releases filed under the
+    // same name (Atari 2600, 5200 and 7800).
     long long first_release = 0;
     long long rating_count = 0;
 };
@@ -90,7 +91,8 @@ constexpr int kIgdbPlatformCdi = 117;
 IgdbGameInfo igdb_resolve_game(const std::string &folderName,
                                bool interactive = true,
                                long long steamAppId = 0,
-                               int platformId = 0);
+                               int platformId = 0,
+                               bool onEpic = false);
 
 // The IGDB id already known for a name, or 0 if the cache has never resolved
 // one. Offline and side-effect free -- unlike igdb_resolve_game(), a miss costs

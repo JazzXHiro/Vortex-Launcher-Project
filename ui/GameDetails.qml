@@ -85,6 +85,28 @@ Popup {
         sectionsShown: detailsRoot.metadataExpanded
         onExpandRequested: detailsRoot.metadataExpanded = true
     }
+    // ── Edit mode ────────────────────────────────────────────────────────────
+    // ALT + click anywhere on the page brings up the "change image" buttons on
+    // the hero and the logo (ArtSwapButton.qml). Not once the page has scrolled
+    // the hero away into the sticky header, and scrolling that far leaves it.
+    property bool artEditing: false
+    readonly property bool canEditArt:
+        detailsRoot.isOwned && !!detailsRoot.api && !!detailsRoot.gameData
+        && !!detailsRoot.gameData.installDir
+    function enterArtEditing() {
+        if (detailsRoot.canEditArt && !detailsRoot.titleDocked && !detailsRoot.editingAny)
+            detailsRoot.artEditing = true
+    }
+    onTitleDockedChanged: if (detailsRoot.titleDocked) detailsRoot.artEditing = false
+
+    // Esc leaves edit mode; closePolicy leaves Escape alone until it has.
+    Shortcut {
+        sequence: "Esc"
+        enabled: detailsRoot.visible && detailsRoot.artEditing
+                 && !pageMedia.anyOpen && !detailsRoot.editingAny
+        onActivated: detailsRoot.artEditing = false
+    }
+
     // The action row only shows its selection while the pad is on it.
     readonly property bool actionsFocused: pageFocus.zone === "actions"
 
@@ -162,6 +184,14 @@ Popup {
     // own figure (idleDeducted false), which nothing here can change.
     property bool editingPlaytime: false
     readonly property bool editingAny: detailsRoot.editingTitle || detailsRoot.editingPlaytime
+    // A hidden input would stay the page's focus item, and Escape would never
+    // reach the page again.
+    onEditingAnyChanged: {
+        if (detailsRoot.editingAny) return
+        titleEdit.focus = false
+        hoursEdit.focus = false
+        minutesEdit.focus = false
+    }
     readonly property bool canEditPlaytime:
         detailsRoot.canRename && !!detailsRoot.gameData.idleDeducted
     // Set when an edit clamped up to the time Vortex recorded; cleared by a timer.
@@ -768,6 +798,7 @@ Popup {
     // Folded here rather than on open, so the page never animates shut
     // under its own entrance.
     onClosed: {
+        detailsRoot.artEditing = false
         pageMedia.closeAll()
         detailsRoot.metadataExpanded = false
     }
@@ -779,6 +810,7 @@ Popup {
     }
 
     function gameChosen() {
+        detailsRoot.artEditing = false;
         detailsRoot.cancelUninstall();
         detailsRoot.cancelRename();
         detailsRoot.exeOverride = "";
@@ -822,7 +854,7 @@ Popup {
     // A lightbox open, Escape belongs to it (the Shortcut above).
     closePolicy: detailsRoot.editingAny
                  ? Popup.NoAutoClose
-                 : pageMedia.anyOpen
+                 : pageMedia.anyOpen || detailsRoot.artEditing
                    ? Popup.CloseOnPressOutside
                    : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -3968,6 +4000,30 @@ Popup {
             }
         }
 
+        // ── Change the logo ─────────────────────────────────────────────────
+        // On the top right corner of the logo as painted, and scrolling with
+        // it. Outside the hero, whose art its glass captures.
+        Loader {
+            id: logoSwap
+            parent: body.contentItem
+            readonly property rect logo: heroBanner.logoRect
+            readonly property bool onLogo: logoSwap.logo.width > 0
+            width: 44; height: 44
+            x: Math.round(logoSwap.logo.x + logoSwap.logo.width
+                          - (logoSwap.onLogo ? logoSwap.width - 6 : logoSwap.width / 2))
+            y: Math.round(Math.max(8, logoSwap.logo.y
+                                      - (logoSwap.onLogo ? logoSwap.height - 8 : logoSwap.height / 2)))
+            active: detailsRoot.artEditing
+            sourceComponent: ArtSwapButton {
+                api: detailsRoot.api
+                installDir: detailsRoot.gameData ? (detailsRoot.gameData.installDir || "") : ""
+                slot: "logo"
+                backdrop: heroBanner
+                backdropAt: Qt.point(logoSwap.x, logoSwap.y)
+                mouseInControl: detailsRoot.mouseInControl
+            }
+        }
+
         // ── Sticky title ────────────────────────────────────────────────────
         // Slides in once the page's own title has scrolled away, and stays
         // pinned until it scrolls back. Under CLOSE.
@@ -4039,6 +4095,33 @@ Popup {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: detailsRoot.close()
             }
+        }
+
+        // CHANGE HERO — beside CLOSE, and like it stays put while the page
+        // scrolls under it.
+        Loader {
+            id: heroSwap
+            anchors { top: closeButton.top; right: closeButton.left; rightMargin: 10 }
+            width: closeButton.width; height: closeButton.height
+            active: detailsRoot.artEditing
+            sourceComponent: ArtSwapButton {
+                api: detailsRoot.api
+                installDir: detailsRoot.gameData ? (detailsRoot.gameData.installDir || "") : ""
+                slot: "hero"
+                backdrop: heroBanner
+                backdropAt: Qt.point(heroSwap.x, heroSwap.y + body.contentY)
+                mouseInControl: detailsRoot.mouseInControl
+            }
+        }
+
+        // Takes every ALT + click on the page ahead of whatever is under it,
+        // so none reaches PLAY or CLOSE. A press without ALT is turned down
+        // and lands where it always did.
+        MouseArea {
+            anchors.fill: parent
+            enabled: detailsRoot.canEditArt
+            onPressed: (mouse) => { mouse.accepted = (mouse.modifiers & Qt.AltModifier) !== 0 }
+            onClicked: detailsRoot.enterArtEditing()
         }
 
         // ── Lightboxes ──────────────────────────────────────────────────────

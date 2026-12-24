@@ -174,6 +174,9 @@ begin
   DeleteFile(AppDir + '\game_metadata.txt');
   DeleteFile(AppDir + '\finished_games.json');
   DeleteFile(AppDir + '\playtime_edits.txt');
+  DeleteFile(AppDir + '\library_added.json');
+  DeleteFile(AppDir + '\install_sizes.json');
+  DeleteFile(AppDir + '\owned_igdb_ids.json');
   DeleteFile(AppDir + '\details_cache.json');
   DeleteFile(AppDir + '\vortex.log');
 

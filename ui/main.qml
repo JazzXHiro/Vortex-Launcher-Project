@@ -10,7 +10,6 @@ Window {
     id: root
     width: 1920; height: 1080; visible: true; title: "Vortex Launcher"; color: Theme.bgWindow
 
-    property string activeFilter: "All"
     // Played tab: only the games marked finished on their details page.
     property bool playedFinishedOnly: false
     property string activeTab: "Library"
@@ -130,29 +129,85 @@ Window {
     // `(focusedMood + step) % 4` would land on ids that are not where the user
     // sees them. Adding a mood means adding it here and nowhere else.
     readonly property var moodOrder: [3, 0, 1, 2]
-    readonly property var filters: ["All", "Steam", "Epic", "Switch", "3DS", "DS", "N64", "NES", "SNES", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar", "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "CD-i", "Game Boy", "GBA", "GameCube", "Wii", "Wii U", "Xbox", "Xbox 360", "PS1", "PS2", "PS3", "PS4", "PSP", "PS Vita", "Local"]
-    // NOT INSTALLED adds owned Steam and Epic games, so it belongs only on the
-    // filters those can show on.
-    readonly property bool filterHasStores: root.activeFilter !== "Local" && root.activeFilter !== "Switch"
-                                            && root.activeFilter !== "3DS" && root.activeFilter !== "DS"
-                                            && root.activeFilter !== "PS1" && root.activeFilter !== "PS2"
-                                            && root.activeFilter !== "N64" && root.activeFilter !== "NES"
-                                            && root.activeFilter !== "SNES" && root.activeFilter !== "GameCube"
-                                            && root.activeFilter !== "Atari 2600"
-                                            && root.activeFilter !== "Atari 5200"
-                                            && root.activeFilter !== "Atari 7800"
-                                            && root.activeFilter !== "Atari Jaguar"
-                                            && root.activeFilter !== "Genesis"
-                                            && root.activeFilter !== "Sega 32X" && root.activeFilter !== "Sega CD"
-                                            && root.activeFilter !== "Saturn"
-                                            && root.activeFilter !== "Dreamcast"
-                                            && root.activeFilter !== "CD-i"
-                                            && root.activeFilter !== "Game Boy" && root.activeFilter !== "GBA"
-                                            && root.activeFilter !== "Wii" && root.activeFilter !== "Wii U"
-                                            && root.activeFilter !== "Xbox" && root.activeFilter !== "Xbox 360"
-                                            && root.activeFilter !== "PS3" && root.activeFilter !== "PS4"
-                                            && root.activeFilter !== "PSP"
-                                            && root.activeFilter !== "PS Vita"
+
+    // ── The Library's rows ───────────────────────────────────────────────────
+    //
+    // Sorted and filtered by the bridge, for the filter panel's settings; the
+    // search box narrows them further in the grid's model. Asked for by hand
+    // rather than bound, so that a change that moves nothing -- most of what a
+    // scan writes -- leaves the grid alone.
+    property var libraryRows: []
+    property string libraryKey: ""
+
+    property bool filterPanelOpen: false
+    LibraryFilter {
+        id: libraryFilter
+        api: root.api
+        withOwned: root.notInstalledInGrid
+        onSpecChanged: root.queueLibraryRows()
+        onSlidingChanged: libraryFilter.sliding ? yearsLanding.stop() : yearsLanding.start()
+    }
+    // A new grid holds everything up for a moment, which on the year slider
+    // shows as a stutter: it waits until the knobs are let go and have landed.
+    Timer {
+        id: yearsLanding
+        interval: 200
+        onTriggered: {
+            if (root.libraryOrderNow() !== root.libraryKey)
+                root.queueLibraryRows()
+        }
+    }
+
+    // Several of these often change in one go: one new list for all of them.
+    function queueLibraryRows() { Qt.callLater(root.loadLibraryRows) }
+    onNotInstalledInGridChanged: root.queueLibraryRows()
+
+    function libraryOrderNow() {
+        return root.api.libraryOrderKey(libraryFilter.spec, root.notInstalledInGrid)
+    }
+    function loadLibraryRows() {
+        if (!root.api)
+            return
+        if (libraryFilter.sliding || yearsLanding.running) {
+            root.libraryKey = ""        // not what the grid should hold
+            return
+        }
+        root.libraryKey = root.libraryOrderNow()
+        root.libraryRows = root.api.libraryRows(libraryFilter.spec, root.notInstalledInGrid)
+    }
+
+    Connections {
+        target: root.api
+        function onGameListChanged()        { Qt.callLater(libraryFilter.refresh); root.queueLibraryRows() }
+        function onOwnedSteamGamesChanged() { Qt.callLater(libraryFilter.refresh); root.queueLibraryRows() }
+        function onOwnedEpicGamesChanged()  { Qt.callLater(libraryFilter.refresh); root.queueLibraryRows() }
+        function onLibraryDataChanged()     { if (!libraryCatchUp.running) libraryCatchUp.start() }
+    }
+    // Rows that changed where they lie: a size measured, a rating fetched, a
+    // game hearted. Only a different order or selection rebuilds the grid, and
+    // the scroll position stays. A scan changes rows all the time, so less often
+    // then, and not while a card's menu is hanging off it or a year is dragged.
+    Timer {
+        id: libraryCatchUp
+        interval: root.api && root.api.scanActive ? 2000 : 1
+        onTriggered: {
+            if (tileMenu.visible || libraryFilter.sliding || yearsLanding.running) {
+                libraryCatchUp.interval = 500
+                libraryCatchUp.restart()
+                return
+            }
+            libraryCatchUp.interval = Qt.binding(() => root.api && root.api.scanActive ? 2000 : 1)
+            libraryFilter.refresh()
+            if (root.libraryOrderNow() === root.libraryKey)
+                return
+            // A details page has its own pin on, and lets go of it itself.
+            if (root.activeTab === "Library" && gameGrid.restoreY < 0) {
+                gameGrid.restoreY = gameGrid.contentY
+                releaseScrollPin.restart()
+            }
+            root.loadLibraryRows()
+        }
+    }
 
     // The NOT INSTALLED cards fade rather than snap. The grid reads
     // notInstalledInGrid rather than the toggle itself, so the stamp is set
@@ -180,6 +235,12 @@ Window {
                 root.notInstalledStamp = Date.now()
                 root.notInstalledLeaving = false
                 root.notInstalledInGrid = true
+            } else if (libraryFilter.unticking) {
+                // The panel is swapping one selection for another: nothing to
+                // fade out of the grid, which is about to hold other games.
+                notInstalledLeaveTimer.stop()
+                root.notInstalledLeaving = false
+                root.notInstalledInGrid = false
             } else {
                 root.notInstalledLeaving = true
                 notInstalledLeaveTimer.restart()
@@ -218,6 +279,12 @@ Window {
     // the pointer. Set and cleared by the card itself; a card destroyed while
     // hovered (scrolled out, filtered away) drops back to null on its own.
     property Item hoveredCard: null
+
+    // The card in edit mode, by its install folder; "" is none. ALT + click on
+    // an installed game's card enters it, and the card then carries the "change
+    // image" button (ArtSwapButton.qml). Kept by folder rather than by card,
+    // so a scan rebuilding the grid does not end it.
+    property string editedDir: ""
 
     // The settings panel walks its own controls (SettingsWindow.qml's pad*
     // functions), so while it is up the pad's input goes there and nowhere
@@ -642,19 +709,12 @@ Window {
                 detailPopup.close()
             return
         }
+        if (root.filterPanelOpen) {
+            root.filterPanelOpen = false
+            return
+        }
         if (root.activeTab !== "Library")
             root.activeTab = "Library"
-    }
-
-    // LB / RB — step through ALL / STEAM / EPIC / OTHERS.
-    function cycleFilter(step) {
-        root.padActive = true
-        if (root.activeTab !== "Library" || root.padBlocked
-                || detailPopup.visible || moodOverlay.visible
-                || browseDetails.visible || tileMenu.visible || installPicker.visibleNow)
-            return
-        const i = root.filters.indexOf(root.activeFilter)
-        root.activeFilter = root.filters[(i + step + root.filters.length) % root.filters.length]
     }
 
     // Select button — step through the tabs. This used to be a two-way toggle
@@ -717,16 +777,15 @@ Window {
             detailPopup.openFolder()
     }
 
-    // LB + X — the Library's NOT INSTALLED switch. Not on OTHERS, which
-    // hides the switch: nothing it adds is an OTHERS game.
+    // LB + X — the Library's NOT INSTALLED switch.
     function controllerToggleNotInstalled() {
         root.padActive = true
         if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
             || detailPopup.visible || browseDetails.visible || tileMenu.visible)
             return
-        if (root.activeTab !== "Library" || !root.filterHasStores || !root.api)
+        if (root.activeTab !== "Library" || !root.api)
             return
-        root.api.setShowUninstalled(!root.api.showUninstalled)
+        libraryFilter.setNotInstalledShown(!libraryFilter.showsNotInstalled)
     }
 
     // Start — the settings panel, or shut it again.
@@ -759,8 +818,9 @@ Window {
             detailPopup.scrollStep(direction)
     }
 
-    onActiveFilterChanged: gameGrid.currentIndex = root.padActive ? 0 : -1
     onActiveTabChanged: {
+        root.filterPanelOpen = false
+        root.editedDir = ""
         root.ensurePage(root.activeTab)
         root.popStamp = Date.now()
         root.searchText = ""
@@ -779,8 +839,6 @@ Window {
         function onNavigate(direction)      { root.controllerNavigate(direction) }
         function onAccept()                 { root.controllerAccept() }
         function onCancel()                 { root.controllerBack() }
-        function onFilterPrevious()         { root.cycleFilter(-1) }
-        function onFilterNext()             { root.cycleFilter(1) }
         function onTabPrevious()            { root.cycleTab(-1) }
         function onTabNext()                { root.cycleTab(1) }
         function onShowHints()              { root.revealHints() }
@@ -1338,7 +1396,7 @@ Window {
 
     // ── Controller hints ────────────────────────────────────────────────────
     // What the pad's buttons do on whatever is in front right now, for the
-    // strip along the bottom. The top bar's own buttons (LT/RT, LB/RB, LB+X,
+    // strip along the bottom. The top bar's own buttons (LT/RT, LB+X,
     // Y, Start) wear their hints beside them instead, so they are not here.
     function padHint(buttons, label) { return { buttons: buttons, label: label } }
 
@@ -1410,6 +1468,8 @@ Window {
                         || (root.activeTab === "Browse" && !!root.browseView && root.browseView.searchEditing)
         if (editing)
             items.push(h(["B"], "LEAVE SEARCH"))
+        else if (root.filterPanelOpen)
+            items.push(h(["B"], "CLOSE FILTERS"))
         else if (root.activeTab !== "Library")
             items.push(h(["B"], "LIBRARY"))
         return items
@@ -1570,12 +1630,56 @@ Window {
                     Layout.fillWidth: true
                 }
 
+                // Opens and closes the filter panel (FilterPanel.qml).
+                Rectangle {
+                    id: filterPanelButton
+                    readonly property bool hovered: filterPanelArea.containsMouse && root.mouseInControl
+
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: root.activeTab === "Library"
+                    implicitWidth: 35; implicitHeight: 35; radius: 17
+                    color: filterPanelButton.hovered || root.filterPanelOpen ? Theme.bgEmphasis : Theme.bgRaised
+                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                    Image {
+                        // The funnel's own weight sits high in its square.
+                        anchors { centerIn: parent; verticalCenterOffset: 1 }
+                        width: 17; height: 17
+                        source: "assets/filter.png"
+                        sourceSize: Qt.size(68, 68)
+                        mipmap: true
+                    }
+                    // Something is ticked, so the grid is not showing it all.
+                    Rectangle {
+                        anchors { right: parent.right; top: parent.top; rightMargin: 1; topMargin: 1 }
+                        width: 9; height: 9; radius: 4.5
+                        color: Theme.steamAccent
+                        border.color: Theme.bgWindow
+                        border.width: 1
+                        visible: libraryFilter.active
+                    }
+
+                    MouseArea {
+                        id: filterPanelArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.filterPanelOpen = !root.filterPanelOpen
+                    }
+                }
+
                 // Search within the tab -- not on Recommendations, which is a ranked
                 // list rather than a collection to look things up in. Bound both
                 // ways through root.searchText so a tab switch clears the box.
                 SearchField {
                     id: librarySearch
                     Layout.alignment: Qt.AlignVCenter
+                    // Gives up some width in a narrow window, before the buttons
+                    // after it are pushed off the end.
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 190
+                    Layout.preferredWidth: librarySearch.implicitWidth
+                    Layout.maximumWidth: librarySearch.implicitWidth
                     visible: root.searchable
                     padButton: "Y"
                     padShown: root.padConnected
@@ -1653,7 +1757,7 @@ Window {
                 }
 
                 // Sits after the search field rather than beside the tabs.
-                // Only one of these three is ever visible at once — filters on
+                // Only one of these three is ever visible at once — NOT INSTALLED on
                 // Library, reset on Favorites, refresh on Recommendations — so
                 // they share the same slot on the right.
                 Row {
@@ -1661,198 +1765,15 @@ Window {
                     Layout.alignment: Qt.AlignVCenter
                     visible: root.activeTab === "Library"
 
-                    // ALL / STEAM / OTHERS as a dropdown: the pill names the
-                    // current filter, the menu below it picks another.
-                    Rectangle {
-                        id: filterButton
-
-                        // The "Local" filter keeps its id (it matches game.source)
-                        // but reads as "Others" on screen.
-                        function labelFor(f) { return (f === "Local" ? "Others" : f).toUpperCase() }
-
-                        readonly property bool hovered:
-                            filterArea.containsMouse && root.mouseInControl
-                        readonly property bool lit: filterButton.hovered || filterMenu.shown
-
-                        width: filterButtonRow.implicitWidth + 40
-                        height: 35; radius: 17
-                        color: filterButton.lit ? Theme.bgEmphasis : Theme.bgRaised
-                        border.color: filterButton.lit ? Theme.borderStrong : Theme.borderControl
-
-                        Behavior on color { ColorAnimation { duration: 150 } }
-
-                        Row {
-                            id: filterButtonRow
-                            anchors.centerIn: parent
-                            spacing: 10
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: filterButton.labelFor(root.activeFilter)
-                                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                color: Theme.textBody
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: String.fromCharCode(0xE70D)   // chevron down
-                                font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                                             ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-                                font.pixelSize: 9
-                                color: filterButton.lit ? Theme.textPrimary : Theme.textMuted
-                                rotation: filterMenu.shown ? 180 : 0
-                                Behavior on color { ColorAnimation { duration: 150 } }
-                                Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                            }
-                        }
-
-                        MouseArea {
-                            id: filterArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: filterMenu.open()
-                        }
-
-                        // Under the pill, in the gap above the grid, so the
-                        // bar's layout does not move when the pad takes over.
-                        PadHint {
-                            visible: root.padHintsShown
-                            anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
-                            buttons: ["LB", "RB"]
-                            joiner: "/"
-                            size: 18
-                        }
-
-                        Popup {
-                            id: filterMenu
-                            // True from the moment it starts opening until it starts
-                            // closing, so the chevron turns with the menu, not after.
-                            property bool shown: false
-                            // Where the menu's top edge is, down from the window's.
-                            property real topInWindow: 0
-                            // Where the window's visible part ends. It may reach behind
-                            // the taskbar, as it does at its first size on a 1080p screen.
-                            property real windowEnd: root.height
-                            onAboutToShow: {
-                                filterMenu.shown = true
-                                // Not filterMenu.y: that is where Qt has moved the menu to
-                                // so that it fits, not where it is meant to be.
-                                filterMenu.topInWindow = filterButton.mapToItem(null, 0, filterButton.height + 6).y
-                                filterMenu.windowEnd = !root.api ? root.height
-                                    : Math.min(root.height, root.api.usableScreenBottom(root.x, root.y) - root.y)
-                                const row = root.filters.indexOf(root.activeFilter) * 36
-                                filterFlick.contentY = Math.max(0, Math.min(row - filterFlick.implicitHeight / 2,
-                                                                            filterColumn.height - filterFlick.implicitHeight))
-                            }
-                            onAboutToHide: filterMenu.shown = false
-
-                            x: 0
-                            y: filterButton.height + 6
-                            width: Math.max(filterButton.width, 160)
-                            padding: 6
-                            transformOrigin: Popup.TopLeft
-
-                            // Modal so the click that closes it is consumed -- a press
-                            // on the pill then shuts the menu instead of reopening it.
-                            modal: true
-                            dim: false
-                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-                            enter: Transition {
-                                ParallelAnimation {
-                                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160; easing.type: Easing.OutCubic }
-                                    NumberAnimation { property: "scale"; from: 0.94; to: 1; duration: 160; easing.type: Easing.OutCubic }
-                                }
-                            }
-                            exit: Transition {
-                                ParallelAnimation {
-                                    NumberAnimation { property: "opacity"; to: 0; duration: 110; easing.type: Easing.InCubic }
-                                    NumberAnimation { property: "scale"; to: 0.97; duration: 110; easing.type: Easing.InCubic }
-                                }
-                            }
-
-                            background: Rectangle {
-                                color: Theme.bgSurface
-                                radius: 10
-                                border.color: Theme.borderControl
-                                border.width: 1
-                            }
-
-                            // Every console has its own line, more than a window is
-                            // tall: the menu ends above its bottom edge and scrolls,
-                            // opening with the current filter in view.
-                            contentItem: Flickable {
-                                id: filterFlick
-                                clip: true
-                                implicitHeight: Math.min(filterColumn.height,
-                                                         Math.max(180, filterMenu.windowEnd - filterMenu.topInWindow
-                                                                       - 2 * filterMenu.padding - 12))
-                                contentHeight: filterColumn.height
-                                boundsBehavior: Flickable.StopAtBounds
-                                ScrollBar.vertical: VortexScrollBar { }
-                                WheelScroller { view: filterFlick; step: 144 }
-
-                                Column {
-                                    id: filterColumn
-                                    width: filterFlick.width
-                                    Repeater {
-                                        model: root.filters
-                                        delegate: Rectangle {
-                                            id: filterRow
-                                            required property string modelData
-                                            readonly property bool active: root.activeFilter === filterRow.modelData
-
-                                            width: filterMenu.availableWidth
-                                            height: 36
-                                            radius: 6
-                                            color: filterRowArea.containsMouse ? Theme.bgActive : "transparent"
-                                            Behavior on color { ColorAnimation { duration: 120 } }
-
-                                            Text {
-                                                anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                                                text: filterButton.labelFor(filterRow.modelData)
-                                                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                                color: filterRow.active ? Theme.accent
-                                                     : (filterRowArea.containsMouse ? Theme.textPrimary : Theme.textMuted)
-                                            }
-                                            Text {
-                                                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                                visible: filterRow.active
-                                                text: String.fromCharCode(0xE73E)   // checkmark
-                                                font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                                                             ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-                                                font.pixelSize: 12
-                                                color: Theme.accent
-                                            }
-
-                                            MouseArea {
-                                                id: filterRowArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    root.activeFilter = filterRow.modelData
-                                                    filterMenu.close()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Adds the Steam games you own but have not installed,
-                    // after the installed ones. Not a filter -- it combines with
-                    // ALL and STEAM -- so it reads as a switch rather than a
-                    // fourth choice. Nothing it adds is an OTHERS game.
+                    // after the installed ones. Not a filter, so it reads as a
+                    // switch.
                     Rectangle {
                         id: notInstalledToggle
-                        readonly property bool on: !!root.api && root.api.showUninstalled
+                        readonly property bool on: libraryFilter.showsNotInstalled
                         readonly property bool hovered:
                             notInstalledArea.containsMouse && root.mouseInControl
 
-                        visible: root.filterHasStores
                         width: notInstalledRow.implicitWidth + 40
                         height: 35; radius: 17
                         // On: a solid Steam-blue pill with dark Steam text and
@@ -1884,7 +1805,7 @@ Window {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.api.setShowUninstalled(!notInstalledToggle.on)
+                            onClicked: libraryFilter.setNotInstalledShown(!notInstalledToggle.on)
                         }
 
                         PadHint {
@@ -1908,7 +1829,7 @@ Window {
                         readonly property real fullWidth: ownedRefreshLabel.implicitWidth + 40
                         readonly property real circleWidth: 35
 
-                        visible: !!root.api && root.filterHasStores && notInstalledToggle.on
+                        visible: !!root.api && notInstalledToggle.on
                                  && (root.api.steamSignedIn || root.api.epicSignedIn)
                         width: ownedRefreshButton.busy ? ownedRefreshButton.circleWidth
                                                        : ownedRefreshButton.fullWidth
@@ -2289,6 +2210,33 @@ Window {
                     ScrollBar.vertical: VortexScrollBar { }
                     WheelScroller { view: gameGrid }
 
+                    // The card whose clickable part is under a point of the
+                    // view, null when there is none.
+                    function cardAt(x, y) {
+                        const at = gameGrid.itemAtIndex(
+                            gameGrid.indexAt(x + gameGrid.contentX, y + gameGrid.contentY))
+                        return at && at.takesClick(gameGrid.mapToItem(at, x, y)) ? at : null
+                    }
+
+                    // Takes an ALT + click on an installed game's card ahead of
+                    // the card, PLAY and everything else on it, for edit mode.
+                    // Any other press is turned down and lands where it
+                    // always did. One for the grid rather than one per card.
+                    MouseArea {
+                        parent: gameGrid
+                        anchors.fill: parent
+                        z: 10
+                        property string pressedDir: ""
+                        onPressed: (mouse) => {
+                            const card = (mouse.modifiers & Qt.AltModifier)
+                                         ? gameGrid.cardAt(mouse.x, mouse.y) : null
+                            mouse.accepted = !!card && card.artEditable
+                            if (mouse.accepted)
+                                pressedDir = card.modelData.installDir
+                        }
+                        onClicked: root.editedDir = pressedDir
+                    }
+
                     // No current item until the pad asks for one. A model reload
                     // (first scan, filter change) puts it back to -1 for the mouse,
                     // and back onto the first card once the pad is in use.
@@ -2301,13 +2249,12 @@ Window {
                         id: libraryNotes
                         width: gameGrid.width
                         readonly property bool showing:
-                            !!root.api && root.api.showUninstalled && root.activeTab === "Library"
-                            && root.filterHasStores
+                            libraryFilter.showsNotInstalled && root.activeTab === "Library"
 
                     Item {
                         id: steamNote
                         readonly property string status:
-                            (libraryNotes.showing && root.activeFilter !== "Epic")
+                            libraryNotes.showing
                                 ? (root.api.steamOwnedStatus || "") : ""
                         width: gameGrid.width
                         height: status !== "" ? 64 : 0
@@ -2367,7 +2314,7 @@ Window {
                     Item {
                         id: epicNote
                         readonly property string status:
-                            (libraryNotes.showing && root.activeFilter !== "Steam")
+                            libraryNotes.showing
                                 ? (root.api.epicOwnedStatus || "") : ""
                         width: gameGrid.width
                         height: status !== "" ? 64 : 0
@@ -2433,7 +2380,6 @@ Window {
                         id: epicImportNote
                         readonly property int count:
                             (root.api && root.activeTab === "Library"
-                             && (root.activeFilter === "Epic" || root.activeFilter === "All")
                              && root.api.epicSignedIn)
                                 ? (root.api.epicImportable || []).length : 0
                         width: gameGrid.width
@@ -2489,11 +2435,31 @@ Window {
                     }
                     }
 
+                    // In the middle of what the filter panel leaves uncovered.
+                    readonly property real freeOffset:
+                        filterPanelLoader.item && root.filterPanelOpen
+                        ? (Math.max(300, filterPanelLoader.x - 40) - gameGrid.width) / 2 : 0
+
                     Text {
                         anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: gameGrid.freeOffset
+                        visible: gameGrid.count === 0 && root.activeTab === "Library"
+                                 && root.searchText.trim() === "" && libraryFilter.active
+                                 && !!root.api && root.api.gameList.length > 0
+                        text: "NO GAMES MATCH\nTHESE FILTERS"
+                        horizontalAlignment: Text.AlignHCenter
+                        color: Theme.textGhost
+                        font.pixelSize: 16
+                        font.bold: true
+                        font.letterSpacing: 2
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: gameGrid.freeOffset
                         visible: gameGrid.count === 0 && root.searchText.trim() !== ""
                         text: "NO MATCHES FOR \u201C" + root.searchText.trim() + "\u201D"
-                        width: gameGrid.width - 80
+                        width: gameGrid.width + 2 * gameGrid.freeOffset - 80
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideMiddle
                         color: Theme.textGhost
@@ -2579,21 +2545,8 @@ Window {
                             if (root.playedFinishedOnly)
                                 list = list.filter(function(game) { return game.finished === true; });
                         }
-                        else if (!root.api.gameList)
-                            list = [];
-                        else {
-                            // NOT INSTALLED appends the owned Steam games that are
-                            // not on the disk. Never on OTHERS: all of them are
-                            // Steam games.
-                            const all = (root.notInstalledInGrid && root.filterHasStores)
-                                ? root.api.gameList.concat(root.api.ownedSteamGames || [],
-                                                           root.api.ownedEpicGames || [])
-                                : root.api.gameList;
-                            list = root.activeFilter === "All" ? all
-                                : all.filter(function(game) {
-                                    return game.source === root.activeFilter;
-                                });
-                        }
+                        else
+                            list = root.libraryRows;
 
                         if (root.searchText.trim() === "")
                             return list;
@@ -2626,8 +2579,17 @@ Window {
                             (cardArea.containsMouse || overflowArea.containsMouse
                              || playArea.containsMouse || installArea.containsMouse
                              || cancelArea.containsMouse || pauseArea.containsMouse
-                             || heartArea.containsMouse)
+                             || heartArea.containsMouse
+                             || (coverSwap.item !== null && coverSwap.item.containsMouse))
                             && root.mouseInControl
+
+                        // Edit mode, for an installed game's card only.
+                        readonly property bool artEditable:
+                            gameDelegate.launchable && !!gameDelegate.modelData.installDir
+                        readonly property bool artEditing:
+                            gameDelegate.artEditable && !gameDelegate.pooled
+                            && root.editedDir === gameDelegate.modelData.installDir
+                        function takesClick(p) { return cardArea.contains(cardArea.mapFromItem(gameDelegate, p)) }
                         readonly property bool highlighted:
                             gameDelegate.mouseOver
                             || (gameDelegate.GridView.isCurrentItem && root.padInControl)
@@ -3760,6 +3722,26 @@ Window {
                                     }
                                 }
 
+                                // ── Change image (edit mode only) ─────────
+                                Loader {
+                                    id: coverSwap
+                                    anchors { right: parent.right; top: parent.top
+                                              rightMargin: 8; topMargin: 8 }
+                                    width: 36; height: 36
+                                    active: gameDelegate.artEditing
+                                    sourceComponent: ArtSwapButton {
+                                        api: root.api
+                                        installDir: gameDelegate.modelData.installDir || ""
+                                        slot: "grid"
+                                        radius: 8
+                                        backdrop: gameCover
+                                        // gameCover fills the capsule.
+                                        backdropAt: Qt.point(coverSwap.x, coverSwap.y)
+                                        mouseInControl: root.mouseInControl
+                                        noteWidth: capsuleContainer.width - 16
+                                    }
+                                }
+
                                 // Held while the card's menu is open: the button
                                 // now rides the scale, and the menu is placed over
                                 // it once, at the size it had when it opened.
@@ -4370,6 +4352,7 @@ Window {
                                 // Keep the pad's place in sync when both are in use.
                                 if (root.padActive)
                                     gameGrid.currentIndex = gameDelegate.index
+                                root.editedDir = ""
                                 launcherStage.aimAt(gameDelegate)
                                 // Favorites and Played share this grid with the
                                 // library but open the Browse-style page.
@@ -5357,6 +5340,103 @@ Window {
                                 anchor, item.name || "", item.igdbId || 0)
                         }
                     }
+                }
+            }
+        }
+
+        // ── Filter panel ────────────────────────────────────────────────────────
+        //
+        // Over the right of the grid, from the grid's top edge down. Built the
+        // first time it opens and kept: what is folded or scrolled in it stays.
+        //
+        // A press anywhere else sends it back. Beside it that is all the press
+        // does, so putting the panel away never opens the card under the pointer.
+        // The wheel still reaches the grid.
+        MouseArea {
+            anchors { fill: parent; topMargin: filterPanelLoader.y }
+            // Kept until the button is up, so the rest of the click stays here.
+            enabled: root.filterPanelOpen || pressed
+            acceptedButtons: Qt.AllButtons
+            onPressed: root.filterPanelOpen = false
+        }
+        // The bar above keeps working: this only watches, and the press goes on
+        // to what was pressed. Not for the funnel, whose own click closes the
+        // panel -- closed already, it would open again.
+        Item {
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: filterPanelLoader.y
+            enabled: root.filterPanelOpen
+            PointHandler {
+                acceptedButtons: Qt.AllButtons
+                onActiveChanged: {
+                    if (active && !filterPanelButton.contains(
+                            filterPanelButton.mapFromItem(null, point.scenePressPosition)))
+                        root.filterPanelOpen = false
+                }
+            }
+        }
+        Loader {
+            id: filterPanelLoader
+            // The window can reach behind the taskbar.
+            readonly property real visibleEnd: !root.api ? root.height
+                : Math.min(root.height, root.api.usableScreenBottom(root.x, root.y) - root.y)
+
+            width: Math.min(812, launcherStage.width - 80)
+            x: launcherStage.width - 40 - width
+            y: 105
+            height: Math.max(200, visibleEnd - y - 14)
+            active: false
+
+            Connections {
+                target: root
+                function onFilterPanelOpenChanged() {
+                    if (root.filterPanelOpen)
+                        filterPanelLoader.active = true
+                }
+            }
+            sourceComponent: FilterPanel {
+                filter: libraryFilter
+                open: root.filterPanelOpen
+                reducedMotion: root.api ? root.api.reduceMotion : false
+                windowEnd: filterPanelLoader.visibleEnd
+                slideDistance: launcherStage.width - filterPanelLoader.x
+                backdropItem: pageContent
+                backdropAt: Qt.point(filterPanelLoader.x - pageContent.x,
+                                     filterPanelLoader.y - pageContent.y)
+            }
+        }
+        Shortcut {
+            sequence: "Escape"
+            enabled: root.filterPanelOpen && !librarySearch.editing
+                     && !(filterPanelLoader.item && filterPanelLoader.item.editing)
+                     && !detailPopup.visible && !browseDetails.visible && !settingsWindow.visible
+                     && !tileMenu.visible && !moodOverlay.visible && !installPicker.visibleNow
+            onActivated: root.filterPanelOpen = false
+        }
+
+        // ── Leaving a card's edit mode ──────────────────────────────────────────
+        //
+        // By Esc, or by a press anywhere off that card. This only watches, and
+        // the press goes on to what was pressed.
+        Shortcut {
+            sequence: "Escape"
+            enabled: root.editedDir !== "" && !root.filterPanelOpen && !librarySearch.editing
+                     && !detailPopup.visible && !browseDetails.visible && !settingsWindow.visible
+                     && !tileMenu.visible && !moodOverlay.visible && !installPicker.visibleNow
+            onActivated: root.editedDir = ""
+        }
+        Item {
+            anchors.fill: parent
+            enabled: root.editedDir !== ""
+            PointHandler {
+                acceptedButtons: Qt.AllButtons
+                onActiveChanged: {
+                    if (!active)
+                        return
+                    const p = gameGrid.mapFromItem(null, point.scenePressPosition)
+                    const card = gameGrid.contains(p) ? gameGrid.cardAt(p.x, p.y) : null
+                    if (!card || !card.artEditing)
+                        root.editedDir = ""
                 }
             }
         }

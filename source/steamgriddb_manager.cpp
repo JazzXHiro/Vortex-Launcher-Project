@@ -103,12 +103,19 @@ string https_get(const wstring &host, const wstring &path,
     throw std::runtime_error("HTTP Error " + std::to_string(statusCode));
   }
 
+  // A connection lost halfway is a failure, not a short answer: half an image
+  // must not be kept as a whole one.
   string result;
-  DWORD available = 0;
-  while (WinHttpQueryDataAvailable(request.h, &available) && available > 0) {
+  for (;;) {
+    DWORD available = 0;
+    if (!WinHttpQueryDataAvailable(request.h, &available))
+      throw std::runtime_error("WinHttpQueryDataAvailable failed");
+    if (available == 0)
+      break;
     string chunk(available, '\0');
     DWORD read = 0;
-    WinHttpReadData(request.h, &chunk[0], available, &read);
+    if (!WinHttpReadData(request.h, &chunk[0], available, &read))
+      throw std::runtime_error("WinHttpReadData failed");
     chunk.resize(read);
     result += chunk;
   }
@@ -656,6 +663,21 @@ static void clear_dir_files(const fs::path &dir) {
   }
 }
 
+// SteamGridDB's id for a Steam appid, "" when it does not know the appid (a
+// 404). Throws on any other failure.
+static string game_id_for_steam_app(int app_id, const wstring &headers) {
+  try {
+    const string resp = https_get(
+        L"www.steamgriddb.com",
+        widen_ascii("/api/v2/games/steam/" + std::to_string(app_id)), headers);
+    return extract_json_value(resp, "id", true);
+  } catch (const std::exception &e) {
+    if (http_status_from_error(e.what()) != 404)
+      throw;
+    return "";
+  }
+}
+
 void ensure_steamgriddb_images(const std::vector<std::string> &game_names,
                                const std::string &images_root,
                                const SgdbProgressFn &on_progress) {
@@ -772,16 +794,11 @@ void ensure_steamgriddb_images(const std::vector<SgdbArtRequest> &games,
     bool by_appid = false;
     if (app_id > 0) {
       try {
-        const string resp = https_get(
-            L"www.steamgriddb.com",
-            widen_ascii("/api/v2/games/steam/" + std::to_string(app_id)), headers);
-        id_str = extract_json_value(resp, "id", true);
+        id_str = game_id_for_steam_app(app_id, headers);
         by_appid = !id_str.empty();
       } catch (const std::exception &e) {
-        if (http_status_from_error(e.what()) != 404) {
-          fail_lookup(name, "appid lookup", e);
-          continue; // Transport failure, not an empty answer: retry next scan
-        }
+        fail_lookup(name, "appid lookup", e);
+        continue; // Transport failure, not an empty answer: retry next scan
       }
     }
 
@@ -1244,4 +1261,133 @@ SgdbArtUrls steamgriddb_grid_url_for_steam_app(int app_id) {
       break;
   }
   return urls;
+}
+
+// ---------- the full image lists (ui/art_swap.cpp) ----------------------
+
+// One API call. `body` is only filled when SteamGridDB itself answered: a 404
+// is an answer with nothing in it, while a 200 that is not its JSON (a hotel's
+// sign-in page) is not an answer at all.
+static SgdbAnswer sgdb_call(const string &path, string &body, string &detail) {
+  body.clear();
+  const string api_key = get_secret("STEAMGRIDDB_API_KEY");
+  if (api_key.empty() || api_key == "YOUR_API_KEY_HERE")
+    return SgdbAnswer::NoKey;
+  try {
+    body = https_get(L"www.steamgriddb.com", widen_ascii(path),
+                     L"Authorization: Bearer " + widen_ascii(api_key));
+  } catch (const std::exception &e) {
+    detail = e.what();
+    const int status = http_status_from_error(detail);
+    if (status == 404) {
+      s_last_auth_ok = true;
+      return SgdbAnswer::Ok;
+    }
+    if (status == 401 || status == 403) {
+      s_last_auth_ok = false;
+      return SgdbAnswer::Refused;
+    }
+    return SgdbAnswer::Failed;
+  }
+  if (body.find("\"success\":true") == string::npos) {
+    body.clear();
+    detail = "not a SteamGridDB answer";
+    return SgdbAnswer::Failed;
+  }
+  s_last_auth_ok = true;
+  return SgdbAnswer::Ok;
+}
+
+SgdbAnswer steamgriddb_find_game(const SgdbArtRequest &game, std::string &id,
+                                 std::string &detail) {
+  id.clear();
+  string body;
+  if (game.steam_app_id > 0) {
+    const SgdbAnswer answer = sgdb_call(
+        "/api/v2/games/steam/" + std::to_string(game.steam_app_id), body, detail);
+    if (answer != SgdbAnswer::Ok)
+      return answer;
+    id = extract_json_value(body, "id", true);
+    if (!id.empty())
+      return answer;
+  }
+  const SgdbAnswer answer =
+      sgdb_call("/api/v2/search/autocomplete/" + url_encode(game.name), body, detail);
+  if (answer == SgdbAnswer::Ok)
+    id = pick_search_result(body, game.name, game.tags);
+  return answer;
+}
+
+SgdbAnswer steamgriddb_list_images(const std::string &id, const std::string &slot,
+                                   int page, std::vector<std::string> &urls,
+                                   bool &more, std::string &detail) {
+  static constexpr int kPageSize = 50; // the API's maximum
+  urls.clear();
+  more = false;
+
+  // Stills in the formats the launcher can show: it ships no WebP reader.
+  // Logos come as PNG or WebP only, and asking for JPEG is an error there.
+  string path;
+  if (slot == "grid")
+    path = "/api/v2/grids/game/" + id + "?dimensions=600x900&mimes=image/png,image/jpeg";
+  else if (slot == "hero")
+    path = "/api/v2/heroes/game/" + id + "?mimes=image/png,image/jpeg";
+  else
+    path = "/api/v2/logos/game/" + id + "?mimes=image/png";
+  path += "&types=static&limit=" + std::to_string(kPageSize) +
+          "&page=" + std::to_string(page);
+
+  string body;
+  const SgdbAnswer answer = sgdb_call(path, body, detail);
+  if (answer != SgdbAnswer::Ok)
+    return answer;
+
+  // One "url" per image. A quote inside a string arrives escaped, so an
+  // uploader's note cannot fake the key.
+  const string key = "\"url\":";
+  for (size_t at = body.find(key); at != string::npos; at = body.find(key, at)) {
+    at += key.size();
+    while (at < body.size() && body[at] == ' ')
+      ++at;
+    if (at < body.size() && body[at] == '"') {
+      const string url = json_read_string(body, at);
+      if (!url.empty())
+        urls.push_back(url);
+    }
+  }
+  const string total = extract_json_value(body, "total", true);
+  more = !urls.empty() && !total.empty() && total.size() < 9 &&
+         std::stoi(total) > (page + 1) * kPageSize;
+  return answer;
+}
+
+SgdbDownload steamgriddb_download_image(const std::string &url, const std::string &slot,
+                                        const std::string &dest_path, std::string &detail) {
+  const size_t host_end = url.rfind("https://", 0) == 0 ? url.find('/', 8) : string::npos;
+  if (host_end == string::npos) {
+    detail = "not an https URL";
+    return SgdbDownload::Gone;
+  }
+  string data;
+  try {
+    data = https_get(widen_ascii(url.substr(8, host_end - 8)),
+                     widen_ascii(url.substr(host_end)), L"");
+  } catch (const std::exception &e) {
+    detail = e.what();
+    const int status = http_status_from_error(detail);
+    return status == 404 || status == 410 ? SgdbDownload::Gone : SgdbDownload::Failed;
+  }
+  const fs::path dest(dest_path);
+  {
+    std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    out.close();
+    if (!out) {
+      detail = "could not write " + dest_path;
+      return SgdbDownload::Failed;
+    }
+  }
+  if (slot == "logo")
+    shrink_image_file(dest, kLogoMaxEdge, nullptr, nullptr, nullptr, nullptr);
+  return SgdbDownload::Ok;
 }

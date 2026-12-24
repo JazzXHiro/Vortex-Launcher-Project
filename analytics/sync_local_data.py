@@ -250,8 +250,9 @@ ROM_LOOKUP_LABELS = (
     "PS Vita", "Atari 2600", "Atari 5200", "Atari 7800", "Atari Jaguar",
     "Genesis", "Sega 32X", "Sega CD", "Saturn", "Dreamcast", "Philips CD-i",
 )
+# "Epic" is what resolve_epic_game() there adds, for the same reason.
 _ROM_LOOKUP = re.compile(
-    r" \((?:" + "|".join(map(re.escape, ROM_LOOKUP_LABELS)) + r"|platform \d+)\)$")
+    r" \((?:" + "|".join(map(re.escape, ROM_LOOKUP_LABELS)) + r"|Epic|platform \d+)\)$")
 
 
 def parse_rom_names():
@@ -280,7 +281,7 @@ def parse_metadata():
                 continue
             igdb_id = parts[0]
             vals = parts[1].split("|")
-            # Developer|Rating|TimeToBeat|AllGenres|MainGenres[|Themes[|GameModes]]
+            # Developer|Rating|TimeToBeat|AllGenres|MainGenres[|Themes[|GameModes[|ReleaseYear[|RatingChecked]]]]
             # Themes are a later addition, so five-field lines written by older
             # builds stay valid and simply carry no themes.
             if len(vals) >= 5:
