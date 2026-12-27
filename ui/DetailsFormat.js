@@ -16,6 +16,14 @@ function scoreLine(score, count, noun) {
     return Math.round(score) + " / 100" + (count > 0 ? "  (" + compact(count) + " " + noun + ")" : "")
 }
 
+// The critic score of a browseDetails map: Metacritic's, which Steam gives for
+// many of its games, else IGDB's own average. Named, since the two differ.
+function criticLine(details) {
+    if (details.metascore > 0) return details.metascore + " / 100  (Metascore)"
+    return scoreLine(details.criticScore, details.criticCount,
+                     details.criticCount === 1 ? "IGDB critic" : "IGDB critics")
+}
+
 // Steam review text is BBCode; drop the tags rather than show them.
 function plainReview(text) {
     return String(text || "")

@@ -46,6 +46,9 @@ QtObject {
     // item, a neutral button in the details dialog.
     readonly property color bgActive:        "#1f1f1f"
 
+    // A control at rest on a raised panel: the profile graph's period and view.
+    readonly property color bgControl:       "#242424"
+
     // Emphasised by hover or focus: a tab pill, a cancel, the scan progress track.
     readonly property color bgEmphasis:      "#2a2a2a"
 

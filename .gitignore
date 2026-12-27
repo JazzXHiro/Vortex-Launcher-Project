@@ -149,6 +149,10 @@ Images/
 /steam_family_cache_*.json
 # Games marked finished, and the cover thumbnails.
 /finished_games.json
+# The profile page's name and pictures, and which Steam apps are not games.
+/profile.json
+/profile_*.png
+/app_types.json
 /cover_thumbs/
 # The Library filter panel's records: dates added, install sizes, and which IGDB
 # game each owned one is (see ui/library_facts.h, ui/vortex_bridge_library.cpp).

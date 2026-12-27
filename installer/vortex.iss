@@ -173,6 +173,12 @@ begin
   DeleteFile(AppDir + '\exe_cache.txt');
   DeleteFile(AppDir + '\game_metadata.txt');
   DeleteFile(AppDir + '\finished_games.json');
+  DeleteFile(AppDir + '\profile.json');
+  DeleteFile(AppDir + '\profile_avatar.png');
+  DeleteFile(AppDir + '\profile_avatar.new.png');
+  DeleteFile(AppDir + '\profile_banner.png');
+  DeleteFile(AppDir + '\profile_banner.new.png');
+  DeleteFile(AppDir + '\app_types.json');
   DeleteFile(AppDir + '\playtime_edits.txt');
   DeleteFile(AppDir + '\library_added.json');
   DeleteFile(AppDir + '\install_sizes.json');

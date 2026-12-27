@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "profile_stats.h"
+
 #include "n3ds_emulator.h"
 #include "ds_emulators.h"
 #include "ps1_emulators.h"
@@ -284,6 +286,11 @@ class VortexBridge : public QObject {
     // by a ledger rather than by gameList, because the whole point is the games
     // that are no longer there -- see loadPlayedLedger().
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY playedGamesChanged)
+    // The profile page (vortex_bridge_profile.cpp). profile: "name", and
+    // "avatar" and "banner" when set, each { url, zoom, cx, cy }.
+    // profileStats: empty until the page has been opened once.
+    Q_PROPERTY(QVariantMap profile READ profile NOTIFY profileChanged)
+    Q_PROPERTY(QVariantMap profileStats READ profileStats NOTIFY profileStatsChanged)
     // Games the user took out of the launcher without uninstalling them. The
     // scan honours this list, so a removed game does not come back on the next
     // rescan; Settings lists them so one can be put back.
@@ -558,6 +565,8 @@ public:
     // taken off the list -- see toggleWishlist() -- which this filters out.
     QVariantList wishlistGames() const;
     QVariantList playedGames() const;
+    QVariantMap  profile() const;
+    QVariantMap  profileStats() const { return m_profileStats; }
     QVariantList removedGames() const { return m_removed; }
     bool         isLoading()   const { return m_isLoading;   }
     bool         isRecommendationLoading() const { return m_isRecommendationLoading; }
@@ -1293,12 +1302,29 @@ public:
     // game's slot -- "grid" (the card), "hero" or "logo". See art_swap.h.
     // Ignored while that image is already being changed.
     Q_INVOKABLE void   swapArt(QString installDir, QString slot);
+
+    // The profile page. Its figures follow the lists only while it is open.
+    Q_INVOKABLE void        setProfileOpen(bool open);
+    // view: "Hourly" (a day), "Weekly" or "Monthly"; back: how many of those
+    // before the current one.
+    Q_INVOKABLE QVariantMap profileActivity(QString view, int back) const;
+    Q_INVOKABLE void        setProfileName(QString name);
+    // Picking a picture ("avatar" or "banner") only reads it: it comes back
+    // through profilePictureStaged() to be placed in its frame, and replaces
+    // the old one when saved. Saving with nothing staged moves the one there.
+    Q_INVOKABLE void        stageProfilePicture(QString slot, QString fileUrl);
+    Q_INVOKABLE void        saveProfilePicture(QString slot, double zoom, double cx, double cy);
+    Q_INVOKABLE void        discardProfilePicture(QString slot);
     bool               isArtworkRefreshing() const { return m_artworkRefreshing; }
 
 signals:
     void launchStateChanged();
     void wishlistChanged();
     void playedGamesChanged();
+    void profileChanged();
+    void profileStatsChanged();
+    void profilePictureStaged(QString slot, QString url);
+    void profilePictureFailed(QString message);
     void finishedChanged();
     void removedGamesChanged();
     void gameListChanged();
@@ -2198,6 +2224,29 @@ private:
 
     // The Library tab's filter panel (vortex_bridge_library.cpp).
     struct OwnedMatch { qint64 id = 0; qint64 at = 0; };   // id 0: IGDB has none
+
+    // The profile page (vortex_bridge_profile.cpp).
+    struct AppType { bool tool = false; bool known = false; qint64 at = 0; };
+    QJsonObject             m_profile;             // profile.json
+    bool                    m_profileOpen = false;
+    int                     m_profileRun = 0;
+    int                     m_pictureRun = 0;
+    QVariantMap             m_profileStats;
+    QVector<ProfileGame>    m_profileGames;
+    QVector<ProfileSession> m_profileSessions;
+    class QTimer           *m_profileTimer = nullptr;
+    QHash<int, AppType>     m_appTypes;            // app_types.json, by Steam app
+    int                     m_appTypesUnsaved = 0;
+    class QTimer           *m_appTypeTimer = nullptr;
+    class QNetworkReply    *m_appTypeReply = nullptr;
+    void     startProfile();
+    void     refreshProfile();
+    void     saveProfile();
+    bool     isToolRow(const QVariantMap &row) const;
+    void     pumpAppTypes();
+    void     saveAppTypes();
+    fs::path profilePicturePath(const QString &slot, bool staged) const;
+
     void    startLibraryFacts();
     void    stopLibraryWork();
     void    noteLibraryDataChanged();
@@ -2280,6 +2329,9 @@ private:
     // them -- {name, thumb, mp4, hls} -- since the loopback URL an HLS stream
     // plays through is only good for this run; see trailersForPage().
     QHash<int, QVariantList> m_browseTrailersCache;
+    // Metacritic's Metascore by app id, 0 for none. It comes in the trailers'
+    // answer, so the two are fetched, dated and saved as one entry.
+    QHash<int, int>          m_metascoreCache;
     // Serves Steam's HLS trailers as one-variant playlists; see
     // trailer_playlist_server.h for why. Created with the first trailer list.
     class TrailerPlaylistServer *m_trailerServer = nullptr;
@@ -2321,6 +2373,7 @@ private:
     void        loadBrowseTrailers(int seq);
     void        adoptSearchedSteamAppId(int seq, int appId);
     void        fetchSteamTrailers(int seq, int appId);
+    void        setBrowseMetascore(int seq, int score);
     void        setBrowseTrailers(const QVariantList &trailers, bool loading = false);
     void        queryBrowseDetails(int seq, qlonglong igdbId);
     void        finishUnresolvedBrowseDetails(int seq);

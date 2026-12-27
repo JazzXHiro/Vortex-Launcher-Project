@@ -47,6 +47,7 @@ Item {
             ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
 
     function togglePlay() {
+        player.showControls()
         if (player.playing) mediaPlayer.pause()
         else if (mediaPlayer.mediaStatus === MediaPlayer.EndOfMedia) player.seekTo(0)
         else mediaPlayer.play()
@@ -221,12 +222,10 @@ Item {
 
     // Click toggles playback, double-click full screen. Also what keeps a
     // click on the video from reaching the lightbox's backdrop, which would
-    // close it. Full screen, the pointer hides along with the controls.
+    // close it.
     MouseArea {
         anchors.fill: parent
-        cursorShape: player.fullscreen && !player.controlsShown && player.playing
-                     && !player.qualityMenuOpen
-                     ? Qt.BlankCursor : Qt.PointingHandCursor
+        cursorShape: Qt.PointingHandCursor
         // With the quality menu open, a click on the picture only closes it.
         onClicked: {
             if (player.qualityMenuOpen) player.qualityMenuOpen = false
@@ -239,20 +238,36 @@ Item {
         }
     }
 
-    // Controls show while the pointer moves over the player or it is paused,
-    // and get out of the way of the picture otherwise.
+    // Controls show while the pointer moves over the player, and hide with the
+    // pointer once it has rested, on the bar as much as on the picture. They
+    // stay while paused, while the quality menu is open and during a drag.
     property bool controlsShown: true
+    readonly property bool controlsHeld: !player.playing || player.qualityMenuOpen
+                                         || seek.pressed || volume.pressed
+    readonly property bool controlsVisible: player.controlsShown || player.controlsHeld
+
+    function showControls() {
+        player.controlsShown = true
+        if (hideTimer.running) hideTimer.restart()
+    }
+
     HoverHandler {
         id: hover
+        property point last: Qt.point(-1, -1)
+        // Qt repeats hover events for a resting pointer when items under it
+        // change, so only a new position counts as movement.
         onPointChanged: {
-            player.controlsShown = true
-            hideTimer.restart()
+            const at = hover.point.scenePosition
+            if (at.x === hover.last.x && at.y === hover.last.y)
+                return
+            hover.last = Qt.point(at.x, at.y)
+            player.showControls()
         }
     }
     Timer {
         id: hideTimer
         interval: 2500
-        running: player.playing
+        running: player.controlsShown && !player.controlsHeld
         onTriggered: player.controlsShown = false
     }
 
@@ -335,12 +350,10 @@ Item {
         height: 52
         radius: 10
         color: Theme.overlayStrong
-        opacity: player.controlsShown || !player.playing || barHover.hovered
-                 || player.qualityMenuOpen ? 1.0 : 0.0
+        opacity: player.controlsVisible ? 1.0 : 0.0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
-        HoverHandler { id: barHover }
         // Keeps clicks on the bar from toggling playback underneath.
         MouseArea { anchors.fill: parent }
 
@@ -395,6 +408,7 @@ Item {
             }
 
             BarSlider {
+                id: volume
                 anchors.verticalCenter: parent.verticalCenter
                 width: 90
                 from: 0; to: 1
@@ -497,5 +511,14 @@ Item {
                 }
             }
         }
+    }
+
+    // Hides the pointer with the controls. On top of everything, so that it
+    // wins over the bar's own pointer shapes; it takes no clicks.
+    MouseArea {
+        anchors.fill: parent
+        visible: !player.controlsVisible
+        acceptedButtons: Qt.NoButton
+        cursorShape: Qt.BlankCursor
     }
 }

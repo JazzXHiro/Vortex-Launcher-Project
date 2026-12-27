@@ -416,6 +416,58 @@ static std::time_t parse_log_time(const std::string& s) {
     return std::mktime(&tm_info);
 }
 
+// One line of playtime_sessions.log. False for a comment or a line that does
+// not hold two readable dates.
+static bool parse_session_line(std::string line, RecordedSession& out) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty() || line[0] == '#') return false;
+
+    std::vector<std::string> fields;
+    for (size_t start = 0; start <= line.size();) {
+        const size_t pipe = line.find('|', start);
+        const size_t end  = pipe == std::string::npos ? line.size() : pipe;
+        std::string field = line.substr(start, end - start);
+        const size_t a = field.find_first_not_of(' ');
+        const size_t b = field.find_last_not_of(' ');
+        fields.push_back(a == std::string::npos ? std::string()
+                                                : field.substr(a, b - a + 1));
+        if (pipe == std::string::npos) break;
+        start = pipe + 1;
+    }
+    if (fields.size() < 5) return false;
+
+    // Counted from the end, as the UI's last-played reader does: a game
+    // name holding a pipe shifts everything after it, and idle (a plain
+    // integer) trails the dates on every line written since it existed.
+    const std::string& last = fields.back();
+    const bool trailingIdle =
+        !last.empty() && last.find_first_not_of("0123456789") == std::string::npos;
+    const size_t endAt = fields.size() - (trailingIdle ? 2 : 1);
+    if (endAt < 4) return false;
+
+    out.key   = fields[0];
+    out.start = parse_log_time(fields[endAt - 1]);
+    out.end   = parse_log_time(fields[endAt]);
+    if (out.start <= 0 || out.end < out.start) return false;
+
+    // The name is whatever lies between the key and the duration.
+    out.name = fields[1];
+    for (size_t i = 2; i + 2 < endAt; ++i)
+        out.name += " | " + fields[i];
+
+    out.idle_seconds = 0;
+    if (trailingIdle) {
+        try {
+            out.idle_seconds = std::stoll(last);
+        } catch (...) {
+            // More digits than a number holds: no figure at all.
+        }
+    }
+    out.idle_seconds = std::min(out.idle_seconds,
+                                static_cast<long long>(out.end - out.start));
+    return true;
+}
+
 std::vector<std::pair<std::time_t, std::time_t>>
 recorded_sessions(const std::string& game_key) {
     StatsFileLock lock;
@@ -423,39 +475,24 @@ recorded_sessions(const std::string& game_key) {
     std::ifstream file(get_sessions_file_path());
     const std::string prefix = game_key + " |";
     std::string line;
+    RecordedSession session;
     while (std::getline(file, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
         if (line.compare(0, prefix.size(), prefix) != 0) continue;
-
-        std::vector<std::string> fields;
-        for (size_t start = 0; start <= line.size();) {
-            const size_t pipe = line.find('|', start);
-            const size_t end  = pipe == std::string::npos ? line.size() : pipe;
-            std::string field = line.substr(start, end - start);
-            const size_t a = field.find_first_not_of(' ');
-            const size_t b = field.find_last_not_of(' ');
-            fields.push_back(a == std::string::npos ? std::string()
-                                                    : field.substr(a, b - a + 1));
-            if (pipe == std::string::npos) break;
-            start = pipe + 1;
-        }
-        if (fields.size() < 5) continue;
-
-        // Counted from the end, as the UI's last-played reader does: a game
-        // name holding a pipe shifts everything after it, and idle (a plain
-        // integer) trails the dates on every line written since it existed.
-        const std::string& last = fields.back();
-        const bool trailingIdle =
-            !last.empty() && last.find_first_not_of("0123456789") == std::string::npos;
-        const size_t endAt = fields.size() - (trailingIdle ? 2 : 1);
-        if (endAt < 4) continue;
-
-        const std::time_t start = parse_log_time(fields[endAt - 1]);
-        const std::time_t end   = parse_log_time(fields[endAt]);
-        if (start > 0 && end >= start)
-            sessions.emplace_back(start, end);
+        if (parse_session_line(line, session))
+            sessions.emplace_back(session.start, session.end);
     }
+    return sessions;
+}
+
+std::vector<RecordedSession> all_recorded_sessions() {
+    StatsFileLock lock;
+    std::vector<RecordedSession> sessions;
+    std::ifstream file(get_sessions_file_path());
+    std::string line;
+    RecordedSession session;
+    while (std::getline(file, line))
+        if (parse_session_line(line, session))
+            sessions.push_back(session);
     return sessions;
 }
 

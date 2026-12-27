@@ -160,6 +160,10 @@ qt_add_executable(VortexLauncher
     ui/library_facts.h
     ui/library_query.cpp
     ui/library_query.h
+    # The profile page: its figures, and which Steam apps are not games.
+    ui/vortex_bridge_profile.cpp
+    ui/profile_stats.cpp
+    ui/profile_stats.h
     # Times games started outside Vortex while the launcher is open.
     source/library_watch.cpp
     source/library_watch.h
@@ -250,6 +254,7 @@ qt_add_qml_module(VortexLauncher
         ui/HeartIcon.qml
         ui/HeartBoxIcon.qml
         ui/FolderIcon.qml
+        ui/RefreshIcon.qml
         ui/ComicBurst.qml
         ui/CoverGlow.qml
         ui/CoverImage.qml
@@ -282,6 +287,14 @@ qt_add_qml_module(VortexLauncher
         ui/TrailerLightbox.qml
         ui/LaunchToast.qml
         ui/SessionAssignPrompt.qml
+        ui/ProfilePage.qml
+        ui/ProfileWindow.qml
+        ui/ProfileButton.qml
+        ui/ProfileSilhouette.qml
+        ui/ActivityChart.qml
+        ui/AdjustPicture.qml
+        ui/FittedPicture.qml
+        ui/PictureFit.js
     RESOURCES
         ui/assets/steam.png
         ui/assets/filter.png
@@ -417,7 +430,7 @@ add_dependencies(VortexLauncher sync_legendary)
 # parsing, launcher-session detection, clipboard watch and sign-in paths, run
 # against the real legendary.exe. Off by default; configure with
 # -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
-option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest and VortexArtSwapTest" OFF)
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest, VortexArtSwapTest and VortexProfileStatsTest" OFF)
 if(VORTEX_BUILD_TESTS)
     add_executable(VortexEpicTest
         tests/epic_signin_test.cpp
@@ -473,6 +486,25 @@ if(VORTEX_BUILD_TESTS)
         target_compile_options(VortexLibraryQueryTest PRIVATE /EHsc /utf-8)
         if(VORTEX_DEBUG_WITH_RELEASE_QT)
             set_property(TARGET VortexLibraryQueryTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        endif()
+    endif()
+
+    # The profile page's figures (tests/profile_stats_test.cpp), on made-up
+    # sessions and saved answers from Steam's store.
+    add_executable(VortexProfileStatsTest
+        tests/profile_stats_test.cpp
+        ui/profile_stats.cpp
+        ui/profile_stats.h
+        source/stats_manager.cpp
+        source/app_paths.cpp
+        ${VORTEX_MANIFEST}
+    )
+    target_include_directories(VortexProfileStatsTest PRIVATE ui source)
+    target_link_libraries(VortexProfileStatsTest PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(VortexProfileStatsTest PRIVATE /EHsc /utf-8)
+        if(VORTEX_DEBUG_WITH_RELEASE_QT)
+            set_property(TARGET VortexProfileStatsTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
         endif()
     endif()
 

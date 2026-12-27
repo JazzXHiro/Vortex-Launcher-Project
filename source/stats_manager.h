@@ -94,6 +94,19 @@ void mark_launcher_history_imported(const std::string& game_key,
 std::vector<std::pair<std::time_t, std::time_t>>
 recorded_sessions(const std::string& game_key);
 
+// One line of playtime_sessions.log. idle_seconds is 0 on lines written before
+// idle was recorded, and never more than the session's length.
+struct RecordedSession {
+    std::string key;
+    std::string name;
+    std::time_t start = 0;
+    std::time_t end = 0;
+    long long   idle_seconds = 0;
+};
+
+// Every readable session in the log, in the order they were written.
+std::vector<RecordedSession> all_recorded_sessions();
+
 // When the latest session recorded for game_key ended, or 0. No session may
 // start before it: a watcher that finds a game already running would otherwise
 // count the part that is in the log a second time.

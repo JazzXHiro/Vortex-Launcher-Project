@@ -42,7 +42,7 @@ GlossPanel {
             ["Platforms", join(d.platforms)],
             ["Time to beat", ttb || fromRow("timeToBeat")],
             ["Rating", row && rating > 0 ? rating.toFixed(1) + " / 100" : ""],
-            ["Critic score", Format.scoreLine(d.criticScore, d.criticCount, "critics")],
+            ["Critic score", Format.criticLine(d)],
             ["User score", Format.scoreLine(d.userScore, d.userCount, "ratings")],
             ["Source", fromRow("source")]
         ].filter(function (fact) { return fact[1] !== "" })

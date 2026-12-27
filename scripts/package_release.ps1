@@ -243,6 +243,9 @@ $PersonalFiles = @(
     '*_emulator.txt', '*_emulators.txt', 'mednafen_fullscreen.cfg',
     # Games marked finished, and playtime set by hand.
     'finished_games.json', 'playtime_edits.txt',
+    # The profile page: the developer's name and pictures, and which of their
+    # Steam apps are not games.
+    'profile.json', 'profile_*.png', 'app_types.json',
     # The Library filter panel's records: when each game was added, how much
     # room it takes, and which IGDB game each owned one is.
     'library_added.json', 'install_sizes.json', 'owned_igdb_ids.json',
@@ -557,9 +560,10 @@ $leaks = @(Get-ChildItem -Path $StageDir -Recurse -File -Force -ErrorAction Sile
 
 # Every data file the launcher writes lands beside the exe, so one added to the
 # app but not to $PersonalFiles would ship. Only the blank template belongs here.
+# No picture of ours sits beside the exe either: one there is the profile's.
 $leaks += @(Get-ChildItem -Path $StageDir -File -Force |
     Where-Object {
-        @('.txt', '.json', '.log', '.cfg', '.tmp') -contains $_.Extension -and
+        @('.txt', '.json', '.log', '.cfg', '.tmp', '.png') -contains $_.Extension -and
         $_.Name -ne 'local_game_dirs.txt'
     })
 

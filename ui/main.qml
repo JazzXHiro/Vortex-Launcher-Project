@@ -342,6 +342,22 @@ Window {
     readonly property var wishlistView: wishlistLoader.item ? wishlistLoader.item.grid : null
     readonly property var browseView: browseLoader.item
 
+    // The profile, over the whole window like a details page. Built the first
+    // time it is opened.
+    readonly property var profileView: profileLoader.item ? profileLoader.item.page : null
+    readonly property bool profileOpen: profileLoader.item !== null && profileLoader.item.visible
+    // Its adjust window is up: it owns the pad.
+    readonly property bool profileModal: root.profileOpen && root.profileView.modal
+    function openProfile() {
+        if (root.profileOpen)
+            return
+        root.filterPanelOpen = false
+        root.editedDir = ""
+        profileLoader.active = true
+        launcherStage.aimAt(profileButton)
+        profileLoader.item.open()
+    }
+
     // Builds the page behind a tab if it has not been built yet. Synchronous,
     // so the page exists by the time anything below asks for it.
     function ensurePage(tab) {
@@ -532,6 +548,10 @@ Window {
             detailPopup.navigate(direction)
             return
         }
+        if (root.profileOpen) {
+            root.profileView.navigate(direction)
+            return
+        }
         root.padGrid(direction)
     }
 
@@ -564,6 +584,10 @@ Window {
         }
         if (detailPopup.visible) {
             detailPopup.activateFocusedAction()
+            return
+        }
+        if (root.profileOpen) {
+            root.profileView.accept()
             return
         }
 
@@ -634,6 +658,10 @@ Window {
         if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
             || detailPopup.visible || tileMenu.visible || browseDetails.visible)
             return
+        if (root.profileOpen) {
+            root.profileView.extra()
+            return
+        }
         if (root.activeTab === "Recommendations" || root.activeTab === "Wishlist"
             || root.activeTab === "Browse")
             return
@@ -648,7 +676,7 @@ Window {
     function controllerOptions() {
         root.padActive = true
         if (root.padBlocked || moodOverlay.visible || detailPopup.visible
-            || browseDetails.visible || installPicker.visibleNow)
+            || browseDetails.visible || installPicker.visibleNow || root.profileOpen)
             return
         if (tileMenu.visible) {                      // pressing it again closes it
             tileMenu.close()
@@ -709,6 +737,11 @@ Window {
                 detailPopup.close()
             return
         }
+        if (root.profileOpen) {
+            if (!root.profileView.handleBack())
+                profileLoader.item.close()
+            return
+        }
         if (root.filterPanelOpen) {
             root.filterPanelOpen = false
             return
@@ -722,15 +755,26 @@ Window {
     // the rest unreachable from the pad entirely.
     readonly property var tabs: ["Library", "Recommendations", "Browse", "Favorites", "Wishlist", "Played"]
 
-    // LT / RT — the previous or next tab, wrapping round.
+    // LT / RT — the previous or next tab, wrapping round by way of the profile,
+    // the picture at the bar's right end.
     function cycleTab(step) {
         root.padActive = true
         if (root.padBlocked || detailPopup.visible || moodOverlay.visible
-            || browseDetails.visible || tileMenu.visible || installPicker.visibleNow)
+            || browseDetails.visible || tileMenu.visible || installPicker.visibleNow
+            || root.profileModal)
             return
 
-        const i = root.tabs.indexOf(root.activeTab)
-        root.activeTab = root.tabs[(i + step + root.tabs.length) % root.tabs.length]
+        if (root.profileOpen) {
+            root.activeTab = step > 0 ? root.tabs[0] : root.tabs[root.tabs.length - 1]
+            profileLoader.item.close()
+        } else {
+            const next = root.tabs.indexOf(root.activeTab) + step
+            if (next < 0 || next >= root.tabs.length) {
+                root.openProfile()
+                return
+            }
+            root.activeTab = root.tabs[next]
+        }
 
         // Deliberately does NOT reload. Merely looking at the tab is not a
         // reason to reshuffle what is on it; the list changes when you ask
@@ -747,7 +791,8 @@ Window {
     function controllerSearch() {
         root.padActive = true
         if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
-            || detailPopup.visible || browseDetails.visible || tileMenu.visible)
+            || detailPopup.visible || browseDetails.visible || tileMenu.visible
+            || root.profileOpen)
             return
         if (root.activeTab === "Recommendations") {
             refreshButton.refresh()
@@ -781,7 +826,8 @@ Window {
     function controllerToggleNotInstalled() {
         root.padActive = true
         if (root.padBlocked || moodOverlay.visible || installPicker.visibleNow
-            || detailPopup.visible || browseDetails.visible || tileMenu.visible)
+            || detailPopup.visible || browseDetails.visible || tileMenu.visible
+            || root.profileOpen)
             return
         if (root.activeTab !== "Library" || !root.api)
             return
@@ -795,7 +841,8 @@ Window {
             settingsWindow.close()
             return
         }
-        if (moodOverlay.visible || installPicker.visibleNow || firstRunWizard.opened)
+        if (moodOverlay.visible || installPicker.visibleNow || firstRunWizard.opened
+            || root.profileModal)
             return
         if (tileMenu.visible)
             tileMenu.close()
@@ -816,6 +863,8 @@ Window {
             browseDetails.scrollStep(direction)
         else if (detailPopup.visible)
             detailPopup.scrollStep(direction)
+        else if (root.profileOpen)
+            root.profileView.adjust(direction)
     }
 
     onActiveTabChanged: {
@@ -988,6 +1037,26 @@ Window {
             gameGrid.restoreY = -1
             if (root.wishlistView)
                 root.wishlistView.restoreY = -1
+        }
+    }
+
+    // ── Profile ──────────────────────────────────────────────────────────
+    Loader {
+        id: profileLoader
+        anchors.fill: parent
+        active: false
+        sourceComponent: ProfileWindow {
+            backgrounded: root.backgrounded
+            padInControl: root.padInControl
+            // Same entrance as the details pages above.
+            enterDelay: launcherStage.revealAt
+            onAboutToShow: launcherStage.engage()
+            onAboutToHide: launcherStage.release()
+            onOpenPlayed: (finishedOnly) => {
+                root.playedFinishedOnly = finishedOnly
+                root.activeTab = "Played"
+            }
+            onOpenWishlist: root.activeTab = "Wishlist"
         }
     }
 
@@ -1457,6 +1526,9 @@ Window {
             return items
         }
 
+        if (root.profileOpen)
+            return root.profileView.padHints.map((hint) => h(hint[0], hint[1]))
+
         const gameTab = root.activeTab === "Library" || root.activeTab === "Favorites"
                         || root.activeTab === "Played"
         const items = [h(["A"], "DETAILS")]
@@ -1565,7 +1637,8 @@ Window {
                     Layout.alignment: Qt.AlignLeft
 
                     Repeater {
-                        model: ["Library", "Recommendations", "Browse", "Favorites", "Wishlist", "Played"]
+                        id: tabButtons
+                        model: root.tabs
                         delegate: Rectangle {
                             id: tabButton
                             required property string modelData
@@ -1580,7 +1653,7 @@ Window {
                                 size: 22
                             }
                             PadGlyph {
-                                visible: tabButton.index === root.tabs.length - 1 && root.padHintsShown
+                                visible: tabButton.index === tabButtons.count - 1 && root.padHintsShown
                                 anchors { left: parent.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
                                 button: "RT"
                                 size: 22
@@ -1703,7 +1776,7 @@ Window {
                     sequence: "Ctrl+F"
                     enabled: (root.searchable || root.activeTab === "Browse")
                              && !detailPopup.visible && !browseDetails.visible
-                             && !moodOverlay.visible
+                             && !moodOverlay.visible && !root.profileOpen
                     onActivated: root.activeTab === "Browse"
                                  ? (root.browseView && root.browseView.focusSearch())
                                  : librarySearch.focusField()
@@ -1819,36 +1892,32 @@ Window {
                     // Asks Steam and Epic for the owned lists again now, so a
                     // game just added there shows without a relaunch. Only with
                     // NOT INSTALLED on and a store signed in (the bridge asks
-                    // only the stores signed in). Busy, it draws in to a
-                    // circle round a spinner, as the Recommendations refresh.
+                    // only the stores signed in). Busy, its arrows give way to
+                    // a spinner.
                     Rectangle {
                         id: ownedRefreshButton
                         readonly property bool busy: !!root.api && root.api.ownedRefreshing
                         readonly property bool hovered:
                             ownedRefreshArea.containsMouse && root.mouseInControl
-                        readonly property real fullWidth: ownedRefreshLabel.implicitWidth + 40
-                        readonly property real circleWidth: 35
 
                         visible: !!root.api && notInstalledToggle.on
                                  && (root.api.steamSignedIn || root.api.epicSignedIn)
-                        width: ownedRefreshButton.busy ? ownedRefreshButton.circleWidth
-                                                       : ownedRefreshButton.fullWidth
-                        height: 35; radius: 17
+                        width: 35; height: 35; radius: 17
                         color: (ownedRefreshButton.busy || ownedRefreshButton.hovered)
                                ? Theme.bgEmphasis : Theme.bgRaised
                         border.width: 1
                         border.color: ownedRefreshButton.hovered ? Theme.borderStrong : Theme.borderControl
-                        Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.InOutCubic } }
                         Behavior on color { ColorAnimation { duration: 150 } }
 
-                        Text {
-                            id: ownedRefreshLabel
+                        ToolTip.visible: ownedRefreshButton.hovered && !ownedRefreshButton.busy
+                        ToolTip.delay: 400
+                        ToolTip.text: "Refresh library"
+
+                        RefreshIcon {
                             anchors.centerIn: parent
-                            text: "REFRESH LIBRARY"
-                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                            size: 21
                             color: ownedRefreshButton.hovered ? Theme.textBody : Theme.textMuted
-                            opacity: !ownedRefreshButton.busy
-                                     && ownedRefreshButton.width > ownedRefreshButton.fullWidth - 8 ? 1 : 0
+                            opacity: ownedRefreshButton.busy ? 0 : 1
                             visible: opacity > 0
                             Behavior on opacity { NumberAnimation { duration: 120 } }
                         }
@@ -1856,8 +1925,7 @@ Window {
                         Swirling {
                             anchors.centerIn: parent
                             width: 30; height: 30
-                            opacity: ownedRefreshButton.busy
-                                     && ownedRefreshButton.width < ownedRefreshButton.circleWidth + 12 ? 1 : 0
+                            opacity: ownedRefreshButton.busy ? 1 : 0
                             visible: opacity > 0
                             running: visible
                             color: Theme.textBody
@@ -2105,6 +2173,48 @@ Window {
                         refreshButton.runStarted = false
                         refreshButton.busy = true
                         root.api.loadRecommendations()
+                    }
+                }
+
+                // The profile page, behind the player's own picture.
+                Rectangle {
+                    id: profileButton
+                    readonly property bool hovered: profileArea.containsMouse && root.mouseInControl
+
+                    implicitWidth: 35; implicitHeight: 35; radius: 17.5
+                    color: Theme.bgActive
+
+                    Item {
+                        anchors.fill: parent
+                        layer.enabled: true
+                        layer.smooth: true
+                        layer.effect: RoundedCorners { radius: 17.5 }
+                        ProfileSilhouette {
+                            anchors { fill: parent; topMargin: 3 }
+                            visible: !buttonPicture.shown
+                        }
+                        FittedPicture {
+                            id: buttonPicture
+                            anchors.fill: parent
+                            picture: root.api ? (root.api.profile.avatar || null) : null
+                            wanted: !root.backgrounded
+                            detail: 256
+                        }
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 17.5
+                        color: "transparent"
+                        border.width: 1
+                        border.color: profileButton.hovered ? Theme.focusRing : Theme.borderControl
+                    }
+
+                    MouseArea {
+                        id: profileArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openProfile()
                     }
                 }
                 }
@@ -5341,6 +5451,7 @@ Window {
                         }
                     }
                 }
+
             }
         }
 

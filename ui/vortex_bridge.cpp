@@ -100,6 +100,7 @@ static void writeTrayWatchlist(const fs::path &baseDir,
 VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_baseDir(resolveBaseDir()) {
     startLibraryFacts();
+    startProfile();
     init_stats_manager(m_baseDir.string());
     repair_metadata_cache_file();
     m_switch = load_switch_settings();
@@ -515,6 +516,8 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     // when the app quits is written now rather than lost.
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this]() {
         stopLibraryWork();
+        if (m_appTypesUnsaved > 0)
+            saveAppTypes();
         if (m_detailsSaveTimer && m_detailsSaveTimer->isActive()) {
             m_detailsSaveTimer->stop();
             saveDetailsCache();
@@ -4059,6 +4062,11 @@ QVariantList VortexBridge::playedGames() const {
     QVariantList merged;
     QHash<QString, int> byName;   // canonical name -> index in merged
     QSet<QString> liveKeys;
+    // The row each title's hours on a Steam app were taken from. A Steam game is
+    // often filed under two keys -- its Steam number, and the IGDB id it was
+    // matched to later -- and both rows hold the same game's running total, so
+    // adding them up doubled it.
+    QHash<QString, QHash<int, QVariantMap>> steamRows;
 
     // One title, one card. playtime_stats.txt really does hold the same game
     // under two keys -- "Dungeon Village" is both igdb_27038 and igdb_19814,
@@ -4067,6 +4075,27 @@ QVariantList VortexBridge::playedGames() const {
     auto fold = [&](const QVariantMap &item) {
         const QString canonical = QString::fromStdString(
             make_canonical(item.value("name").toString().toStdString()));
+
+        qlonglong seconds = item.value("playtimeSeconds").toLongLong();
+        const int appId = item.value("appid").toInt();
+        if (appId > 0) {
+            QHash<int, QVariantMap> &rows = steamRows[canonical];
+            const auto counted = rows.constFind(appId);
+            if (counted == rows.constEnd()) {
+                rows.insert(appId, item);
+            } else {
+                // The installed copy's figure, else Vortex's own with idle
+                // taken out, else the larger: the later of two snapshots.
+                const qlonglong had = counted->value("playtimeSeconds").toLongLong();
+                const bool own = item.value("idleDeducted").toBool();
+                const bool hadOwn = counted->value("idleDeducted").toBool();
+                const bool better = !counted->value("installed").toBool()
+                                    && (own != hadOwn ? own : seconds > had);
+                if (better)
+                    rows.insert(appId, item);
+                seconds = better ? seconds - had : 0;
+            }
+        }
 
         const auto found = byName.constFind(canonical);
         if (found == byName.constEnd()) {
@@ -4082,10 +4111,13 @@ QVariantList VortexBridge::playedGames() const {
         // the date is whichever is later.
         QVariantMap winner = kept.value("installed").toBool() ? kept : item;
         winner["playtimeSeconds"] =
-            kept.value("playtimeSeconds").toLongLong()
-            + item.value("playtimeSeconds").toLongLong();
+            kept.value("playtimeSeconds").toLongLong() + seconds;
         winner["playtime"] = formatPlaytimeLabel(
             winner.value("playtimeSeconds").toLongLong());
+        // Says what the hours above are, so it comes from the row they do.
+        if (appId > 0)
+            winner["idleDeducted"] =
+                steamRows[canonical].value(appId).value("idleDeducted").toBool();
         winner["installed"] = kept.value("installed").toBool()
                               || item.value("installed").toBool();
 
@@ -4125,6 +4157,9 @@ QVariantList VortexBridge::playedGames() const {
                 live["installed"] = true;
                 live["manual"]    = true;
                 live["addedAt"]   = item.value("addedAt");
+                // Its hours are in already, from m_gameList above.
+                if (liveKeys.contains(live.value("playKey").toString()))
+                    live["playtimeSeconds"] = 0;
                 fold(live);
                 continue;
             }
@@ -6282,9 +6317,12 @@ void VortexBridge::loadDetailsCache() {
     for (auto it = trailers.constBegin(); it != trailers.constEnd(); ++it) {
         const QJsonObject entry = it.value().toObject();
         const int appId = it.key().toInt();
-        if (appId <= 0 || !keep(entry))
+        // Entries from before the Metascore came with the trailers have no
+        // "metascore" and are fetched again; 0 is Steam's "has none".
+        if (appId <= 0 || !keep(entry) || !entry.contains("metascore"))
             continue;
         m_browseTrailersCache.insert(appId, entry.value("movies").toArray().toVariantList());
+        m_metascoreCache.insert(appId, entry.value("metascore").toInt());
         m_browseTrailersAt.insert(appId, entry.value("at").toVariant().toLongLong());
     }
 
@@ -6323,6 +6361,7 @@ void VortexBridge::saveDetailsCache() const {
     for (auto it = m_browseTrailersCache.constBegin(); it != m_browseTrailersCache.constEnd(); ++it) {
         QJsonObject entry;
         entry["movies"] = QJsonArray::fromVariantList(it.value());
+        entry["metascore"] = m_metascoreCache.value(it.key());
         entry["at"]     = m_browseTrailersAt.value(it.key());
         trailers.insert(QString::number(it.key()), entry);
     }
@@ -6949,6 +6988,18 @@ void VortexBridge::adoptSearchedSteamAppId(int seq, int appId) {
     fetchSteamReviews(seq, appId);
 }
 
+// The open page's critic score as Steam gives it: Metacritic's Metascore for
+// the PC version, 0 for a game without one. DetailsFormat.js prefers it to
+// IGDB's critic score, which stays on the page as the fallback.
+void VortexBridge::setBrowseMetascore(int seq, int score) {
+    if (seq != m_browseDetailsSeq || score <= 0
+        || m_browseDetails.value("metascore").toInt() == score)
+        return;
+    m_browseDetails["metascore"] = score;
+    emit browseDetailsChanged();
+}
+
+// Steam's trailers and, from the same request, its Metascore.
 // seq -1 is the library prefetch (pumpSteamPrefetch), which never touches the
 // page. A page takes a cached list of any age; the prefetch only a fresh one,
 // and fetches a stale one again.
@@ -6960,6 +7011,7 @@ void VortexBridge::fetchSteamTrailers(int seq, int appId) {
                                          kSteamTrailersFreshSeconds))) {
         if (seq == m_browseDetailsSeq)
             setBrowseTrailers(trailersForPage(cached.value()));
+        setBrowseMetascore(seq, m_metascoreCache.value(appId));
         return;
     }
 
@@ -6968,7 +7020,7 @@ void VortexBridge::fetchSteamTrailers(int seq, int appId) {
     if (!m_network) m_network = new QNetworkAccessManager(this);
 
     QUrl url(QStringLiteral("https://store.steampowered.com/api/appdetails"));
-    url.setQuery(QStringLiteral("appids=%1&filters=movies").arg(appId));
+    url.setQuery(QStringLiteral("appids=%1&filters=movies,metacritic").arg(appId));
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, "VortexLauncher/1.0");
 
@@ -6983,6 +7035,8 @@ void VortexBridge::fetchSteamTrailers(int seq, int appId) {
 
         const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
         const QJsonObject app = root.value(QString::number(appId)).toObject();
+        const int metascore = app.value("data").toObject().value("metacritic")
+                                  .toObject().value("score").toInt();
 
         // Steam moved its trailers to adaptive streams in 2025 and dropped
         // the mp4 links; older answers still carry them, and either plays.
@@ -7006,10 +7060,12 @@ void VortexBridge::fetchSteamTrailers(int seq, int appId) {
         }
         // Kept even when the page has moved on, since it is still right.
         m_browseTrailersCache.insert(appId, raw);
+        m_metascoreCache.insert(appId, metascore);
         m_browseTrailersAt.insert(appId, QDateTime::currentSecsSinceEpoch());
         scheduleDetailsCacheSave();
         if (seq == m_browseDetailsSeq)
             setBrowseTrailers(trailersForPage(raw));
+        setBrowseMetascore(seq, metascore);
     });
 }
 

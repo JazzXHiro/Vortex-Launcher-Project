@@ -51,7 +51,7 @@ Column {
             }
             // No Steam app, or one nobody has reviewed.
             const scores = [
-                Format.scoreLine(d.criticScore, d.criticCount, "critics"),
+                Format.criticLine(d),
                 Format.scoreLine(d.userScore, d.userCount, "ratings")
             ]
             const parts = []
