@@ -98,7 +98,7 @@ Popup {
     // The row under the mouse, or -1; the pad's counterpart is focusedItem.
     property int hoveredItem: -1
 
-    // Within the confirm step. Starts on CANCEL so a stray pad press removes
+    // Within the confirm step. Starts on Cancel so a stray pad press removes
     // nothing, mirroring the uninstall confirm on the details page.
     readonly property int armedConfirm: 0
     readonly property int armedCancel: 1
@@ -128,6 +128,11 @@ Popup {
     property real anchorY: 0
     property real anchorW: 0
     property real anchorH: 0
+    // Set when opened: the confirm step widens to the left of the button, or to
+    // its right on a card with no room there.
+    property bool growRight: false
+    // Where the page starts: right of the side menu while that is open.
+    property real leftEdge: 0
 
     // The panel around the button, kept to a hairline so the column stays
     // slim and its cells short -- just enough for the panel's edge to clear
@@ -153,7 +158,8 @@ Popup {
 
     // Where the size is heading, rather than the eased value mid-flight --
     // placing against the animated height would flip the panel half way.
-    readonly property real targetWidth: menuRoot.confirming !== "" ? 250 : menuRoot.pillWidth
+    readonly property real confirmWidth: 292
+    readonly property real targetWidth: menuRoot.confirming !== "" ? menuRoot.confirmWidth : menuRoot.pillWidth
     readonly property real targetHeight: menuRoot.headerHeight + menuBody.implicitHeight
 
     function openFor(anchorItem, name, dir, uninstallable, local, removable, likeable, slop) {
@@ -194,19 +200,23 @@ Popup {
         // beside PLAY, so the list grows back up over the cover instead of
         // spilling off the bottom into the row below. Downward only when the
         // card is so near the top of the window that there is no room above.
-        // Decided once per opening: flipping while the confirm step resizes
-        // the panel would tear it off the button.
+        // Decided once per opening, for the taller of the two steps: flipping
+        // while the confirm step resizes the panel would tear it off the button.
         menuRoot.openUpward = menuRoot.anchorY + menuRoot.anchorH + menuRoot.rim
-                              - menuRoot.targetHeight >= 12
+                              - Math.max(menuRoot.targetHeight, 220) >= 12
+        menuRoot.growRight = menuRoot.anchorX + menuRoot.anchorW + menuRoot.rim
+                             - menuRoot.confirmWidth < menuRoot.leftEdge + 8
 
         menuRoot.reposition()
         menuRoot.open()
     }
 
     function reposition() {
-        // The right edge and the button's edge of the panel stay a rim's width
-        // outside the button, so its dots land exactly on the real ones.
-        menuRoot.x = menuRoot.anchorX + menuRoot.anchorW + menuRoot.rim - menuRoot.width
+        // The button's corner of the panel stays a rim's width outside the
+        // button, so its dots land exactly on the real ones.
+        menuRoot.x = menuRoot.growRight
+                   ? menuRoot.anchorX - menuRoot.rim
+                   : menuRoot.anchorX + menuRoot.anchorW + menuRoot.rim - menuRoot.width
         menuRoot.y = menuRoot.openUpward
                    ? menuRoot.anchorY + menuRoot.anchorH + menuRoot.rim - menuRoot.height
                    : menuRoot.anchorY - menuRoot.rim
@@ -307,7 +317,7 @@ Popup {
     }
 
     function arm(kind) {
-        // Starts on CANCEL for the pad, unarmed for the mouse -- the same
+        // Starts on Cancel for the pad, unarmed for the mouse -- the same
         // -1 convention the rest of the selection uses.
         menuRoot.armedChoice = menuRoot.focusedItem >= 0 ? menuRoot.armedCancel : -1
         // The rows are torn down for the confirm, and a row destroyed under
@@ -324,6 +334,15 @@ Popup {
                 menuRoot.removeRequested(menuRoot.gameName, menuRoot.installDir)
         }
         menuRoot.close()
+    }
+
+    function labelFor(kind) {
+        switch (kind) {
+        case "remove":    return "Remove from launcher"
+        case "uninstall": return "Uninstall"
+        case "aislop":    return menuRoot.slopMarked ? "Unmark AI slop" : "Mark as AI slop"
+        }
+        return menuRoot.liked ? "Remove from favorites" : "Favorite"
     }
 
     // ── Shell ────────────────────────────────────────────────────────────────
@@ -345,7 +364,7 @@ Popup {
     // tileMenuCatcher in main.qml) that eats presses and lets the wheel by.
     modal: false
     dim: false
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnPressOutside
 
     // Pulled down out of the button: the pill starts as just the button's own
     // cell and stretches to full length, with the icons fading in a beat
@@ -403,6 +422,14 @@ Popup {
         implicitWidth: menuRoot.width
         implicitHeight: menuRoot.height
 
+        // Not the popup's own CloseOnEscape: that wants the keyboard's focus,
+        // which stays with the page. One level at a time, as the pad's B does.
+        Shortcut {
+            sequence: "Escape"
+            enabled: menuRoot.opened
+            onActivated: if (!menuRoot.handleBack()) menuRoot.close()
+        }
+
         Item {
             id: unroll
             width: parent.width
@@ -440,6 +467,10 @@ Popup {
                     maskSource: backdropMask
                 }
 
+                // The capture is of the page's content only: between the covers
+                // it is clear, and the sharp page would show through.
+                Rectangle { anchors.fill: parent; color: Theme.bgWindow }
+
                 ShaderEffectSource {
                     id: backdropSource
                     x: -backdrop.pad; y: -backdrop.pad
@@ -468,12 +499,14 @@ Popup {
                     blurMax: 16
                 }
 
-                // A light tint over the glass so the icons have something to
-                // sit on; inside the masked layer, so it is cut to the same
-                // shape -- hole and all -- as the blur.
+                // A tint over the glass, so the icons stand out over the
+                // brightest cover and the confirm step's words do even more so.
+                // Inside the masked layer, so it is cut to the same shape --
+                // hole and all -- as the blur.
                 Rectangle {
                     anchors.fill: parent
-                    color: Qt.alpha(Theme.bgSurface, 0.45)
+                    color: Qt.alpha(Theme.bgSurface, menuRoot.confirming !== "" ? 0.92 : 0.8)
+                    Behavior on color { ColorAnimation { duration: 180 } }
                 }
             }
 
@@ -529,7 +562,10 @@ Popup {
                 id: header
                 width: menuRoot.pillWidth
                 height: menuRoot.headerHeight
-                x: unroll.width - header.width
+                x: menuRoot.growRight ? 0 : unroll.width - header.width
+                Accessible.role: Accessible.Button
+                Accessible.name: "Close the menu"
+                Accessible.onPressAction: menuRoot.close()
                 y: menuRoot.openUpward ? unroll.height - header.height : 0
 
                 Rectangle {
@@ -537,16 +573,18 @@ Popup {
                     readonly property bool lit: headerArea.containsMouse && menuRoot.mouseInControl
                     // Rounded only on the panel's outer corners, so the fill
                     // is the cell itself lighting up. In the confirm step the
-                    // cell sits in the panel's right-hand corner, so its left
-                    // side is interior.
+                    // cell sits in one corner of the panel, so its other side is
+                    // interior.
                     readonly property real outer: menuRoot.shellRadius
-                    readonly property real leftOuter: menuRoot.confirming !== "" ? 0 : headerFill.outer
+                    readonly property bool wide: menuRoot.confirming !== ""
+                    readonly property real leftOuter: headerFill.wide && !menuRoot.growRight ? 0 : headerFill.outer
+                    readonly property real rightOuter: headerFill.wide && menuRoot.growRight ? 0 : headerFill.outer
 
                     anchors.fill: parent
                     topLeftRadius:     menuRoot.openUpward ? 0 : headerFill.leftOuter
-                    topRightRadius:    menuRoot.openUpward ? 0 : headerFill.outer
+                    topRightRadius:    menuRoot.openUpward ? 0 : headerFill.rightOuter
                     bottomLeftRadius:  menuRoot.openUpward ? headerFill.leftOuter : 0
-                    bottomRightRadius: menuRoot.openUpward ? headerFill.outer : 0
+                    bottomRightRadius: menuRoot.openUpward ? headerFill.rightOuter : 0
                     color: headerFill.lit ? Qt.alpha(Theme.bgPressed, menuRoot.fillAlpha) : "transparent"
                     Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -577,17 +615,18 @@ Popup {
             }
 
             // In the confirm step the panel is wide and the button's cell only
-            // fills its corner, so the question's title goes beside it.
+            // fills its corner, so the game's name goes beside it. The question
+            // itself is in the body, above its answers whichever way this grew.
             Text {
                 visible: menuRoot.confirming !== ""
-                x: 14
+                x: menuRoot.growRight ? header.width + 4 : 16
                 y: header.y
-                width: unroll.width - header.width - 14
+                width: unroll.width - header.width - 16
                 height: menuRoot.headerHeight
                 verticalAlignment: Text.AlignVCenter
-                text: menuRoot.confirming === "uninstall" ? "UNINSTALL" : "REMOVE"
-                color: Theme.textSecondary
-                font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
+                text: menuRoot.gameName
+                color: Theme.textMuted
+                font.pixelSize: 13; font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
 
@@ -601,10 +640,10 @@ Popup {
                 width: unroll.width
                 // The icon cells run edge to edge and butt against each
                 // other; only the confirm step's text needs breathing room.
-                leftPadding: menuRoot.confirming !== "" ? 10 : 0
+                leftPadding: menuRoot.confirming !== "" ? 16 : 0
                 rightPadding: menuBody.leftPadding
-                topPadding: menuRoot.confirming !== "" && menuRoot.openUpward ? 6 : 0
-                bottomPadding: menuRoot.confirming !== "" && !menuRoot.openUpward ? 10 : 0
+                topPadding: menuRoot.confirming !== "" && menuRoot.openUpward ? 16 : 0
+                bottomPadding: menuRoot.confirming === "" ? 0 : menuRoot.openUpward ? 6 : 16
                 spacing: 0
                 opacity: Math.max(0, (menuRoot.reveal - 0.3) / 0.7)
 
@@ -621,6 +660,9 @@ Popup {
                         required property int index
                         width: menuRoot.pillWidth
                         height: menuRoot.headerHeight
+                        Accessible.role: Accessible.MenuItem
+                        Accessible.name: menuRoot.labelFor(itemSlot.modelData)
+                        Accessible.onPressAction: menuRoot.trigger(itemSlot.modelData)
 
                         // The rule on the side facing the button's cell, so
                         // there is one between that cell and the first row and
@@ -658,7 +700,7 @@ Popup {
                                 (itemButton.emphasized && itemButton.isLike) ? Theme.textInverse
                                 : itemButton.emphasized ? Theme.textPrimary
                                 : (itemButton.isSlop && menuRoot.slopMarked) ? Theme.dangerText
-                                : Theme.textSecondary
+                                : Theme.bgDot
 
                             // The end cell's fill takes the panel's rounded
                             // corners on its outer side; every other edge is
@@ -713,6 +755,10 @@ Popup {
                                 sourceSize.width: 36; sourceSize.height: 36
                                 width: 18; height: 18
                                 fillMode: Image.PreserveAspectFit
+                                // Its red is a dark one: lifted, to stand out
+                                // from the glass over a pale cover.
+                                layer.enabled: true
+                                layer.effect: MultiEffect { brightness: 0.22 }
                             }
 
                             // ⊘ over "AI" -- the AI slop mark. Drawn, like the
@@ -771,13 +817,22 @@ Popup {
                                 }
                             }
 
-                            ToolTip.visible: itemArea.containsMouse && menuRoot.mouseInControl
-                            ToolTip.delay: 500
-                            ToolTip.text: itemSlot.modelData === "remove" ? "Remove from launcher"
-                                        : itemSlot.modelData === "uninstall" ? "Uninstall"
-                                        : itemButton.isSlop ? (menuRoot.slopMarked ? "Unmark AI slop"
-                                                                                    : "Mark as AI slop")
-                                        : menuRoot.liked ? "Unfavorite" : "Favorite"
+                            // What the icon does, once the pointer rests on it;
+                            // at once for the pad, which cannot rest. Beside the
+                            // column, clear of the icons above and below, and
+                            // drawn like the title under the pointer (cursorTitle).
+                            HintLabel {
+                                id: hint
+                                readonly property bool roomRight:
+                                    !menuRoot.parent || menuRoot.x + menuRoot.width + hint.implicitWidth + 16
+                                                        < menuRoot.parent.width
+                                visible: menuRoot.opened && itemButton.emphasized
+                                delay: menuRoot.padInControl ? 0 : 350
+                                text: menuRoot.labelFor(itemSlot.modelData)
+                                x: hint.roomRight ? itemSlot.width + 8 : -hint.implicitWidth - 8
+                                y: Math.round((itemSlot.height - hint.implicitHeight) / 2)
+                                margins: 0
+                            }
                         }
                     }
                 }
@@ -785,74 +840,43 @@ Popup {
                 // ── Step 2: the confirm ──────────────────────────────────────
                 Column {
                     visible: menuRoot.confirming !== ""
-                    spacing: 10
+                    spacing: 6
 
+                    Text {
+                        text: menuRoot.confirming === "uninstall" ? "Uninstall this game?" : "Remove from launcher?"
+                        color: Theme.textPrimary
+                        font.pixelSize: 17; font.weight: Font.Bold
+                    }
                     Text {
                         // Fixed rather than tracking the popup's width, which
                         // eases open and would reflow this on every frame.
-                        width: 222
-                        leftPadding: 4
+                        width: menuRoot.confirmWidth - 32
                         text: menuRoot.confirming === "uninstall"
                               ? menuRoot.uninstallQuestion + " This can't be undone."
-                              : "Remove “" + menuRoot.gameName
-                                + "” from the launcher? The game stays installed."
+                              : "\u201C" + menuRoot.gameName + "\u201D stays installed. "
+                                + "Settings has it under Removed games."
                         color: menuRoot.confirming === "uninstall" ? Theme.dangerText : Theme.textBody
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         wrapMode: Text.Wrap
                     }
 
                     Row {
-                        spacing: 8
-                        leftPadding: 4
-
-                        Rectangle {
-                            id: confirmButton
-                            readonly property bool emphasized:
-                                (menuRoot.armedChoice === menuRoot.armedConfirm && menuRoot.padInControl)
-                                || (confirmArea.containsMouse && menuRoot.mouseInControl)
-
-                            width: 96; height: 30; radius: 15
-                            color: confirmButton.emphasized ? Theme.danger : Theme.dangerRest
-                            border.width: confirmButton.emphasized ? 2 : 0
-                            border.color: Theme.focusRing
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: menuRoot.confirming === "uninstall" ? "DELETE" : "REMOVE"
-                                color: Theme.textPrimary; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                            }
-                            MouseArea {
-                                id: confirmArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: menuRoot.confirmArmed()
-                            }
+                        topPadding: 8
+                        spacing: 10
+                        PillButton {
+                            text: menuRoot.confirming === "uninstall" ? "Delete" : "Remove"
+                            kind: "danger"
+                            size: 36
+                            mouseInControl: menuRoot.mouseInControl
+                            focused: menuRoot.armedChoice === menuRoot.armedConfirm && menuRoot.padInControl
+                            onClicked: menuRoot.confirmArmed()
                         }
-
-                        Rectangle {
-                            id: cancelButton
-                            readonly property bool emphasized:
-                                (menuRoot.armedChoice === menuRoot.armedCancel && menuRoot.padInControl)
-                                || (cancelArea.containsMouse && menuRoot.mouseInControl)
-
-                            width: 84; height: 30; radius: 15
-                            color: cancelButton.emphasized ? Theme.bgEmphasis : "transparent"
-                            border.color: cancelButton.emphasized ? Theme.focusRing : Theme.borderControl
-                            border.width: 1
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "CANCEL"
-                                color: Theme.textSecondary; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                            }
-                            MouseArea {
-                                id: cancelArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: menuRoot.cancelConfirm()
-                            }
+                        PillButton {
+                            text: "Cancel"
+                            size: 36
+                            mouseInControl: menuRoot.mouseInControl
+                            focused: menuRoot.armedChoice === menuRoot.armedCancel && menuRoot.padInControl
+                            onClicked: menuRoot.cancelConfirm()
                         }
                     }
                 }

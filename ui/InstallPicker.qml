@@ -153,37 +153,35 @@ Item {
         id: popup
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(680, (parent ? parent.width : 680) - 80)
+        width: Math.min(560, (parent ? parent.width : 560) - 48)
         z: 90
         modal: true
         dim: true
         padding: 28
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+        Overlay.modal: Rectangle { color: Theme.scrim }
+
         background: Rectangle {
-            color: Theme.bgSurface
-            radius: 12
-            border.color: Theme.borderQuiet
+            color: Theme.bgPop
+            radius: 14
+            border.color: Theme.popBorder
             border.width: 1
         }
 
         contentItem: Column {
             spacing: 18
 
-            Text {
-                text: "Install"
-                color: Theme.textPrimary
-                font.pixelSize: 26
-                font.bold: true
-            }
-
-            // The game, as Steam's dialog shows it.
+            // The game, by its cover and name.
             Row {
                 spacing: 18
                 Rectangle {
-                    width: 80; height: 120; radius: 6
+                    id: coverFrame
+                    width: 64; height: 96; radius: 8
                     color: Theme.bgRaised
-                    clip: true
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.effect: RoundedCorners { radius: coverFrame.radius }
                     Image {
                         anchors.fill: parent
                         source: picker.coverSource
@@ -193,36 +191,33 @@ Item {
                         sourceSize.height: 240
                     }
                 }
-                Text {
+                Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: popup.availableWidth - 98
-                    text: picker.gameName
-                    color: Theme.textBody
-                    font.pixelSize: 20
-                    elide: Text.ElideRight
+                    width: popup.availableWidth - 82
+                    spacing: 6
+                    Text {
+                        width: parent.width
+                        text: "Install " + picker.gameName
+                        color: Theme.textPrimary
+                        font.pixelSize: 22; font.weight: Font.Bold
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: parent.width
+                        text: picker.loading ? (picker.store === "Epic" ? "Checking your drives\u2026"
+                                                                        : "Checking your Steam libraries\u2026")
+                            : picker.libraries.length > 0 ? "Choose a drive." : ""
+                        visible: text !== ""
+                        color: Theme.textSecondary
+                        font.pixelSize: 16
+                    }
                 }
             }
 
-            Rectangle { width: popup.availableWidth; height: 1; color: Theme.divider }
-
-            Text {
-                text: "INSTALL TO:"
-                color: Theme.textSecondary
-                font.pixelSize: 13
-                font.bold: true
-                font.letterSpacing: 1.2
-            }
-
-            Text {
-                visible: picker.loading
-                text: picker.store === "Epic" ? "Checking your drives…"
-                                              : "Checking your Steam libraries…"
-                color: Theme.textMuted
-                font.pixelSize: 14
-            }
-
             Column {
-                visible: !picker.loading
+                visible: !picker.loading && picker.libraries.length > 0
                 spacing: 8
                 Repeater {
                     model: picker.libraries
@@ -231,44 +226,56 @@ Item {
                         required property var modelData
                         required property int index
                         readonly property bool chosen: picker.selected === driveRow.index
+                        readonly property string name: picker.store === "Epic"
+                            ? driveRow.modelData.path
+                            : (driveRow.modelData.label ? driveRow.modelData.label : "Local drive")
+                              + " (" + driveRow.modelData.drive + ")"
 
                         width: popup.availableWidth
                         height: 56
-                        radius: 4
-                        color: driveRow.chosen ? Theme.installWave
-                             : driveArea.containsMouse ? Theme.bgActive : Theme.bgRaised
+                        radius: 10
+                        color: driveArea.containsMouse ? Theme.popHover : Theme.bgControl
+                        border.width: driveRow.chosen ? 2 : 1
+                        border.color: driveRow.chosen ? Theme.blue : Theme.popBorder
                         Behavior on color { ColorAnimation { duration: 100 } }
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: driveRow.name
+                        Accessible.checked: driveRow.chosen
+                        Accessible.onPressAction: picker.selected = driveRow.index
 
-                        Text {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 20
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 260
-                            elide: Text.ElideRight
-                            text: picker.store === "Epic"
-                                  ? driveRow.modelData.path
-                                  : (driveRow.modelData.label ? driveRow.modelData.label : "Local Drive")
-                                    + " (" + driveRow.modelData.drive + ")"
-                            color: Theme.textPrimary
-                            font.pixelSize: 17
+                        LineIcon {
+                            id: star
+                            visible: driveRow.modelData.isDefault === true
+                            anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+                            name: "star"
+                            filled: true
+                            size: 16
                         }
-                        Row {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 20
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 14
-                            Text {
-                                visible: driveRow.modelData.isDefault
-                                text: "★"
-                                color: Theme.textPrimary
-                                font.pixelSize: 16
+                        Text {
+                            anchors {
+                                left: star.visible ? star.right : parent.left
+                                leftMargin: star.visible ? 8 : 16
+                                right: freeText.left; rightMargin: 12
+                                verticalCenter: parent.verticalCenter
                             }
-                            Text {
-                                text: picker.formatBytes(driveRow.modelData.freeBytes) + " FREE"
-                                color: Theme.textPrimary
-                                font.pixelSize: 13
-                                font.bold: true
-                            }
+                            elide: Text.ElideRight
+                            text: driveRow.name
+                            color: Theme.textPrimary
+                            font.pixelSize: 16; font.weight: Font.DemiBold
+                        }
+                        Text {
+                            id: freeText
+                            anchors { right: tick.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                            text: picker.formatBytes(driveRow.modelData.freeBytes) + " free"
+                            color: Theme.textSecondary
+                            font.pixelSize: 15
+                        }
+                        LineIcon {
+                            id: tick
+                            anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                            opacity: driveRow.chosen ? 1 : 0
+                            name: "check"
+                            size: 18
                         }
 
                         MouseArea {
@@ -298,51 +305,22 @@ Item {
                          : "Legendary isn't included in this build, so Install will open the Epic Games Launcher.")
                       : "Steam isn't reachable from the launcher right now, so Install will open Steam's own install window."
                 color: Theme.caution
-                font.pixelSize: 13
+                font.pixelSize: 15
             }
 
             Row {
-                spacing: 16
-                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 10
+                anchors.right: parent.right
 
-                Rectangle {
-                    width: 240; height: 44; radius: 4
-                    opacity: picker.loading ? 0.5 : 1.0
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: installArea.containsMouse ? Theme.installWave : "#47a3f0" }
-                        GradientStop { position: 1.0; color: Theme.installWaveDeep }
-                    }
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Install"
-                        color: Theme.textPrimary
-                        font.pixelSize: 16
-                    }
-                    MouseArea {
-                        id: installArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: picker.loading ? Qt.BusyCursor : Qt.PointingHandCursor
-                        onClicked: picker.install()
-                    }
+                PillButton {
+                    text: "Cancel"
+                    onClicked: popup.close()
                 }
-                Rectangle {
-                    width: 240; height: 44; radius: 4
-                    color: cancelArea.containsMouse ? Theme.bgActive : Theme.bgRaised
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Cancel"
-                        color: Theme.textPrimary
-                        font.pixelSize: 16
-                    }
-                    MouseArea {
-                        id: cancelArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: popup.close()
-                    }
+                PillButton {
+                    text: "Install"
+                    kind: "primary"
+                    enabled: !picker.loading
+                    onClicked: picker.install()
                 }
             }
         }

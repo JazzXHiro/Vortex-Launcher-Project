@@ -1,0 +1,4 @@
+Schibsted Grotesk, variable weight 400-900. SIL Open Font License 1.1 (OFL.txt).
+From https://github.com/google/fonts/tree/main/ofl/schibstedgrotesk, downloaded 2026-12-31.
+File: SchibstedGrotesk[wght].ttf, renamed; contents unchanged.
+SHA-256: 6ceeadf6be8e1fd7687011c7fa38ed0edd1abe967a0b73d97caec183552e823d

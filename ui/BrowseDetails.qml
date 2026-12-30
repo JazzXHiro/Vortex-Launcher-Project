@@ -256,12 +256,6 @@ Popup {
             browseRoot.focusedAction = i
     }
 
-    // Windows' own icon font, for the clock beside an owned pick's playtime.
-    // Win11 ships Segoe Fluent Icons, Win10 only MDL2; the codepoints are shared.
-    readonly property string iconFont:
-        Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-            ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-
     // Screenshots, trailers and which of them is open full size; shared with
     // GameDetails.qml. Holds the lightboxes' arrow and Space shortcuts.
     DetailsMedia {
@@ -313,15 +307,6 @@ Popup {
     // What the confirm asks, naming the files that go.
     property string uninstallQuestion: ""
     property int armedChoice: -1
-
-    // The About and Details panels' sheen plays once per visit to the page.
-    // On aboutToShow rather than in each open function, so reopening the
-    // page by any route rearms it, and switching games while it stays open
-    // does not.
-    onAboutToShow: {
-        aboutSection.rearmSheen()
-        factsSection.rearmSheen()
-    }
 
     function openFor(item) {
         if (!item || !browseRoot.api) return
@@ -516,14 +501,20 @@ Popup {
         return pageMedia.handleBack()
     }
 
-    // True once the page's own title has scrolled up under the sticky header,
+    // True once the page's own title has scrolled up under the top bar,
     // which then carries it. One line both ways, so scrolling back up to the
     // title hands it back the moment any of it would show again.
     property bool titleDocked: false
+    // For the bar: the game's logo, else its name, and once the title is gone
+    // the art it puts behind them.
+    readonly property string barName: browseRoot.fromRecommendation
+                  ? browseRoot.gameName : (browseRoot.details.name || "")
+    readonly property string barLogo: heroBanner.shownLogo
+    readonly property string barArt: heroBanner.shownHero
 
     function updateTitleDock() {
         const bottom = titleText.mapToItem(page, 0, titleText.height).y
-        browseRoot.titleDocked = bottom - body.contentY < stickyHeader.height
+        browseRoot.titleDocked = bottom - body.contentY < 0
     }
 
     onFromRecommendationChanged: browseRoot.updateTitleDock()
@@ -543,183 +534,33 @@ Popup {
     }
     // Left, Right and Space for the lightboxes live in DetailsMedia.
 
+    // The room main.qml leaves the pages: under the bar, beside the side menu.
+    property rect pageRect: Qt.rect(0, 0, parent ? parent.width : 0, parent ? parent.height : 0)
+
     // A trailer gone full screen takes the whole window; see DetailsMedia.qml.
-    width: pageMedia.trailerFullscreen ? parent.width : parent.width * 0.9
-    height: pageMedia.trailerFullscreen ? parent.height : parent.height * 0.9
-    x: (parent.width - width) / 2; y: (parent.height - height) / 2
-    modal: true; focus: true
-    // Shaded by the launcher instead; see GameDetails.qml.
-    dim: false
+    x: pageMedia.trailerFullscreen ? 0 : browseRoot.pageRect.x
+    y: pageMedia.trailerFullscreen ? 0 : browseRoot.pageRect.y
+    width: pageMedia.trailerFullscreen ? parent.width : browseRoot.pageRect.width
+    height: pageMedia.trailerFullscreen ? parent.height : browseRoot.pageRect.height
+    // The bar and the side menu stay in use beside it.
+    modal: false; focus: true
     padding: 0
-    closePolicy: Popup.CloseOnPressOutside
+    closePolicy: Popup.NoAutoClose
 
-    background: Rectangle {
-        color: Theme.bgPanel
-        radius: pageMedia.trailerFullscreen ? 0 : 20
-        border.color: Theme.borderQuiet
-        border.width: pageMedia.trailerFullscreen ? 0 : 1
-    }
-
-    // The same entrance as GameDetails.qml, which explains it.
-    property int enterDelay: 0
+    background: Rectangle { color: Theme.bgWindow }
 
     enter: Transition {
-        SequentialAnimation {
-            PropertyAction { property: "opacity"; value: 0.0 }
-            PropertyAction { property: "scale"; value: 1.06 }
-            PauseAnimation { duration: browseRoot.enterDelay }
-            ParallelAnimation {
-                NumberAnimation { property: "opacity"; to: 1.0; duration: 260; easing.type: Easing.OutCubic }
-                NumberAnimation { property: "scale"; to: 1.0; duration: 420; easing.type: Easing.OutQuint }
-            }
-        }
+        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
     }
-
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; to: 0.0; duration: 180; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; to: 0.97; duration: 180; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; to: 0.0; duration: 110; easing.type: Easing.InCubic }
     }
 
-    // ── Reusable bits ───────────────────────────────────────────────────────
-    component SectionTitle: Text {
-        color: Theme.textMuted
-        font.pixelSize: 13; font.bold: true; font.letterSpacing: 2
-    }
+    readonly property real sidePad: Math.max(24, Math.min(56, Math.round(body.width * 0.038)))
 
-    component ActionButton: Rectangle {
-        id: action
-        property string label
-        property string glyph
-        // Draws HeartIcon in the glyph's place.
-        property bool heart: false
-        // Draws HeartBoxIcon in the glyph's place: shut while `active`, and
-        // animated only by playHeartBox(), on the click that sets it.
-        property bool heartBox: false
-        function playHeartBox() { heartBoxIcon.play() }
-        property bool active: false
-        property bool available: true
-        property bool focused: false
-        property color activeColor: Theme.positiveDim
-        // The recommendation-only buttons -- Play, Check on Steam, Uninstall,
-        // the delete confirm -- keep GameDetails' colours through these.
-        property color restColor: Theme.bgActive
-        property color hoverColor: Theme.bgEmphasis
-        property color ringColor: Theme.focusRing
-        property color labelColor: Theme.textPrimary
-        property color glyphColor: action.labelColor
-        property string iconSource: ""
-        property int iconSize: 22
-        // Runs the game card's download sweep across the button.
-        property bool sweeping: false
-        // Keeps the focus ring drawn, focused or not.
-        property bool outlined: false
-        signal triggered()
-
-        readonly property bool hovered: actionArea.containsMouse
-        readonly property bool emphasized:
-            action.available && ((action.focused && browseRoot.padInControl && browseRoot.actionsFocused)
-                                 || (actionArea.containsMouse && browseRoot.mouseInControl))
-
-        height: 50; radius: 8
-        width: actionRow.implicitWidth + 36
-        opacity: action.available ? 1.0 : 0.55
-        // A heart button keeps its own fill when set: the heart turning
-        // activeColor (HeartIcon's bloom) is what says it is on.
-        color: action.active && !action.heart ? action.activeColor
-                             : (action.emphasized ? action.hoverColor : action.restColor)
-        border.width: action.emphasized || action.outlined
-                      || (action.focused && browseRoot.padInControl && browseRoot.actionsFocused) ? 3 : 0
-        border.color: action.ringColor
-        scale: action.emphasized ? 1.06 : 1.0
-
-        Behavior on color { ColorAnimation { duration: 150 } }
-        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
-
-        // Inside the focus ring and under the label, so neither is crossed
-        // out by the line, and masked to the button's rounded corners, which
-        // a clip alone would leave square. The mask is a layer, so it is only
-        // switched on while the sweep runs.
-        LightSweep {
-            anchors.fill: parent
-            anchors.margins: action.border.width
-            visible: action.sweeping
-            running: action.sweeping
-            // Narrower than the card's 16px, which is heavy on a 50px-tall
-            // button, but mostly white core, with a 3px blue fringe behind it.
-            lineWidth: 10
-            coreWidth: 7
-            layer.enabled: action.sweeping
-            layer.effect: RoundedCorners { radius: Math.max(0, action.radius - action.border.width) }
-        }
-
-        Row {
-            id: actionRow
-            anchors.centerIn: parent
-            spacing: 8
-            // Degrades to a text-only button if the asset is missing, rather
-            // than leaving a blank gap.
-            Image {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: action.iconSource !== "" && status === Image.Ready
-                source: action.iconSource
-                // Decoded at twice the drawn size so it stays sharp on a
-                // scaled display.
-                sourceSize.width: action.iconSize * 2
-                sourceSize.height: action.iconSize * 2
-                width: visible ? action.iconSize : 0
-                height: action.iconSize
-                fillMode: Image.PreserveAspectFit
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: action.glyph !== ""
-                text: action.glyph
-                color: action.glyphColor
-                font.pixelSize: 18
-            }
-            HeartIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: action.heart
-                color: action.glyphColor
-                activeColor: action.activeColor
-                active: action.heart && action.active
-                size: 18
-                onPopped: heartBurst.play()
-            }
-            HeartBoxIcon {
-                id: heartBoxIcon
-                anchors.verticalCenter: parent.verticalCenter
-                visible: action.heartBox
-                color: action.glyphColor
-                active: action.heartBox && action.active
-                animateChanges: false
-                size: 30
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: action.label
-                color: action.labelColor
-                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-            }
-        }
-
-        // Comic pop lines off the button's top-left corner as the heart
-        // fills -- just outside it, clear of the focus ring.
-        ComicBurst {
-            id: heartBurst
-            x: -4; y: -4
-            z: 2
-        }
-
-        MouseArea {
-            id: actionArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: action.available ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: if (action.available) action.triggered()
-        }
+    component ActionButton: ActionPill {
+        padOn: browseRoot.padInControl && browseRoot.actionsFocused
+        mouseInControl: browseRoot.mouseInControl
     }
 
     contentItem: Item {
@@ -745,9 +586,8 @@ Popup {
                 onHeightChanged: browseRoot.updateTitleDock()
 
                 // ── Hero ────────────────────────────────────────────────────
-                // The Library page's Steam-style header (FrostedHero.qml), for
-                // a Browse result and a recommendation alike; what is declared
-                // inside goes into its frosted band.
+                // GameHero.qml, for a Browse result and a recommendation alike;
+                // what is declared inside goes beside the cover.
                 //
                 // A recommendation reads its own row's art first, as
                 // GameDetails does. A Browse result takes the bridge's
@@ -764,7 +604,7 @@ Popup {
                 // art is never shown only to be replaced. Art under Images/
                 // from an earlier install is SteamGridDB's already and stays
                 // first.
-                FrostedHero {
+                GameHero {
                     id: heroBanner
                     readonly property var row: browseRoot.fromRecommendation ? browseRoot.gameRow : null
                     readonly property bool lookupFirst: browseRoot.notInstalled
@@ -787,7 +627,7 @@ Popup {
                         || ""
 
                     width: parent.width
-                    height: Math.max(460, Math.round(body.height * 0.6))
+                    sidePad: browseRoot.sidePad
                     heroSource: heroBanner.rowArt(heroBanner.row && heroBanner.row.heroPath)
                                 || browseRoot.details.bannerUrl
                                 || heroBanner.steamArt(heroBanner.row && heroBanner.row.heroPath)
@@ -811,281 +651,142 @@ Popup {
                         text: browseRoot.fromRecommendation
                               ? browseRoot.gameName : (browseRoot.details.name || "")
                         color: Theme.textPrimary
-                        font.pixelSize: 40; font.bold: true
+                        font.pixelSize: heroBanner.titleSize; font.weight: Font.Black; font.letterSpacing: -1.4
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        lineHeight: 0.95
                         elide: Text.ElideRight
                     }
 
                     // The ways to keep a game, led by Play or Check on Steam for a
-                    // recommendation, and for an owned one the two numbers Steam
-                    // keeps beside its Play button. The last stop on the pad's run
-                    // sits on the same line at the far right: Uninstall for an
-                    // owned recommendation, Wishlist otherwise.
-                    Item {
+                    // recommendation. The last stop on the pad's run is Uninstall
+                    // for an owned recommendation, Wishlist otherwise.
+                    Flow {
                         width: parent.width
-                        height: actionBar.height
+                        spacing: 12
                         visible: !browseRoot.uninstallArmed
 
-                        Row {
-                            id: actionBar
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 14
+                        ActionButton {
+                            visible: browseRoot.actions.indexOf("play") >= 0
+                            big: true
+                            // Play, then Launching on green until the game is up, then Quit,
+                            // which turns red on hover with the icon and label flipped to white.
+                            readonly property bool quitHot: browseRoot.gameRunning && emphasized
+                            iconSource: browseRoot.gameLaunching ? ""
+                                      : quitHot ? "assets/quit_hover.png"
+                                      : browseRoot.gameRunning ? "assets/quit.png" : "assets/play.png"
+                            iconSize: 15
+                            label: browseRoot.gameLaunching ? "Launching" : browseRoot.gameRunning ? "Quit" : "Play"
+                            restColor: browseRoot.gameLaunching ? Theme.positive : Theme.accent
+                            hoverColor: browseRoot.gameLaunching ? Theme.positive
+                                      : browseRoot.gameRunning ? Theme.danger : Theme.bgPressed
+                            // White round a white button would not show.
+                            ringColor: browseRoot.gameRunning || browseRoot.gameLaunching
+                                       ? Theme.focusRing : Theme.blue
+                            labelColor: browseRoot.gameLaunching || quitHot ? Theme.textPrimary : Theme.textInverse
+                            focused: browseRoot.focusedKey === "play"
+                            onTriggered: browseRoot.play()
+                        }
 
-                            ActionButton {
-                                visible: browseRoot.actions.indexOf("play") >= 0
-                                // PLAY, then LAUNCHING on green until the game is up, then QUIT,
-                                // which turns red on hover with the icon and label flipped to white.
-                                readonly property bool quitHot: browseRoot.gameRunning && emphasized
-                                iconSource: browseRoot.gameLaunching ? ""
-                                          : quitHot ? "assets/quit_hover.png"
-                                          : browseRoot.gameRunning ? "assets/quit.png" : "assets/play.png"
-                                iconSize: 14
-                                label: browseRoot.gameLaunching ? "LAUNCHING" : browseRoot.gameRunning ? "QUIT" : "PLAY"
-                                restColor: browseRoot.gameLaunching ? Theme.positive : Theme.accent
-                                hoverColor: browseRoot.gameLaunching ? Theme.positive
-                                          : browseRoot.gameRunning ? Theme.danger : Theme.accent
-                                ringColor: browseRoot.gameRunning ? Theme.focusRing : Theme.positive
-                                labelColor: browseRoot.gameLaunching || quitHot ? Theme.textPrimary : Theme.textInverse
-                                focused: browseRoot.focusedKey === "play"
-                                onTriggered: browseRoot.play()
+                        // Owned, not installed: the launcher's drive
+                        // picker, then the download's progress in place.
+                        ActionButton {
+                            visible: browseRoot.actions.indexOf("install") >= 0
+                            big: true
+                            iconSource: browseRoot.isEpic ? "assets/epic.png" : "assets/steam.png"
+                            iconSize: 20
+                            label: {
+                                const s = browseRoot.installStatus
+                                if (!s) return "Install"
+                                if (s.state === "done") return "Installed"
+                                if (s.state === "paused") return "Paused " + s.percent + "%"
+                                if (s.state === "downloading") return "Installing " + s.percent + "%"
+                                return "Starting…"
                             }
+                            restColor: browseRoot.isEpic ? Theme.epicBg : Theme.steamBg
+                            hoverColor: browseRoot.isEpic ? Theme.epicBgPressed : Theme.steamBgPressed
+                            ringColor: browseRoot.isEpic ? Theme.epicAccent : Theme.steamAccent
+                            // The same sweep as the game's card while it
+                            // downloads; still while paused.
+                            sweeping: browseRoot.canCancel && !browseRoot.isPaused
+                                      && !(browseRoot.api && browseRoot.api.reduceMotion)
+                            // Ringed for as long as the download is under
+                            // way, paused included, not just under focus.
+                            outlined: browseRoot.canCancel
+                            focused: browseRoot.focusedKey === "install"
+                            onTriggered: browseRoot.install()
+                        }
+                        // Pauses the download, then resumes it.
+                        ActionButton {
+                            visible: browseRoot.notInstalled && browseRoot.canCancel
+                            label: browseRoot.isPaused ? "Resume" : "Pause"
+                            focused: browseRoot.focusedKey === "pause"
+                            onTriggered: browseRoot.togglePause()
+                        }
+                        ActionButton {
+                            visible: browseRoot.notInstalled && browseRoot.canCancel
+                            icon: "close"
+                            label: "Cancel"
+                            focused: browseRoot.focusedKey === "cancel"
+                            onTriggered: browseRoot.cancelInstall()
+                        }
 
-                            // Owned, not installed: the launcher's drive
-                            // picker, then the download's progress in place.
-                            ActionButton {
-                                visible: browseRoot.actions.indexOf("install") >= 0
-                                iconSource: browseRoot.isEpic ? "assets/epic.png" : "assets/steam.png"
-                                label: {
-                                    const s = browseRoot.installStatus
-                                    if (!s) return "INSTALL"
-                                    if (s.state === "done") return "INSTALLED"
-                                    if (s.state === "paused") return "PAUSED " + s.percent + "%"
-                                    if (s.state === "downloading") return "INSTALLING " + s.percent + "%"
-                                    return "STARTING…"
-                                }
-                                restColor: browseRoot.isEpic ? Theme.epicBg : Theme.steamBg
-                                hoverColor: browseRoot.isEpic ? Theme.epicBgPressed : Theme.steamBgPressed
-                                ringColor: browseRoot.isEpic ? Theme.epicAccent : Theme.steamAccent
-                                // The same sweep as the game's card while it
-                                // downloads; still while paused.
-                                sweeping: browseRoot.canCancel && !browseRoot.isPaused
-                                          && !(browseRoot.api && browseRoot.api.reduceMotion)
-                                // Ringed for as long as the download is under
-                                // way, paused included, not just under focus.
-                                outlined: browseRoot.canCancel
-                                focused: browseRoot.focusedKey === "install"
-                                onTriggered: browseRoot.install()
-                            }
+                        ActionButton {
+                            visible: browseRoot.actions.indexOf("steam") >= 0
+                            // Relative so it survives the module's
+                            // RESOURCE_PREFIX, as GameDetails does.
+                            iconSource: "assets/steam.png"
+                            label: "Check on Steam"
+                            focused: browseRoot.focusedKey === "steam"
+                            onTriggered: browseRoot.openSteam()
+                        }
 
-                            // Pauses the download, then resumes it: the close
-                            // button's twin, between the progress and the close
-                            // button. Two bars while it runs, the play triangle
-                            // while it is paused.
-                            Rectangle {
-                                id: pauseButton
-                                readonly property bool focused: browseRoot.focusedKey === "pause"
-                                readonly property bool emphasized:
-                                    (pauseArea.containsMouse && browseRoot.mouseInControl)
-                                    || (pauseButton.focused && browseRoot.padInControl && browseRoot.actionsFocused)
+                        ActionButton {
+                            readonly property bool tracked: browseRoot.playedState === "tracked"
+                            readonly property bool manual: browseRoot.playedState === "manual"
+                            icon: (tracked || manual) ? "check" : "plus"
+                            label: tracked ? "Played"
+                                 : manual ? (emphasized ? "Remove from Played" : "Played")
+                                 : "Add to Played"
+                            active: tracked || manual
+                            // Recorded playtime is history; only a mark
+                            // made by hand can be taken back.
+                            available: !tracked && browseRoot.actionName !== ""
+                            focused: browseRoot.focusedKey === "played"
+                            onTriggered: browseRoot.togglePlayed()
 
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: browseRoot.notInstalled && browseRoot.canCancel
-                                width: 44; height: 44; radius: 10
-                                color: pauseButton.emphasized ? "#B32A2A2A" : "#80000000"
-                                border.width: pauseButton.emphasized ? 2 : 1
-                                border.color: pauseButton.emphasized ? Theme.focusRing : Theme.borderControl
-                                scale: pauseButton.emphasized ? 1.1 : 1.0
+                            ToolTip.visible: tracked && hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: "Vortex has recorded playtime for this game"
+                        }
 
-                                Behavior on color { ColorAnimation { duration: 150 } }
-                                Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
+                        ActionButton {
+                            heart: true
+                            label: browseRoot.isFavorite ? "Favorited" : "Favorite"
+                            active: browseRoot.isFavorite
+                            activeColor: Theme.favorite
+                            available: browseRoot.actionName !== ""
+                            focused: browseRoot.focusedKey === "favorite"
+                            onTriggered: browseRoot.toggleFavorite()
+                        }
 
-                                // Pause: two white bars in close.png's 20x20 box.
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: 6
-                                    visible: !browseRoot.isPaused
-                                    Rectangle { width: 6; height: 18; radius: 1.5; color: "white" }
-                                    Rectangle { width: 6; height: 18; radius: 1.5; color: "white" }
-                                }
-                                // Play: the white triangle, nudged right so its
-                                // weight sits in the middle.
-                                Image {
-                                    anchors.centerIn: parent
-                                    anchors.horizontalCenterOffset: 1
-                                    visible: browseRoot.isPaused
-                                    width: 20; height: 20
-                                    source: "assets/play_hover.png"
-                                    sourceSize.width: 40
-                                    sourceSize.height: 40
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                }
-                                MouseArea {
-                                    id: pauseArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: browseRoot.togglePause()
-                                }
-                            }
-
-                            // Cancels the download: the same close button as
-                            // GameDetails' own, right beside its progress.
-                            Rectangle {
-                                id: cancelButton
-                                readonly property bool focused: browseRoot.focusedKey === "cancel"
-                                readonly property bool emphasized:
-                                    (cancelArea.containsMouse && browseRoot.mouseInControl)
-                                    || (cancelButton.focused && browseRoot.padInControl && browseRoot.actionsFocused)
-
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: browseRoot.notInstalled && browseRoot.canCancel
-                                width: 44; height: 44; radius: 10
-                                color: cancelButton.emphasized ? "#B32A2A2A" : "#80000000"
-                                border.width: cancelButton.emphasized ? 2 : 1
-                                border.color: cancelButton.emphasized ? Theme.focusRing : Theme.borderControl
-                                scale: cancelButton.emphasized ? 1.1 : 1.0
-
-                                Behavior on color { ColorAnimation { duration: 150 } }
-                                Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
-
-                                // White X, decoded at twice the drawn size.
-                                Image {
-                                    anchors.centerIn: parent
-                                    width: 20; height: 20
-                                    source: "assets/close.png"
-                                    sourceSize.width: 40
-                                    sourceSize.height: 40
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                }
-                                MouseArea {
-                                    id: cancelArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: browseRoot.cancelInstall()
-                                }
-                            }
-
-                            ActionButton {
-                                visible: browseRoot.actions.indexOf("steam") >= 0
-                                // Relative so it survives the module's
-                                // RESOURCE_PREFIX, as GameDetails does.
-                                iconSource: "assets/steam.png"
-                                label: "CHECK ON STEAM"
-                                restColor: Theme.steamBg
-                                hoverColor: Theme.steamBgPressed
-                                ringColor: Theme.steamAccent
-                                focused: browseRoot.focusedKey === "steam"
-                                onTriggered: browseRoot.openSteam()
-                            }
-
-                            ActionButton {
-                                readonly property bool tracked: browseRoot.playedState === "tracked"
-                                readonly property bool manual: browseRoot.playedState === "manual"
-                                glyph: (tracked || manual) ? "✓" : "+"
-                                label: tracked ? "PLAYED"
-                                     : manual ? (emphasized ? "REMOVE FROM PLAYED" : "PLAYED")
-                                     : "ADD TO PLAYED"
-                                active: tracked || manual
-                                // Recorded playtime is history; only a mark
-                                // made by hand can be taken back.
-                                available: !tracked && browseRoot.actionName !== ""
-                                focused: browseRoot.focusedKey === "played"
-                                onTriggered: browseRoot.togglePlayed()
-
-                                ToolTip.visible: tracked && hovered
-                                ToolTip.delay: 400
-                                ToolTip.text: "Vortex has recorded playtime for this game"
-                            }
-
-                            ActionButton {
-                                heart: true
-                                label: browseRoot.isFavorite ? "FAVORITED" : "FAVORITE"
-                                active: browseRoot.isFavorite
-                                activeColor: Theme.favorite
-                                available: browseRoot.actionName !== ""
-                                focused: browseRoot.focusedKey === "favorite"
-                                onTriggered: browseRoot.toggleFavorite()
-                            }
-
-
-                            // An owned recommendation's last played and playtime,
-                            // read off its library row.
-                            Row {
-                                id: playStats
-                                readonly property var row: browseRoot.gameRow
-
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: browseRoot.fromRecommendation && browseRoot.isOwned && !!playStats.row
-                                leftPadding: 18
-                                spacing: 32
-
-                                Column {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 3
-                                    Text {
-                                        text: "LAST PLAYED"
-                                        color: Theme.textMuted
-                                        font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                    }
-                                    Text {
-                                        text: playStats.row && playStats.row.lastPlayed ? playStats.row.lastPlayed : "Never"
-                                        color: Theme.textSecondary
-                                        font.pixelSize: 14
-                                    }
-                                }
-
-                                // Time actually played -- the session total with idle
-                                // taken out -- except for a Steam game showing Steam's
-                                // own figure. The caption under YOUR GAME says which.
-                                Row {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 10
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: String.fromCharCode(0xE823)   // clock
-                                        font.family: browseRoot.iconFont
-                                        font.pixelSize: 22
-                                        color: Theme.textMuted
-                                    }
-                                    Column {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 3
-                                        Text {
-                                            text: "PLAY TIME"
-                                            color: Theme.textMuted
-                                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                        }
-                                        Text {
-                                            text: playStats.row && playStats.row.playtime ? playStats.row.playtime : "0m"
-                                            color: Theme.textSecondary
-                                            font.pixelSize: 14
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Played through. Marking an unplayed game also
-                            // marks it played, for the Played tab's filter.
-                            FinishedToggle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: browseRoot.actionName !== ""
-                                checked: browseRoot.isFinished
-                                mouseInControl: browseRoot.mouseInControl
-                                focused: browseRoot.focusedKey === "finished"
-                                         && browseRoot.padInControl && browseRoot.actionsFocused
-                                onToggled: browseRoot.toggleFinished()
-                            }
+                        // Played through. Marking an unplayed game also
+                        // marks it played, for the Played tab's filter.
+                        ActionButton {
+                            visible: browseRoot.actionName !== ""
+                            icon: "check"
+                            label: "Finished"
+                            active: browseRoot.isFinished
+                            focused: browseRoot.focusedKey === "finished"
+                            onTriggered: browseRoot.toggleFinished()
                         }
 
                         ActionButton {
                             id: wishlistAction
-                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             visible: browseRoot.actions.indexOf("wishlist") >= 0
                             heartBox: true
-                            label: browseRoot.isOwned ? "OWNED"
-                                 : browseRoot.isWishlisted ? "WISHLISTED" : "ADD TO WISHLIST"
+                            label: browseRoot.isOwned ? "Owned"
+                                 : browseRoot.isWishlisted ? "Wishlisted" : "Add to wishlist"
                             active: browseRoot.isWishlisted
                             // A game you own is not one you want to buy.
                             available: !browseRoot.isOwned && browseRoot.actionName !== ""
@@ -1096,12 +797,13 @@ Popup {
                         // Owned recommendations only. Steam games hand off to
                         // Steam; a local one arms the confirm.
                         ActionButton {
-                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             visible: browseRoot.actions.indexOf("uninstall") >= 0
-                            // The lid lifts on hover or pad focus. The two PNGs
-                            // carry dangerRest and dangerIcon baked in.
+                            // Grows and lifts its lid under the pointer or the pad.
+                            scale: emphasized ? 1.06 : 1
+                            Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
                             iconSource: emphasized ? "assets/trash_open.png" : "assets/trash.png"
-                            label: "UNINSTALL"
+                            iconSize: 22
+                            label: "Uninstall"
                             hoverColor: Theme.dangerBg
                             focused: browseRoot.focusedKey === "uninstall"
                             onTriggered: browseRoot.requestUninstall()
@@ -1123,26 +825,66 @@ Popup {
                             wrapMode: Text.Wrap
                             text: browseRoot.uninstallQuestion
                             color: Theme.dangerText
-                            font.pixelSize: 16
+                            font.pixelSize: 18; font.weight: Font.DemiBold
                         }
-
                         ActionButton {
                             id: deleteButton
-                            label: "DELETE"
+                            big: true
+                            label: "Delete"
                             restColor: Theme.dangerRest
                             hoverColor: Theme.danger
                             focused: browseRoot.armedChoice === browseRoot.armedDelete
                             onTriggered: browseRoot.confirmUninstall()
                         }
-
                         ActionButton {
                             id: keepButton
-                            label: "CANCEL"
-                            hoverColor: Theme.bgInert
-                            labelColor: Theme.textBody
+                            label: "Cancel"
                             focused: browseRoot.armedChoice === browseRoot.armedCancel
                             onTriggered: browseRoot.cancelUninstall()
                         }
+                    }
+
+                    // An owned recommendation's last played and playtime,
+                    // read off its library row.
+                    Row {
+                        id: playStats
+                        readonly property var row: browseRoot.gameRow
+                        visible: browseRoot.fromRecommendation && browseRoot.isOwned && !!playStats.row
+                        spacing: 8
+
+                        Text {
+                            text: "Last played"
+                            color: Theme.textMuted
+                            font.pixelSize: 16
+                        }
+                        Text {
+                            text: playStats.row && playStats.row.lastPlayed ? playStats.row.lastPlayed : "Never"
+                            color: Theme.textPrimary
+                            font.pixelSize: 16; font.weight: Font.Bold
+                        }
+                        Item { width: 20; height: 1 }
+                        // Time actually played -- the session total with idle
+                        // taken out -- except for a Steam game showing Steam's
+                        // own figure. The line below says which.
+                        Text {
+                            text: "Play time"
+                            color: Theme.textMuted
+                            font.pixelSize: 16
+                        }
+                        Text {
+                            text: playStats.row && playStats.row.playtime ? playStats.row.playtime : "0m"
+                            color: Theme.textPrimary
+                            font.pixelSize: 16; font.weight: Font.Bold
+                        }
+                    }
+                    Text {
+                        visible: playStats.visible && playStats.row.idleSeconds > 0
+                        text: !visible ? ""
+                              : playStats.row.idleDeducted
+                                ? playStats.row.idleTime + " idle, taken out of " + playStats.row.totalPlaytime + " total"
+                                : playStats.row.idleTime + " idle observed by Vortex"
+                        color: Theme.textMuted
+                        font.pixelSize: 14
                     }
 
                     // Lent by a Steam Family member: who, under the action that
@@ -1155,324 +897,219 @@ Popup {
                             return name ? "Shared by " + name + " through Steam Family"
                                         : "Shared through Steam Family"
                         }
-                        color: Theme.steamAccent
+                        color: Theme.blueText
                         font.pixelSize: 14
                     }
                 }
 
-                // ── Body ────────────────────────────────────────────────────
-                Column {
-                    id: content
-                    x: 40
-                    width: parent.width - 80
-                    topPadding: 20
-                    bottomPadding: 50
-                    spacing: 40
-
-                    // Not for a recommendation: its own row is still on the
-                    // page, so IGDB failing loses detail rather than the game.
-                    Text {
-                        visible: !browseRoot.loading && !!browseRoot.details.error
-                                 && !browseRoot.fromRecommendation
-                        text: browseRoot.details.error || ""
-                        color: Theme.dangerText
-                        font.pixelSize: 15
-                        opacity: browseRoot.revealAt(0)
-                    }
-
-                    // Moved out of the header, which now carries only the title
-                    // and the actions, as on the Library page.
-                    Flow {
-                        width: parent.width
-                        spacing: 8
-                        visible: browseRoot.isOwned || genreRepeater.count > 0
-
-                        Rectangle {
-                            visible: browseRoot.isOwned
-                            width: libraryChip.implicitWidth + 26; height: 28; radius: 14
-                            color: Theme.overlayPositive
-                            Text {
-                                id: libraryChip
-                                anchors.centerIn: parent
-                                text: "IN LIBRARY"
-                                color: Theme.textPrimary
-                                font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                            }
-                        }
-
-                        Repeater {
-                            id: genreRepeater
-                            model: browseRoot.details.genres || []
-                            delegate: GlassChip {
-                                required property string modelData
-                                label: modelData
-                            }
-                        }
-                    }
-
-                    // Your game -- where an owned recommendation lives, and how
-                    // the header's playtime was counted. The path is a plain
-                    // readout: folder actions belong to the Library tab.
-                    Column {
-                        id: yourGame
-                        readonly property var row: browseRoot.gameRow
-                        readonly property string installDir:
-                            yourGame.row && yourGame.row.installDir ? yourGame.row.installDir : ""
-
-                        width: parent.width
-                        spacing: 14
-                        visible: browseRoot.fromRecommendation && browseRoot.isOwned && !!yourGame.row
-
-                        // The install's size, counted by the bridge off the UI
-                        // thread; see GameDetails.qml, which does the same.
-                        property double sizeBytes: -1
-                        property bool sizeCounting: false
-
-                        onInstallDirChanged: {
-                            yourGame.sizeBytes = -1
-                            yourGame.sizeCounting = false
-                            if (!browseRoot.api || yourGame.installDir === "")
-                                return
-                            yourGame.sizeBytes = browseRoot.api.requestInstallSize(yourGame.installDir)
-                            yourGame.sizeCounting = true
-                        }
-
-                        function formatSize(bytes) {
-                            const units = ["B", "KB", "MB", "GB", "TB"]
-                            let v = bytes, i = 0
-                            while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
-                            return (i === 0 ? String(v) : v.toFixed(v >= 100 ? 0 : 1)) + " " + units[i]
-                        }
-
-                        Connections {
-                            target: browseRoot.api
-                            function onInstallSizeReady(installDir, bytes) {
-                                if (installDir !== yourGame.installDir) return
-                                yourGame.sizeCounting = false
-                                yourGame.sizeBytes = bytes
-                            }
-                        }
-
-                        SectionTitle { text: "GAME PATH" }
-
-                        // A Steam game showing Steam's own figure arrives with
-                        // nothing deducted, so say which kind the header's
-                        // number is rather than leave the reader to guess.
-                        Text {
-                            visible: !!yourGame.row && yourGame.row.idleSeconds > 0
-                            text: !yourGame.row ? ""
-                                  : yourGame.row.idleDeducted
-                                    ? yourGame.row.idleTime + " idle, taken out of "
-                                      + yourGame.row.totalPlaytime + " total"
-                                    : yourGame.row.idleTime + " idle observed by Vortex"
-                            color: Theme.textMuted
-                            font.pixelSize: 14
-                        }
-
-                        Rectangle {
-                            width: Math.min(parent.width, 700); height: 55
-                            color: Theme.bgRaised
-                            radius: 8
-                            border.color: Theme.borderQuiet
-                            Text {
-                                anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 20 }
-                                // Stop short of the size so the path never runs under it.
-                                width: parent.width - 40
-                                       - (browseSizeLabel.visible ? browseSizeLabel.implicitWidth + 16 : 0)
-                                text: yourGame.installDir !== "" ? yourGame.installDir : "Unknown Path"
-                                color: Theme.textSecondary
-                                font.pixelSize: 15; font.italic: true
-                                elide: Text.ElideMiddle
-                            }
-
-                            // Size on disk, right-aligned in the box.
-                            Text {
-                                id: browseSizeLabel
-                                anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
-                                visible: yourGame.installDir !== ""
-                                         && (yourGame.sizeBytes >= 0 || yourGame.sizeCounting)
-                                text: yourGame.sizeBytes >= 0
-                                      ? yourGame.formatSize(yourGame.sizeBytes)
-                                      : "Calculating…"
-                                color: Theme.textMuted
-                                font.pixelSize: 14
-                            }
-                        }
-                    }
-
-                    // Below the chips rather than above them, so they hold
-                    // still when it goes and the sections take its place.
-                    //
+                // ── Loading ─────────────────────────────────────────────────
+                // What is left of the window under the header, so the page is
+                // no taller than the window and nothing has to be scrolled to.
+                // The gamepad stands in the middle of the clear space below the
+                // cover, which begins at the header's own foot margin, and takes
+                // its size from that space.
+                Item {
+                    id: loadingRoom
+                    readonly property real footMargin: 48    // GameHero's, under its cover
+                    readonly property real clear: loadingRoom.height + loadingRoom.footMargin
                     // One of LoadingGamepad's five colourways, picked afresh each
                     // time a load starts and never the same one twice running.
-                    Item {
-                        id: loadingIcon
-                        readonly property int variantCount: 5
-                        property int variant: 1
+                    readonly property int variantCount: 5
+                    property int variant: 1
 
-                        function pickVariant() {
-                            const next = 1 + Math.floor(Math.random() * (variantCount - 1))
-                            variant = next >= variant ? next + 1 : next
-                        }
+                    function pickVariant() {
+                        const next = 1 + Math.floor(Math.random() * (variantCount - 1))
+                        variant = next >= variant ? next + 1 : next
+                    }
 
-                        visible: browseRoot.loading
-                        onVisibleChanged: if (visible) pickVariant()
-                        Component.onCompleted: pickVariant()
-                        width: parent.width
-                        height: 380
-
-                        LoadingGamepad {
-                            anchors.centerIn: parent
-                            anchors.verticalCenterOffset: -36
-                            width: 360; height: 315
-                            variant: loadingIcon.variant
-                            running: parent.visible
+                    visible: browseRoot.loading
+                    width: parent.width
+                    height: Math.max(48, Math.floor(body.height - heroBanner.height))
+                    Accessible.role: Accessible.Animation
+                    Accessible.name: "Loading details"
+                    onVisibleChanged: {
+                        if (loadingRoom.visible) {
+                            loadingRoom.pickVariant()
+                            gamepadIn.restart()
                         }
                     }
+                    Component.onCompleted: loadingRoom.pickVariant()
 
-                    // About
-                    AboutSection {
-                        id: aboutSection
-                        width: parent.width
-                        details: browseRoot.details
-                        padFocused: pageFocus.zone === "about" && browseRoot.padInControl
-                        visible: !browseRoot.loading && aboutSection.hasContent
-                        opacity: browseRoot.revealAt(0)
-                        transform: Translate { y: 16 * (1 - browseRoot.revealAt(0)) }
+                    LoadingGamepad {
+                        id: gamepad
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: Math.round((loadingRoom.clear - height) / 2) - loadingRoom.footMargin
+                        height: Math.max(72, Math.min(160, loadingRoom.clear * 0.6))
+                        width: height * 8 / 7
+                        variant: loadingRoom.variant
+                        running: loadingRoom.visible
                     }
-
-                    // Details
-                    FactsSection {
-                        id: factsSection
-                        width: parent.width
-                        details: browseRoot.details
-                        // A recommendation's own row answers wherever IGDB has
-                        // nothing, so a game IGDB never resolved still shows
-                        // everything GameDetails used to.
-                        row: browseRoot.fromRecommendation ? browseRoot.gameRow : null
-                        visible: !browseRoot.loading && factsSection.facts.length > 0
-                        padFocused: pageFocus.zone === "facts" && browseRoot.padInControl
-                        opacity: browseRoot.revealAt(1)
-                        transform: Translate { y: 16 * (1 - browseRoot.revealAt(1)) }
-                    }
-
-                    // Trailers
-                    TrailerStrip {
-                        id: trailerStrip
-                        width: parent.width
-                        focusedIndex: pageFocus.zone === "trailers" ? pageFocus.trailerIndex : -1
-                        trailers: pageMedia.trailers
-                        mouseInControl: browseRoot.mouseInControl
-                        visible: !browseRoot.loading && pageMedia.trailers.length > 0
-                        opacity: browseRoot.revealAt(2)
-                        transform: Translate { y: 16 * (1 - browseRoot.revealAt(2)) }
-                        onPicked: (index) => pageMedia.openTrailer(index)
-                    }
-
-                    // Screenshots
-                    ScreenshotStrip {
-                        id: screenshotStrip
-                        width: parent.width
-                        focusedIndex: pageFocus.zone === "screenshots" ? pageFocus.shotIndex : -1
-                        screenshots: pageMedia.screenshots
-                        mouseInControl: browseRoot.mouseInControl
-                        visible: !browseRoot.loading && pageMedia.screenshots.length > 0
-                        opacity: browseRoot.revealAt(2)
-                        transform: Translate { y: 16 * (1 - browseRoot.revealAt(2)) }
-                        onPicked: (index) => pageMedia.openScreenshot(index)
-                    }
-
-                    // Reviews
-                    ReviewsSection {
-                        id: reviewsSection
-                        width: parent.width
-                        api: browseRoot.api
-                        mouseInControl: browseRoot.mouseInControl
-                        focusedIndex: pageFocus.zone === "reviews" ? pageFocus.reviewIndex : -1
-                        details: browseRoot.details
-                        reviews: browseRoot.reviews
-                        // A recommendation can still have Steam reviews when
-                        // IGDB failed: the bridge fetches them off the row's app.
-                        visible: !browseRoot.loading
-                                 && (!browseRoot.details.error || browseRoot.fromRecommendation)
-                        opacity: browseRoot.revealAt(3)
-                        transform: Translate { y: 16 * (1 - browseRoot.revealAt(3)) }
+                    // Eases in, and not at all for an answer that is there at once.
+                    SequentialAnimation {
+                        id: gamepadIn
+                        PropertyAction { target: gamepad; property: "opacity"; value: 0 }
+                        PauseAnimation { duration: 120 }
+                        NumberAnimation { target: gamepad; property: "opacity"; to: 1; duration: 220; easing.type: Easing.OutCubic }
                     }
                 }
-            }
-        }
 
-        // ── Sticky title ────────────────────────────────────────────────────
-        // Slides in once the page's own title has scrolled away, and stays
-        // pinned until it scrolls back. Under CLOSE and the lightbox.
-        Rectangle {
-            id: stickyHeader
-            width: parent.width
-            height: 84
-            y: browseRoot.titleDocked ? 0 : -12
-            opacity: browseRoot.titleDocked ? 1.0 : 0.0
-            visible: opacity > 0
-            color: Theme.bgPanel
-            radius: 20
+                // ── Body ────────────────────────────────────────────────────
+                DetailsColumns {
+                    visible: !browseRoot.loading
+                    x: browseRoot.sidePad
+                    width: parent.width - 2 * browseRoot.sidePad
 
-            Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                    main: [
+                        // Not for a recommendation: its own row is still on the
+                        // page, so IGDB failing loses detail rather than the game.
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            visible: !browseRoot.loading && !!browseRoot.details.error
+                                     && !browseRoot.fromRecommendation
+                            text: browseRoot.details.error || ""
+                            color: Theme.dangerText
+                            font.pixelSize: 16
+                        },
 
-            // The banner, tinted, behind the title.
-            BannerGlass {
-                source: heroBanner.glassSource
-                radius: stickyHeader.radius
-            }
+                        AboutSection {
+                            id: aboutSection
+                            width: parent.width
+                            details: browseRoot.details
+                            padFocused: pageFocus.zone === "about" && browseRoot.padInControl
+                            visible: !browseRoot.loading && aboutSection.hasContent
+                            opacity: browseRoot.revealAt(0)
+                            transform: Translate { y: 16 * (1 - browseRoot.revealAt(0)) }
+                        },
 
-            // Keeps clicks off the content underneath. Outside the Flickable,
-            // so the wheel is passed on by hand.
-            MouseArea {
-                anchors.fill: parent
-                onWheel: (wheel) => bodyWheel.take(wheel)
-            }
+                        MediaGrid {
+                            id: trailerStrip
+                            width: parent.width
+                            title: "Trailers"
+                            video: true
+                            columns: 2
+                            items: pageMedia.trailers
+                            focusedIndex: pageFocus.zone === "trailers" ? pageFocus.trailerIndex : -1
+                            mouseInControl: browseRoot.mouseInControl
+                            visible: !browseRoot.loading && pageMedia.trailers.length > 0
+                            opacity: browseRoot.revealAt(2)
+                            transform: Translate { y: 16 * (1 - browseRoot.revealAt(2)) }
+                            onPicked: (index) => pageMedia.openTrailer(index)
+                        },
 
-            StickyTitle {
-                anchors { fill: parent; leftMargin: 40; rightMargin: 40 + 44 + 20 }
-                name: browseRoot.fromRecommendation
-                      ? browseRoot.gameName : (browseRoot.details.name || "")
-                logoSource: heroBanner.shownLogo
-            }
-        }
+                        MediaGrid {
+                            id: screenshotStrip
+                            width: parent.width
+                            title: "Screenshots"
+                            // IGDB's screenshot_med.
+                            original: Qt.size(569, 320)
+                            items: pageMedia.screenshots
+                            focusedIndex: pageFocus.zone === "screenshots" ? pageFocus.shotIndex : -1
+                            mouseInControl: browseRoot.mouseInControl
+                            visible: !browseRoot.loading && pageMedia.screenshots.length > 0
+                            opacity: browseRoot.revealAt(2)
+                            transform: Translate { y: 16 * (1 - browseRoot.revealAt(2)) }
+                            onPicked: (index) => pageMedia.openScreenshot(index)
+                        },
 
-        // CLOSE -- outside the Flickable so it stays put while the page scrolls.
-        Rectangle {
-            id: closeButton
-            readonly property bool emphasized: closeArea.containsMouse && browseRoot.mouseInControl
+                        ReviewsSection {
+                            id: reviewsSection
+                            width: parent.width
+                            api: browseRoot.api
+                            mouseInControl: browseRoot.mouseInControl
+                            focusedIndex: pageFocus.zone === "reviews" ? pageFocus.reviewIndex : -1
+                            details: browseRoot.details
+                            reviews: browseRoot.reviews
+                            // A recommendation can still have Steam reviews when
+                            // IGDB failed: the bridge fetches them off the row's app.
+                            visible: !browseRoot.loading
+                                     && (!browseRoot.details.error || browseRoot.fromRecommendation)
+                            opacity: browseRoot.revealAt(3)
+                            transform: Translate { y: 16 * (1 - browseRoot.revealAt(3)) }
+                        }
+                    ]
 
-            anchors { top: parent.top; right: parent.right; margins: 20 }
-            width: 44; height: 44; radius: 10
-            color: closeButton.emphasized ? "#B32A2A2A" : "#80000000"
-            border.width: closeButton.emphasized ? 2 : 1
-            border.color: closeButton.emphasized ? Theme.focusRing : Theme.borderControl
-            scale: closeButton.emphasized ? 1.1 : 1.0
-            Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
+                    side: [
+                        FactsSection {
+                            id: factsSection
+                            width: parent.width
+                            details: browseRoot.details
+                            // A recommendation's own row answers wherever IGDB has
+                            // nothing, so a game IGDB never resolved still shows
+                            // everything GameDetails does.
+                            row: browseRoot.fromRecommendation ? browseRoot.gameRow : null
+                            visible: !browseRoot.loading && factsSection.facts.length > 0
+                            padFocused: pageFocus.zone === "facts" && browseRoot.padInControl
+                            opacity: browseRoot.revealAt(1)
+                            transform: Translate { y: 16 * (1 - browseRoot.revealAt(1)) }
+                        },
 
-            // White X, decoded at twice the drawn size.
-            Image {
-                anchors.centerIn: parent
-                width: 20; height: 20
-                source: "assets/close.png"
-                sourceSize.width: 40
-                sourceSize.height: 40
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
-            MouseArea {
-                id: closeArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: browseRoot.close()
+                        // Where an owned recommendation lives. A plain readout:
+                        // folder actions belong to the Library tab.
+                        DetailsPanel {
+                            id: yourGame
+                            width: parent.width
+                            title: "Game path"
+                            visible: browseRoot.fromRecommendation && browseRoot.isOwned && !!yourGame.row
+
+                            readonly property var row: browseRoot.gameRow
+                            readonly property string installDir:
+                                yourGame.row && yourGame.row.installDir ? yourGame.row.installDir : ""
+
+                            // The install's size, counted by the bridge off the UI
+                            // thread; see GameDetails.qml, which does the same.
+                            property double sizeBytes: -1
+                            property bool sizeCounting: false
+
+                            onInstallDirChanged: {
+                                yourGame.sizeBytes = -1
+                                yourGame.sizeCounting = false
+                                if (!browseRoot.api || yourGame.installDir === "")
+                                    return
+                                yourGame.sizeBytes = browseRoot.api.requestInstallSize(yourGame.installDir)
+                                yourGame.sizeCounting = true
+                            }
+
+                            function formatSize(bytes) {
+                                const units = ["B", "KB", "MB", "GB", "TB"]
+                                let v = bytes, i = 0
+                                while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+                                return (i === 0 ? String(v) : v.toFixed(v >= 100 ? 0 : 1)) + " " + units[i]
+                            }
+
+                            Connections {
+                                target: browseRoot.api
+                                function onInstallSizeReady(installDir, bytes) {
+                                    if (installDir !== yourGame.installDir) return
+                                    yourGame.sizeCounting = false
+                                    yourGame.sizeBytes = bytes
+                                }
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: yourGame.installDir !== "" ? yourGame.installDir : "Unknown path"
+                                color: Theme.textBody
+                                font.pixelSize: 15
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            Text {
+                                visible: yourGame.installDir !== ""
+                                         && (yourGame.sizeBytes >= 0 || yourGame.sizeCounting)
+                                text: yourGame.sizeBytes >= 0 ? yourGame.formatSize(yourGame.sizeBytes) + " on disk"
+                                                              : "Counting its size…"
+                                color: Theme.textMuted
+                                font.pixelSize: 15
+                            }
+                        }
+                    ]
+                }
+                Item { visible: !browseRoot.loading; width: 1; height: 72 }
             }
         }
 
         // ── Lightboxes ──────────────────────────────────────────────────────
-        // Over everything, CLOSE included; see DetailsMedia.qml.
+        // Over everything; see DetailsMedia.qml.
         ScreenshotLightbox {
             anchors.fill: parent
             media: pageMedia

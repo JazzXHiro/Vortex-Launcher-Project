@@ -369,6 +369,10 @@ class VortexBridge : public QObject {
     // Whether the name and store mark under each Library, Favorites and Played
     // card are dropped, leaving the cover alone. On unless turned off.
     Q_PROPERTY(bool         hideCardTitles READ hideCardTitles NOTIFY hideCardTitlesChanged)
+    // Whether the side menu is open or folded away to its button.
+    Q_PROPERTY(bool         sideMenuOpen READ sideMenuOpen NOTIFY sideMenuOpenChanged)
+    // The game page before the current one, picked under Settings > Appearances.
+    Q_PROPERTY(bool         classicGamePage READ classicGamePage NOTIFY classicGamePageChanged)
     // Whether Browse's rails -- newly announced, new releases and upcoming --
     // keep only games enough people follow on IGDB. On unless turned off; off
     // lets the placeholder listings through.
@@ -387,7 +391,7 @@ class VortexBridge : public QObject {
     // (loadAiSlopBlocked): [{ steamAppId, igdbId, name, owned, why, marked,
     // flagged }], library games first. Empty until loaded.
     Q_PROPERTY(QVariantList aiSlopBlocked READ aiSlopBlocked NOTIFY aiSlopBlockedChanged)
-    Q_PROPERTY(bool         aiSlopBlockedLoading READ aiSlopBlockedLoading NOTIFY aiSlopBlockedChanged)
+    Q_PROPERTY(bool         aiSlopBlockedLoading READ aiSlopBlockedLoading NOTIFY aiSlopBlockedLoadingChanged)
     // The Browse rails folded to their titles, by id ("new", "upcoming",
     // "announced"). Empty -- every rail open -- unless the user folds one.
     Q_PROPERTY(QStringList  browseFoldedRails READ browseFoldedRails NOTIFY browseFoldedRailsChanged)
@@ -589,6 +593,8 @@ public:
     int          trailerQuality()     const { return m_trailerQuality; }
     double       cardScale() const { return m_cardScale; }
     bool         hideCardTitles() const { return m_hideCardTitles; }
+    bool         sideMenuOpen() const { return m_sideMenuOpen; }
+    bool         classicGamePage() const { return m_classicGamePage; }
     bool         browseHypedOnly() const { return m_browseHypedOnly; }
     bool         aiSlopFilter() const { return m_aiSlopFilter; }
     QVariantList aiSlopMarks() const { return m_aiSlopMarks; }
@@ -981,6 +987,10 @@ public:
     // Persists the "hide game names" toggle. Display only.
     Q_INVOKABLE void   setHideCardTitles(bool enabled);
 
+    // Persists whether the side menu is open. Display only.
+    Q_INVOKABLE void   setSideMenuOpen(bool open);
+    Q_INVOKABLE void   setClassicGamePage(bool classic);
+
     // Persists the Upcoming rail's hype filter and refetches the rail.
     Q_INVOKABLE void   setBrowseHypedOnly(bool enabled);
 
@@ -1349,11 +1359,14 @@ signals:
     void trailerQualityChanged();
     void cardScaleChanged();
     void hideCardTitlesChanged();
+    void sideMenuOpenChanged();
+    void classicGamePageChanged();
     void browseHypedOnlyChanged();
     void aiSlopFilterChanged();
     void aiSlopMarksChanged();
     void aiSlopAllowedChanged();
     void aiSlopBlockedChanged();
+    void aiSlopBlockedLoadingChanged();
     void browseFoldedRailsChanged();
     void showUninstalledChanged();
     void ownedSteamGamesChanged();
@@ -1906,6 +1919,8 @@ private:
     int                     m_trailerQuality = 0;      // 0 = Auto
     double                  m_cardScale = 0.85;
     bool                    m_hideCardTitles = true;
+    bool                    m_sideMenuOpen = true;
+    bool                    m_classicGamePage = false;
     bool                    m_browseHypedOnly = true;
     QStringList             m_browseFoldedRails;
 

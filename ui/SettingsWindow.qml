@@ -5,14 +5,14 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import Vortex
 
-// Floating settings panel. The left column lists setting sections; the right
+// The settings page. The left column lists setting sections; the right
 // pane shows the active one. New sections go in the `sections` list and get
 // their own page, in the same order, in the StackLayout below.
 Popup {
     id: settingsRoot
 
     property var api: vortexApi
-    readonly property var sections: ["General", "UI", "Directories", "Emulators", "Removed games", "Recommendations", "Connections"]
+    readonly property var sections: ["General", "UI", "Appearances", "Directories", "Emulators", "Removed games", "AI blocked games", "Recommendations", "Connections"]
     property string activeSection: "General"
     property string statusMessage: ""
     // The Emulators page's own line. Kept through the open that PLAY on a
@@ -27,14 +27,10 @@ Popup {
         settingsRoot.selectPlatform(platform);
         settingsRoot.switchStatus = text;
         settingsRoot.keepSwitchStatus = !settingsRoot.visible;
-        if (settingsRoot.visible) {
-            settingsRoot.openEmulators();
-        } else {
-            settingsRoot.activeSection = "Emulators";
-            settingsRoot.settleEmulators(true);
+        settingsRoot.openConsole(settingsRoot.emuPlatform);
+        if (!settingsRoot.visible)
             settingsRoot.open();
-            settingsRoot.padReset();
-        }
+        settingsRoot.padReset();
         settingsRoot.statusWanted = true;
         Qt.callLater(settingsRoot.showStatusLine);
     }
@@ -46,43 +42,37 @@ Popup {
             emulatorsPage.contentY = Math.max(0, emulatorsPage.contentHeight - emulatorsPage.height);
     }
 
-    // ── Emulators: the two-panel view ───────────────────────────────────────
-    // Clicking Emulators slides a list of platforms out from behind the right
-    // pane, over the section list; the right pane shows the selected one's
-    // settings. Going back slides the list away again and leaves the right
-    // pane as it is.
-    //
-    // emusOpen is where the view is going and emuSlide how far the list is out
-    // (0 to 1). moveEmulators() takes the next step from wherever things are,
-    // on every change of direction and at the end of every animation, so a
-    // click midway turns the slide round on the spot.
+    // ── Emulators: the consoles, and one's page ─────────────────────────────
+    // The section shows the list of consoles; picking one opens its page over
+    // the list, and All consoles (or Back) returns to it. `list` is the bridge
+    // property its emulators are in.
     readonly property var emuPlatforms: [
-        { id: "switch",    name: "Nintendo Switch" },
-        { id: "3ds",       name: "Nintendo 3DS" },
-        { id: "ds",        name: "Nintendo DS" },
-        { id: "n64",       name: "Nintendo 64" },
-        { id: "nes",       name: "NES / Famicom" },
-        { id: "snes",      name: "SNES / Super Famicom" },
-        { id: "a2600",     name: "Atari 2600" },
-        { id: "a5200",     name: "Atari 5200" },
-        { id: "a7800",     name: "Atari 7800" },
-        { id: "jaguar",    name: "Atari Jaguar" },
-        { id: "genesis",   name: "Genesis / 32X / CD" },
-        { id: "saturn",    name: "Sega Saturn" },
-        { id: "dreamcast", name: "Sega Dreamcast" },
-        { id: "cdi",       name: "Philips CD-i" },
-        { id: "gb",        name: "Game Boy / Color / Advance" },
-        { id: "ps1",       name: "PlayStation" },
-        { id: "psp",       name: "PlayStation Portable" },
-        { id: "ps2",       name: "PlayStation 2" },
-        { id: "gc",        name: "GameCube" },
-        { id: "wii",       name: "Wii" },
-        { id: "wiiu",      name: "Wii U" },
-        { id: "xbox",      name: "Original Xbox" },
-        { id: "x360",      name: "Xbox 360" },
-        { id: "ps3",       name: "PlayStation 3" },
-        { id: "ps4",       name: "PlayStation 4" },
-        { id: "vita",      name: "PS Vita" }
+        { id: "switch",     name: "Nintendo Switch",             list: "switchEmulators" },
+        { id: "3ds",        name: "Nintendo 3DS",                list: "n3dsEmulators" },
+        { id: "ds",         name: "Nintendo DS",                 list: "dsEmulators" },
+        { id: "n64",        name: "Nintendo 64",                 list: "n64Emulators" },
+        { id: "nes",        name: "NES / Famicom",               list: "nesEmulators" },
+        { id: "snes",       name: "SNES / Super Famicom",        list: "snesEmulators" },
+        { id: "a2600",      name: "Atari 2600",                  list: "a2600Emulators" },
+        { id: "a5200",      name: "Atari 5200",                  list: "a5200Emulators" },
+        { id: "a7800",      name: "Atari 7800",                  list: "a7800Emulators" },
+        { id: "jaguar",     name: "Atari Jaguar",                list: "jaguarEmulators" },
+        { id: "genesis",    name: "Genesis / 32X / CD",          list: "genesisEmulators" },
+        { id: "saturn",     name: "Sega Saturn",                 list: "saturnEmulators" },
+        { id: "dreamcast",  name: "Sega Dreamcast",              list: "dreamcastEmulators" },
+        { id: "cdi",        name: "Philips CD-i",                list: "cdiEmulators" },
+        { id: "gb",         name: "Game Boy / Color / Advance",  list: "gbEmulators" },
+        { id: "ps1",        name: "PlayStation",                 list: "ps1Emulators" },
+        { id: "psp",        name: "PlayStation Portable",        list: "pspEmulators" },
+        { id: "ps2",        name: "PlayStation 2",               list: "ps2Emulators" },
+        { id: "gc",         name: "GameCube",                    list: "gcEmulators" },
+        { id: "wii",        name: "Wii",                         list: "wiiEmulators" },
+        { id: "wiiu",       name: "Wii U",                       list: "wiiuEmulators" },
+        { id: "xbox",       name: "Original Xbox",               list: "xboxEmulators" },
+        { id: "x360",       name: "Xbox 360",                    list: "xbox360Emulators" },
+        { id: "ps3",        name: "PlayStation 3",               list: "ps3Emulators" },
+        { id: "ps4",        name: "PlayStation 4",               list: "ps4Emulators" },
+        { id: "vita",       name: "PS Vita",                     list: "vitaEmulators" }
     ]
     property string emuPlatform: "switch"
     readonly property int emuPlatformIndex: {
@@ -91,115 +81,47 @@ Popup {
         return 0
     }
 
-    property bool emusOpen: false
-    property real emuSlide: 0
-    // The platform list's opacity, and the right pane's.
-    property real listFade: 0
-    property real pageFade: 1
-    // The section the right pane shows: activeSection, except while the old
-    // one fades out for Emulators.
-    property string shownSection: "General"
-
-    NumberAnimation {
-        id: slideAnim
-        target: settingsRoot; property: "emuSlide"
-        duration: 300; easing.type: Easing.OutCubic
-        onFinished: settingsRoot.moveEmulators()
-    }
-    NumberAnimation {
-        id: pageAnim
-        target: settingsRoot; property: "pageFade"
-        duration: 150
-        onFinished: settingsRoot.moveEmulators()
-    }
-    NumberAnimation {
-        id: listAnim
-        target: settingsRoot; property: "listFade"
-        duration: 150
-    }
-    function animateTo(anim, value) {
-        if (anim.running ? anim.to === value : settingsRoot[anim.property] === value)
-            return
-        anim.to = value
-        anim.restart()
+    // What the list says beside a console: the emulator its games start in.
+    function setUpText(emulators) {
+        if (!emulators.length)
+            return "Not set up"
+        let first = emulators[0]
+        for (let i = 0; i < emulators.length; ++i)
+            if (emulators[i].isDefault === true)
+                first = emulators[i]
+        return first.brand + (emulators.length > 1 ? " + " + (emulators.length - 1) + " more" : "")
     }
 
-    function openEmulators() {
-        if (settingsRoot.emusOpen)
-            return
+    // A console's page is open over the list.
+    property bool consoleOpen: false
+
+    function openConsole(id) {
         settingsRoot.commitSlide()
-        settingsRoot.emusOpen = true
+        settingsRoot.selectPlatform(id)
         settingsRoot.activeSection = "Emulators"
-        settingsRoot.padLevel = "platforms"
-        settingsRoot.padOnBack = false
+        settingsRoot.consoleOpen = true
+        settingsRoot.padItem = null
+        emulatorsPage.contentY = 0
+        if (settingsRoot.padLevel === "platforms")
+            settingsRoot.padEnterPage()
+    }
+    function closeConsole() {
+        if (!settingsRoot.consoleOpen)
+            return
+        settingsRoot.consoleOpen = false
+        settingsRoot.padItem = null
+        if (settingsRoot.padLevel === "page")
+            settingsRoot.padLevel = "platforms"
         platformList.positionViewAtIndex(settingsRoot.emuPlatformIndex, ListView.Contain)
-        settingsRoot.moveEmulators()
-    }
-    function closeEmulators() {
-        if (!settingsRoot.emusOpen)
-            return
-        settingsRoot.emusOpen = false
-        settingsRoot.padLevel = "sidebar"
-        settingsRoot.moveEmulators()
     }
 
-    function moveEmulators() {
-        const swap = settingsRoot.shownSection !== settingsRoot.activeSection
-        if (settingsRoot.emusOpen && settingsRoot.emuSlide < 1) {
-            // From rest the right pane empties before anything moves. Turned
-            // round midway, it only has to when it shows another section.
-            if (settingsRoot.emuSlide === 0 || swap) {
-                if (settingsRoot.pageFade > 0) {
-                    settingsRoot.animateTo(pageAnim, 0)
-                    if (settingsRoot.emuSlide === 0)
-                        return
-                } else {
-                    settingsRoot.shownSection = settingsRoot.activeSection
-                }
-            }
-            settingsRoot.animateTo(slideAnim, 1)
-            return
-        }
-        if (!settingsRoot.emusOpen) {
-            if (settingsRoot.emuSlide > 0) {
-                settingsRoot.animateTo(slideAnim, 0)
-            } else {
-                slideAnim.stop()
-                listAnim.stop()
-                settingsRoot.listFade = 0
-            }
-        }
-        if (swap && settingsRoot.pageFade > 0) {
-            settingsRoot.animateTo(pageAnim, 0)
-            return
-        }
-        settingsRoot.shownSection = settingsRoot.activeSection
-        settingsRoot.animateTo(pageAnim, 1)
-        if (settingsRoot.emusOpen)
-            settingsRoot.animateTo(listAnim, 1)
-    }
-
-    // Straight to either end, with nothing moving: for a panel not on screen.
-    function settleEmulators(open) {
-        slideAnim.stop()
-        pageAnim.stop()
-        listAnim.stop()
-        settingsRoot.emusOpen = open
-        settingsRoot.emuSlide = open ? 1 : 0
-        settingsRoot.listFade = open ? 1 : 0
-        settingsRoot.pageFade = 1
-        settingsRoot.shownSection = settingsRoot.activeSection
-        if (open)
-            platformList.positionViewAtIndex(settingsRoot.emuPlatformIndex, ListView.Contain)
-    }
-
-    // A section picked in the sidebar, shown at once.
+    // A section picked in the sidebar. Emulators picked again closes the
+    // console that is open.
     function showSection(name) {
+        settingsRoot.commitSlide()
         settingsRoot.armedIndex = -1
+        settingsRoot.consoleOpen = false
         settingsRoot.activeSection = name
-        pageAnim.stop()
-        settingsRoot.pageFade = 1
-        settingsRoot.shownSection = name
     }
 
     function selectPlatform(id) {
@@ -216,6 +138,8 @@ Popup {
     // -1. main.qml sizes the cards from this during the drag, and only the
     // release is handed to the bridge and written to settings.json.
     property real cardScalePreview: -1
+    // What Reset puts it back to: m_cardScale's own start in vortex_bridge.h.
+    readonly property real defaultCardScale: 0.85
 
     // While that slider is held the whole panel drops to translucent white
     // outlines -- no fills, no text -- so the cards resizing behind it stay in
@@ -228,8 +152,7 @@ Popup {
     // main.qml hands the pad's input to the pad* functions below while the
     // panel is up. Two levels: the section list on the left (up/down picks a
     // section, A or right goes into it) and the page itself (B comes back).
-    // Emulators has a third between them, its platform list ("platforms"),
-    // with the back button above the first platform.
+    // Emulators has a third between them, its list of consoles ("platforms").
     //
     // On a page the stops are found rather than listed: every control that
     // declares `padTarget` is one, and up/down/left/right move to the nearest
@@ -241,8 +164,6 @@ Popup {
     readonly property bool padInControl: settingsRoot.pad ? settingsRoot.pad.padInControl : false
     readonly property bool padShowing: settingsRoot.padInControl && settingsRoot.visible
     property string padLevel: "sidebar"
-    // In the platform list: on its back button.
-    property bool padOnBack: false
     property Item padItem: null
     property int padRow: 0
     // On an armed directory row: 0 is REMOVE, 1 CANCEL. Starts on CANCEL so
@@ -252,28 +173,27 @@ Popup {
     property bool padSliding: false
 
     // For main.qml's controller hint bar.
-    readonly property bool padMenuOpen: moodPicker.popup.visible
-    // The AI slop filter's list window, over this panel; it takes the pad.
-    readonly property bool aiListOpen: aiSlopListWindow.visible
-    readonly property string aiListSection: aiSlopListWindow.activeSection
+    // On the AI blocked games' list, which walks its own rows.
+    readonly property bool aiListOpen:
+        settingsRoot.activeSection === "AI blocked games" && settingsRoot.padLevel === "page"
+    readonly property string aiListSection: aiBlockedPage.activeSection
     readonly property bool padArmed: settingsRoot.armedIndex >= 0
 
     readonly property bool padOnList:
         settingsRoot.activeSection === "Directories" || settingsRoot.activeSection === "Removed games"
 
     function padReset() {
-        settingsRoot.padLevel = settingsRoot.emusOpen ? "platforms" : "sidebar"
-        settingsRoot.padOnBack = false
+        // A console's page opened for the user (showEmulatorStatus) is where
+        // the pad starts, too.
+        settingsRoot.padLevel = settingsRoot.consoleOpen ? "page" : "sidebar"
         settingsRoot.padItem = null
         settingsRoot.padRow = 0
         settingsRoot.padArmedChoice = 1
-        moodPicker.popup.close()
     }
 
     onActiveSectionChanged: {
         settingsRoot.padItem = null
         settingsRoot.padRow = 0
-        moodPicker.popup.close()
         settingsRoot.updateRing()
     }
     onPadItemChanged: settingsRoot.updateRing()
@@ -289,6 +209,7 @@ Popup {
         switch (settingsRoot.activeSection) {
         case "General":         return generalPage
         case "UI":              return uiPage
+        case "Appearances":     return appearancesPage
         case "Emulators":       return emulatorsPage
         case "Recommendations": return recsPage
         case "Connections":     return connectionsPage
@@ -386,7 +307,7 @@ Popup {
         const top = f.mapToItem(page.contentItem, 0, 0).y
         const limit = Math.max(0, page.contentHeight - page.height)
         if (top - 12 < page.contentY)
-            page.contentY = Math.max(0, top - 12)
+            page.contentY = top < 140 ? 0 : top - 12
         else if (top + f.height + 12 > page.contentY + page.height)
             page.contentY = Math.min(limit, top + f.height + 12 - page.height)
     }
@@ -491,36 +412,34 @@ Popup {
 
     // ── The platform list ───────────────────────────────────────────────────
     function padPlatformMove(direction) {
-        if (settingsRoot.emuSlide < 1)
-            return
-        if (direction === "right") {
-            if (!settingsRoot.padOnBack)
-                settingsRoot.padEnterPage()
-            return
-        }
-        if (direction !== "up" && direction !== "down")
-            return
         const at = settingsRoot.emuPlatformIndex
-        if (settingsRoot.padOnBack) {
-            settingsRoot.padOnBack = direction === "up"
-        } else if (direction === "up" && at === 0) {
-            settingsRoot.padOnBack = true
+        if (direction === "right") {
+            settingsRoot.openConsole(settingsRoot.emuPlatform)
+        } else if (direction === "left") {
+            settingsRoot.padLevel = "sidebar"
         } else {
-            const next = Math.min(settingsRoot.emuPlatforms.length - 1, at + (direction === "down" ? 1 : -1))
+            const next = Math.max(0, Math.min(settingsRoot.emuPlatforms.length - 1,
+                                              at + (direction === "down" ? 1 : -1)))
             settingsRoot.selectPlatform(settingsRoot.emuPlatforms[next].id)
         }
     }
 
     // Where a page goes back to.
     function padLeavePage() {
-        settingsRoot.padLevel = settingsRoot.emusOpen ? "platforms" : "sidebar"
-        settingsRoot.padOnBack = false
+        if (settingsRoot.consoleOpen)
+            settingsRoot.closeConsole()
+        else
+            settingsRoot.padLevel = "sidebar"
     }
 
     // ── Entry points from main.qml ──────────────────────────────────────────
     function padEnterPage() {
-        if (settingsRoot.activeSection === "Emulators" && !settingsRoot.emusOpen) {
-            settingsRoot.openEmulators()
+        if (settingsRoot.activeSection === "AI blocked games") {
+            settingsRoot.padLevel = "page"
+            return
+        }
+        if (settingsRoot.activeSection === "Emulators" && !settingsRoot.consoleOpen) {
+            settingsRoot.padLevel = "platforms"
             return
         }
         if (settingsRoot.padOnList) {
@@ -536,8 +455,9 @@ Popup {
     }
 
     function padNavigate(direction) {
-        if (aiSlopListWindow.visible) {
-            aiSlopListWindow.padNavigate(direction)
+        if (settingsRoot.aiListOpen) {
+            if (!aiBlockedPage.padNavigate(direction))
+                settingsRoot.padLevel = "sidebar"
             return
         }
         if (settingsRoot.padLevel === "sidebar") {
@@ -550,19 +470,11 @@ Popup {
             const at = settingsRoot.sections.indexOf(settingsRoot.activeSection)
             const next = Math.max(0, Math.min(settingsRoot.sections.length - 1,
                                               at + (direction === "down" ? 1 : -1)))
-            // Emulators too only shows its page here; A or right opens it.
             settingsRoot.showSection(settingsRoot.sections[next])
             return
         }
         if (settingsRoot.padLevel === "platforms") {
             settingsRoot.padPlatformMove(direction)
-            return
-        }
-
-        // The mood dropdown open: up/down walk its list.
-        if (moodPicker.popup.visible) {
-            if (direction === "down") moodPicker.incrementCurrentIndex()
-            else if (direction === "up") moodPicker.decrementCurrentIndex()
             return
         }
 
@@ -587,23 +499,16 @@ Popup {
     }
 
     function padAccept() {
-        if (aiSlopListWindow.visible) {
-            aiSlopListWindow.padAccept()
+        if (settingsRoot.aiListOpen) {
+            aiBlockedPage.padAccept()
             return
         }
-        if (settingsRoot.padLevel === "platforms" && settingsRoot.padOnBack) {
-            settingsRoot.closeEmulators()
+        if (settingsRoot.padLevel === "platforms") {
+            settingsRoot.openConsole(settingsRoot.emuPlatform)
             return
         }
         if (settingsRoot.padLevel !== "page") {
             settingsRoot.padEnterPage()
-            return
-        }
-        if (moodPicker.popup.visible) {
-            const i = moodPicker.highlightedIndex
-            if (i >= 0 && settingsRoot.api)
-                settingsRoot.api.setMood(settingsRoot.moods[i].id)
-            moodPicker.popup.close()
             return
         }
         if (settingsRoot.padOnList) {
@@ -618,14 +523,10 @@ Popup {
 
     // True when Back was used here; false lets main.qml close the panel.
     function padBack() {
-        if (aiSlopListWindow.visible)
-            return aiSlopListWindow.padBack()
-        if (moodPicker.popup.visible) {
-            moodPicker.popup.close()
+        if (settingsRoot.aiListOpen && aiBlockedPage.padBack())
             return true
-        }
         if (settingsRoot.padLevel === "platforms") {
-            settingsRoot.closeEmulators()
+            settingsRoot.padLevel = "sidebar"
             return true
         }
         if (settingsRoot.padLevel !== "page")
@@ -654,8 +555,8 @@ Popup {
 
     // X: on Directories, the ADD DIRECTORY shortcut.
     function padX() {
-        if (aiSlopListWindow.visible) {
-            aiSlopListWindow.padFocusSearch()
+        if (settingsRoot.aiListOpen) {
+            aiBlockedPage.padFocusSearch()
             return
         }
         if (settingsRoot.activeSection === "Directories")
@@ -665,7 +566,7 @@ Popup {
     // Right stick: left/right move the selected slider (or the page's only
     // one), up/down scroll the page when it is a scrolling one.
     function padAdjust(direction) {
-        if (aiSlopListWindow.visible)
+        if (settingsRoot.aiListOpen)
             return
         if (direction === "left" || direction === "right") {
             const slider = settingsRoot.padItem && settingsRoot.padItem.padSlider
@@ -709,13 +610,10 @@ Popup {
     }
     onClosed: {
         settingsRoot.commitSlide()
-        aiSlopListWindow.close()
-        // It opens again collapsed.
+        // It opens again on the list.
         settingsRoot.statusWanted = false
-        settingsRoot.settleEmulators(false)
+        settingsRoot.consoleOpen = false
     }
-
-    AiSlopListWindow { id: aiSlopListWindow }
 
     // ── The selection ring ──────────────────────────────────────────────────
     function currentFrame() {
@@ -746,15 +644,14 @@ Popup {
     }
 
     // Mood ids match scoring.MOOD_LABELS / MOOD_NAMES in analytics/scoring.py
-    // and the picker cards in main.qml. The names are user-visible in both
-    // places — explain() writes "Fits your <name> mood" onto the cards — so
-    // they must not drift apart. The accents no longer can: both this list and
-    // main.qml's cards read them from Theme.
+    // and the start screen in main.qml. The names are user-visible in all of
+    // them, since explain() writes "Fits your <name> mood" onto the cards, so
+    // they must not drift apart.
     readonly property var moods: [
-        { id: 3, name: "Neutral",     icon: "🎯", accent: Theme.moodNeutral },
-        { id: 0, name: "Relaxed",     icon: "🌿", accent: Theme.moodRelaxed },
-        { id: 1, name: "Competitive", icon: "⚔️", accent: Theme.moodCompetitive },
-        { id: 2, name: "Immersive",   icon: "🌌", accent: Theme.moodImmersive }
+        { value: 3, label: "Neutral" },
+        { value: 0, label: "Relaxed" },
+        { value: 1, label: "Competitive" },
+        { value: 2, label: "Immersive" }
     ]
 
     // Position of a mood id in `moods`. Falls back to 0 — Neutral, which is
@@ -762,7 +659,7 @@ Popup {
     // something to show.
     function moodIndex(id) {
         for (let i = 0; i < settingsRoot.moods.length; ++i) {
-            if (settingsRoot.moods[i].id === id)
+            if (settingsRoot.moods[i].value === id)
                 return i;
         }
         return 0;
@@ -826,13 +723,36 @@ Popup {
         }
     }
 
-    width: Math.min(parent.width * 0.62, 940)
-    height: Math.min(parent.height * 0.62, 600)
-    x: (parent.width - width) / 2
-    y: (parent.height - height) / 2
-    modal: true; focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // The room main.qml leaves the pages.
+    property rect pageRect: Qt.rect(0, 0, parent ? parent.width : 0, parent ? parent.height : 0)
+    x: settingsRoot.pageRect.x
+    y: settingsRoot.pageRect.y
+    width: settingsRoot.pageRect.width
+    height: settingsRoot.pageRect.height
+    modal: false; focus: true
+    closePolicy: Popup.NoAutoClose
     padding: 0
+
+    // One level back: a console's page, then its list. False when there was
+    // none.
+    function goBack() {
+        if (!settingsRoot.consoleOpen)
+            return false
+        settingsRoot.closeConsole()
+        return true
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: settingsRoot.visible && !aiBlockedPage.searching
+        onActivated: if (!settingsRoot.goBack()) settingsRoot.close()
+    }
+
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; to: 0.0; duration: 110; easing.type: Easing.InCubic }
+    }
 
     onOpened: {
         settingsRoot.statusMessage = "";
@@ -845,261 +765,75 @@ Popup {
         if (settingsRoot.api) settingsRoot.api.refreshLocalDirectories();
     }
 
-    // Basic's own modal dim, made explicit so it can clear while ghosted.
-    Overlay.modal: Rectangle {
-        color: settingsRoot.ghosted ? "transparent" : Theme.dim
-        Behavior on color { ColorAnimation { duration: 150 } }
-    }
-
     background: Rectangle {
-        color: settingsRoot.ghosted ? "transparent" : Theme.bgPanel
-        radius: 20
-        border.color: settingsRoot.ghosted ? Theme.ghostLine : Theme.borderQuiet
-        border.width: 1
+        color: settingsRoot.ghosted ? "transparent" : Theme.bgWindow
         Behavior on color { ColorAnimation { duration: 150 } }
-        Behavior on border.color { ColorAnimation { duration: 150 } }
     }
 
     contentItem: RowLayout {
         spacing: 0
 
         // ── LEFT COLUMN: section list ────────────────────────────────────────
-        Rectangle {
+        Item {
             id: sidebar
             Layout.preferredWidth: 230
             Layout.fillHeight: true
-            color: settingsRoot.ghosted ? "transparent" : Theme.bgSunken
-            radius: 20
-            Behavior on color { ColorAnimation { duration: 150 } }
-
-            // Square off the inner edge so only the outer corners stay rounded.
-            Rectangle {
-                anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
-                width: 20
-                color: sidebar.color
-            }
 
             Column {
-                anchors { top: parent.top; left: parent.left; right: parent.right; margins: 25 }
-                spacing: 18
-                // Under the platform list, or about to be.
-                enabled: !settingsRoot.emusOpen
+                x: 16; y: 24
+                width: parent.width - 32
+                spacing: 2
 
+                Repeater {
+                    model: settingsRoot.sections
+                    delegate: Rectangle {
+                        id: sectionButton
+                        required property string modelData
+
+                        readonly property bool active: settingsRoot.activeSection === sectionButton.modelData
+                        readonly property bool padFocused: sectionButton.active && settingsRoot.padShowing
+                                                           && settingsRoot.padLevel === "sidebar"
+
+                        width: parent.width; height: 44; radius: 6
+                        color: settingsRoot.ghosted ? "transparent"
+                             : sectionButton.active ? Theme.menuSelected
+                             : sectionArea.containsMouse && !settingsRoot.padInControl ? Theme.hoverFill : "transparent"
+                        border.width: sectionButton.padFocused ? 2 : (settingsRoot.ghosted ? 1 : 0)
+                        border.color: sectionButton.padFocused ? Theme.focusRing
+                                    : (sectionButton.active ? Theme.ghostLine : Theme.ghostLineFaint)
+                        Accessible.role: Accessible.Button
+                        Accessible.name: sectionButton.modelData
+                        Accessible.onPressAction: settingsRoot.showSection(sectionButton.modelData)
+
+                        Text {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: sectionButton.modelData
+                            color: Theme.textPrimary
+                            font.pixelSize: 17; font.weight: Font.Bold
+                            opacity: settingsRoot.ghosted ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+                        MouseArea {
+                            id: sectionArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: settingsRoot.showSection(sectionButton.modelData)
+                        }
+                    }
+                }
+
+                // Set from project() in CMakeLists.txt via main_ui.cpp.
                 Text {
-                    text: "SETTINGS"
-                    color: Theme.textFaint; font.pixelSize: 12; font.bold: true; font.letterSpacing: 2
+                    leftPadding: 14
+                    topPadding: 22
+                    text: "Vortex " + Qt.application.version
+                    color: Theme.textFaint; font.pixelSize: 14
                     opacity: settingsRoot.ghosted ? 0 : 1
                     Behavior on opacity { NumberAnimation { duration: 150 } }
                 }
-
-                Column {
-                    width: parent.width - 25
-                    spacing: 6
-
-                    Repeater {
-                        model: settingsRoot.sections
-                        delegate: Rectangle {
-                            id: sectionButton
-                            required property string modelData
-
-                            readonly property bool active:
-                                settingsRoot.activeSection === sectionButton.modelData
-                            readonly property bool padFocused:
-                                sectionButton.active && settingsRoot.padShowing
-                                && settingsRoot.padLevel === "sidebar"
-
-                            width: parent.width; height: 40; radius: 8
-                            color: settingsRoot.ghosted ? "transparent"
-                                 : sectionButton.active ? Theme.bgActive
-                                 : (sectionArea.containsMouse ? Theme.bgRaised : "transparent")
-                            border.width: sectionButton.padFocused ? 2 : (settingsRoot.ghosted ? 1 : 0)
-                            border.color: sectionButton.padFocused ? Theme.focusRing
-                                        : (sectionButton.active ? Theme.ghostLine : Theme.ghostLineFaint)
-
-                            Rectangle {
-                                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                                width: 3; height: 20; radius: 2
-                                color: settingsRoot.ghosted ? Theme.ghostLine : Theme.accent
-                                visible: sectionButton.active
-                            }
-
-                            Text {
-                                anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
-                                text: sectionButton.modelData
-                                font.pixelSize: 14
-                                font.bold: sectionButton.active
-                                color: sectionButton.active ? Theme.textPrimary : Theme.textMuted
-                                opacity: settingsRoot.ghosted ? 0 : 1
-                                Behavior on opacity { NumberAnimation { duration: 150 } }
-                            }
-
-                            MouseArea {
-                                id: sectionArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                // Either way a row armed on the Directories page is
-                                // not still armed when the user returns to it.
-                                onClicked: {
-                                    settingsRoot.armedIndex = -1;
-                                    if (sectionButton.modelData === "Emulators")
-                                        settingsRoot.openEmulators();
-                                    else
-                                        settingsRoot.showSection(sectionButton.modelData);
-                                }
-                            }
-                        }
-                    }
-                }
             }
-
-            // Set from project() in CMakeLists.txt via main_ui.cpp.
-            Text {
-                anchors { left: parent.left; bottom: parent.bottom; margins: 25 }
-                text: "VORTEX v" + Qt.application.version
-                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
-                opacity: settingsRoot.ghosted ? 0 : 1
-                Behavior on opacity { NumberAnimation { duration: 150 } }
-            }
-
-            // ── Emulators' platform list ─────────────────────────────────────────────
-            // Covers the whole column and is cut off at the divider, which it slides
-            // out from behind.
-            Item {
-                id: platformClip
-                anchors.fill: parent
-                clip: true
-                visible: settingsRoot.emuSlide > 0
-
-                // Its outline shows on the left only: the right end is past the cut.
-                Rectangle {
-                    id: platformPanel
-                    x: platformClip.width * (1 - settingsRoot.emuSlide)
-                    width: platformClip.width + radius
-                    height: parent.height
-                    radius: 20
-                    color: Theme.bgSunken
-                    border.width: 1
-                    border.color: Theme.divider
-
-                    // Keeps the mouse off the section list underneath.
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.AllButtons
-                        onWheel: (wheel) => { wheel.accepted = true }
-                    }
-
-                    Item {
-                        width: platformClip.width
-                        height: parent.height
-                        opacity: settingsRoot.listFade
-                        enabled: settingsRoot.emusOpen && settingsRoot.emuSlide === 1
-
-                        // Back to the section list; where SETTINGS is on that one.
-                        Rectangle {
-                            id: platformBack
-                            readonly property bool padFocused: settingsRoot.padShowing && settingsRoot.padOnBack
-                                                               && settingsRoot.padLevel === "platforms"
-                            x: 17; y: 17
-                            width: 32; height: 32; radius: 8
-                            color: platformBackArea.containsMouse ? Theme.bgEmphasis : "transparent"
-                            border.width: platformBack.padFocused ? 2 : 0
-                            border.color: Theme.focusRing
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "Back to settings"
-                            Accessible.onPressAction: settingsRoot.closeEmulators()
-
-                            Text {
-                                anchors.centerIn: parent
-                                // The glyph sits low in its line.
-                                anchors.verticalCenterOffset: -2
-                                text: "›"
-                                color: platformBackArea.containsMouse || platformBack.padFocused
-                                       ? Theme.textPrimary : Theme.textSecondary
-                                font.pixelSize: 24; font.bold: true
-                            }
-                            MouseArea {
-                                id: platformBackArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: settingsRoot.closeEmulators()
-                            }
-                        }
-
-                        ListView {
-                            id: platformList
-                            anchors {
-                                fill: parent
-                                topMargin: 59; bottomMargin: 20
-                                leftMargin: 14; rightMargin: 2
-                            }
-                            clip: true
-                            spacing: 6
-                            boundsBehavior: Flickable.StopAtBounds
-                            model: settingsRoot.emuPlatforms
-                            ScrollBar.vertical: VortexScrollBar { }
-
-                            // A row of the section list, by its look.
-                            delegate: Rectangle {
-                                id: platformRow
-                                required property var modelData
-                                readonly property bool active: settingsRoot.emuPlatform === platformRow.modelData.id
-                                readonly property bool padFocused: platformRow.active && settingsRoot.padShowing
-                                                                   && !settingsRoot.padOnBack
-                                                                   && settingsRoot.padLevel === "platforms"
-
-                                width: platformList.width - 14
-                                height: 40; radius: 8
-                                color: platformRow.active ? Theme.bgActive
-                                     : (platformRowArea.containsMouse ? Theme.bgRaised : "transparent")
-                                border.width: platformRow.padFocused ? 2 : 0
-                                border.color: Theme.focusRing
-
-                                Rectangle {
-                                    anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                                    width: 3; height: 20; radius: 2
-                                    color: Theme.accent
-                                    visible: platformRow.active
-                                }
-
-                                Text {
-                                    anchors {
-                                        left: parent.left; leftMargin: 18
-                                        right: parent.right; rightMargin: 6
-                                        verticalCenter: parent.verticalCenter
-                                    }
-                                    text: platformRow.modelData.name
-                                    // The one long name shrinks to fit.
-                                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 11
-                                    font.pixelSize: 14
-                                    font.bold: platformRow.active
-                                    color: platformRow.active ? Theme.textPrimary : Theme.textMuted
-                                    elide: Text.ElideRight
-                                }
-
-                                MouseArea {
-                                    id: platformRowArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        settingsRoot.padLevel = "platforms"
-                                        settingsRoot.padOnBack = false
-                                        settingsRoot.selectPlatform(platformRow.modelData.id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.preferredWidth: 1; Layout.fillHeight: true
-            color: settingsRoot.ghosted ? Theme.ghostLineFaint : Theme.divider
         }
 
         // ── RIGHT PANE: active section ───────────────────────────────────────
@@ -1133,99 +867,65 @@ Popup {
                 onTriggered: settingsRoot.updateRing()
             }
 
-            // Close button
-            Rectangle {
-                anchors { top: parent.top; right: parent.right; margins: 20 }
-                z: 5
-                width: 32; height: 32; radius: 8
-                color: closeArea.containsMouse && !settingsRoot.ghosted ? Theme.bgEmphasis : "transparent"
-                border.width: settingsRoot.ghosted ? 1 : 0
-                border.color: Theme.ghostLineFaint
-                Text {
-                    anchors.centerIn: parent; text: "✕"; color: Theme.textMuted; font.pixelSize: 14
-                    opacity: settingsRoot.ghosted ? 0 : 1
-                    Behavior on opacity { NumberAnimation { duration: 150 } }
-                }
-                MouseArea {
-                    id: closeArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: settingsRoot.close()
-                }
-            }
-
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 35
-                spacing: 18
-                opacity: settingsRoot.pageFade
-                // Faded out is not gone: nothing here takes a click unseen.
-                enabled: !settingsRoot.emusOpen || settingsRoot.emuSlide === 1
-
-                Text {
-                    Layout.fillWidth: true
-                    Layout.rightMargin: 40
-                    text: settingsRoot.shownSection === "Emulators"
-                          ? settingsRoot.emuPlatforms[settingsRoot.emuPlatformIndex].name
-                          : settingsRoot.shownSection
-                    color: Theme.textPrimary; font.pixelSize: 24; font.bold: true
-                    opacity: settingsRoot.ghosted ? 0 : 1
-                    Behavior on opacity { NumberAnimation { duration: 150 } }
-                }
+                anchors.leftMargin: settingsRoot.pageInset
+                spacing: 0
 
                 // One page per entry in `sections`, in the same order.
                 StackLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     // Its own minimum is the tallest page's, which on a short
-                    // window is more than the popup has: that pushed the
-                    // scrolling pages past the popup's bottom edge.
+                    // window is more than there is.
                     Layout.minimumHeight: 0
-                    currentIndex: settingsRoot.sections.indexOf(settingsRoot.shownSection)
+                    currentIndex: settingsRoot.sections.indexOf(settingsRoot.activeSection)
 
                     // ── PAGE: General ────────────────────────────────────────
-                    // Scrolls like Emulators: taller than the popup on a small window.
+                    // Scrolls like Emulators: taller than a small window.
                     Flickable {
                         id: generalPage
                         onContentYChanged: settingsRoot.updateRing()
 
                         clip: true
                         contentWidth: width
-                        contentHeight: generalColumn.height
+                        contentHeight: generalColumn.height + 68
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: VortexScrollBar { }
 
                         ColumnLayout {
                             id: generalColumn
-                            width: generalPage.width - 14
+                            y: 28
+                            width: settingsRoot.pageWidth
                             spacing: 18
 
-                            Text {
-                                text: "TRAILERS"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                Layout.topMargin: 0
+                                text: "Trailers"
                             }
 
                             // Where a trailer's sound starts on the details page.
                             // The player's own mute button works either way.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Start trailers muted"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Trailers on a game's page play with the sound off until you unmute them."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -1239,10 +939,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     Binding {
                                         target: trailersMutedSwitch
@@ -1255,39 +956,14 @@ Popup {
                                             settingsRoot.api.setTrailersStartMuted(trailersMutedSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: trailersMutedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: trailersMutedSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (trailersMutedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: trailersMutedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: trailersMutedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: trailersMutedSwitch.checked }
 
                                     contentItem: Item {}
                                 }
                             }
 
-                            Text {
-                                Layout.topMargin: 10
-                                text: "BACKGROUND"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Background"
                             }
 
                             // Closing the launcher hands over to VortexTray.exe, a
@@ -1295,24 +971,26 @@ Popup {
                             // sessions exactly as the launcher does.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Keep tracking in the system tray"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "When you close Vortex, a small tray app keeps recording playtime for "
                                               + "games you start from Steam, shortcuts or other launchers. "
                                               + "Click its icon to open Vortex again."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -1326,10 +1004,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     Binding {
                                         target: runInTraySwitch
@@ -1342,34 +1021,13 @@ Popup {
                                             settingsRoot.api.setRunInTray(runInTraySwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: runInTraySwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: runInTraySwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (runInTraySwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: runInTraySwitch.checked ? parent.width - width - 4 : 4
-                                            color: runInTraySwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: runInTraySwitch.checked }
 
                                     contentItem: Item {}
                                 }
                             }
+
+                            RowRule { }
 
                             // Only does anything while the tray is on: it starts the
                             // tray at sign-in, so a reboot does not leave games
@@ -1379,7 +1037,6 @@ Popup {
                                 readonly property bool available: settingsRoot.api ? settingsRoot.api.runInTray : false
 
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
                                 enabled: available
                                 opacity: available ? 1 : 0.4
@@ -1387,20 +1044,23 @@ Popup {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Start with Windows"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: startWithWindowsRow.available
                                               ? "Starts the tray app when you sign in, so games are tracked after a restart "
                                                 + "without opening Vortex first."
                                               : "Turn on tray tracking first."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -1414,10 +1074,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     Binding {
                                         target: startWithWindowsSwitch
@@ -1430,39 +1091,14 @@ Popup {
                                             settingsRoot.api.setStartWithWindows(startWithWindowsSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: startWithWindowsSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: startWithWindowsSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (startWithWindowsSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: startWithWindowsSwitch.checked ? parent.width - width - 4 : 4
-                                            color: startWithWindowsSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: startWithWindowsSwitch.checked }
 
                                     contentItem: Item {}
                                 }
                             }
 
-                            Text {
-                                Layout.topMargin: 8
-                                text: "DATA"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Data"
                             }
 
                             // The IGDB catalog Discover picks from: every platform, plus
@@ -1473,7 +1109,6 @@ Popup {
                             RowLayout {
                                 id: catalogRow
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 readonly property bool busy:
@@ -1492,11 +1127,13 @@ Popup {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "IGDB game catalog"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
@@ -1524,13 +1161,14 @@ Popup {
                                                            : " Refreshes itself every 5 days; takes about 5 minutes.")
                                         }
                                         color: catalogRow.failure !== "" && !catalogRow.busy
-                                               ? Theme.caution : Theme.textMuted
-                                        font.pixelSize: 12
+                                               ? Theme.caution : Theme.textSecondary
+                                        Layout.maximumWidth: 620
+                                        font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
 
-                                Rectangle {
+                                PillButton {
                                     id: catalogButton
                                     readonly property bool padTarget: true
                                     function padActivate() {
@@ -1539,35 +1177,15 @@ Popup {
                                         if (settingsRoot.api)
                                             settingsRoot.api.refreshCatalog()
                                     }
-                                    Layout.alignment: Qt.AlignTop
-                                    implicitWidth: 92; implicitHeight: 28; radius: 14
-                                    opacity: catalogRow.busy ? 0.5 : 1.0
-                                    readonly property bool hot: catalogArea.containsMouse && !catalogRow.busy
-                                    color: hot ? Theme.accent : "transparent"
-                                    border.color: hot ? Theme.focusRing : Theme.borderControl
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: catalogRow.busy ? "UPDATING" : "REFRESH"
-                                        color: catalogButton.hot ? Theme.textInverse : Theme.textSecondary
-                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                    }
-
-                                    MouseArea {
-                                        id: catalogArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        enabled: !catalogRow.busy
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            catalogRow.failure = ""
-                                            if (settingsRoot.api)
-                                                settingsRoot.api.refreshCatalog()
-                                        }
-                                    }
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: "Refresh"
+                                    spins: true
+                                    busy: catalogRow.busy
+                                    onClicked: padActivate()
                                 }
                             }
+
+                            RowRule { }
 
                             // Every library game's SteamGridDB grid, banner and logo,
                             // downloaded again through a full scan. The old art stays
@@ -1576,7 +1194,6 @@ Popup {
                             RowLayout {
                                 id: artworkRow
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 readonly property bool busy:
@@ -1604,11 +1221,13 @@ Popup {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Artwork"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
@@ -1628,52 +1247,38 @@ Popup {
                                                    + "SteamGridDB again. Current art stays until the new art is in."
                                         }
                                         color: artworkRow.failed && !artworkRow.busy
-                                               ? Theme.caution : Theme.textMuted
-                                        font.pixelSize: 12
+                                               ? Theme.caution : Theme.textSecondary
+                                        Layout.maximumWidth: 620
+                                        font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
 
-                                Rectangle {
+                                PillButton {
                                     id: artworkButton
                                     readonly property bool padTarget: true
                                     function padActivate() { artworkRow.start() }
-                                    Layout.alignment: Qt.AlignTop
-                                    implicitWidth: 92; implicitHeight: 28; radius: 14
-                                    opacity: artworkRow.busy ? 0.5 : 1.0
-                                    readonly property bool hot: artworkArea.containsMouse && !artworkRow.busy
-                                    color: hot ? Theme.accent : "transparent"
-                                    border.color: hot ? Theme.focusRing : Theme.borderControl
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: artworkRow.busy ? "UPDATING" : "REFRESH"
-                                        color: artworkButton.hot ? Theme.textInverse : Theme.textSecondary
-                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                    }
-
-                                    MouseArea {
-                                        id: artworkArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        enabled: !artworkRow.busy
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: artworkRow.start()
-                                    }
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: "Refresh"
+                                    spins: true
+                                    busy: artworkRow.busy
+                                    onClicked: padActivate()
                                 }
                             }
                         }
                     }
 
                     // ── PAGE: UI ─────────────────────────────────────────────
-                    ColumnLayout {
+                    Item {
                         id: uiPage
+                    ColumnLayout {
+                        anchors { top: parent.top; topMargin: 28; bottom: parent.bottom }
+                        width: settingsRoot.pageWidth
                         spacing: 18
 
-                        Text {
-                            text: "GAME CARDS"
-                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                        Heading {
+                            Layout.topMargin: 0
+                            text: "Game cards"
                             opacity: settingsRoot.ghosted ? 0 : 1
                             Behavior on opacity { NumberAnimation { duration: 150 } }
                         }
@@ -1682,41 +1287,30 @@ Popup {
                         // results all follow it; the Browse rails do not. Held,
                         // it ghosts the panel (see `ghosted`) so the cards can be
                         // watched resizing, and it is saved once, on release.
-                        ColumnLayout {
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 420
-                            spacing: 3
+                            spacing: 16
 
-                            RowLayout {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 14
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "Game card size"
-                                    color: Theme.textBody; font.pixelSize: 14
-                                    opacity: settingsRoot.ghosted ? 0 : 1
-                                    Behavior on opacity { NumberAnimation { duration: 150 } }
-                                }
-
-                                // Stays readable while ghosted: it is the one
-                                // thing worth reading mid-drag.
-                                Text {
-                                    text: Math.round(cardSizeSlider.value * 100) + "%"
-                                    color: settingsRoot.ghosted ? Theme.ghostText : Theme.textSecondary
-                                    font.pixelSize: 13; font.bold: true
-                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "How large the cover art is on Library, Recommendations, Wishlist "
-                                      + "and Browse search results. 100% is the original size."
-                                color: Theme.textMuted; font.pixelSize: 12
-                                wrapMode: Text.WordWrap
+                                // Its texts are held to a width that reads well; it is not.
+                                Layout.maximumWidth: Number.POSITIVE_INFINITY
+                                spacing: 3
                                 opacity: settingsRoot.ghosted ? 0 : 1
                                 Behavior on opacity { NumberAnimation { duration: 150 } }
+
+                                Text {
+                                    text: "Game card size"
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 460
+                                    text: "How large the cover art is on Library, Recommendations, Wishlist "
+                                          + "and Browse search results. 100% is the original size."
+                                    color: Theme.textSecondary; font.pixelSize: 14
+                                    wrapMode: Text.WordWrap
+                                }
                             }
 
                             Slider {
@@ -1735,9 +1329,9 @@ Popup {
 
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                Layout.fillWidth: true
-                                Layout.topMargin: 10
-                                implicitHeight: 24
+                                Layout.preferredWidth: 200
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitHeight: 32
                                 padding: 0
 
                                 // Matches the bridge's clamp. Below 0.7 the PLAY
@@ -1788,7 +1382,7 @@ Popup {
                                     Rectangle {
                                         width: cardSizeSlider.visualPosition * parent.width
                                         height: parent.height; radius: 3
-                                        color: settingsRoot.ghosted ? "transparent" : Theme.accent
+                                        color: settingsRoot.ghosted ? "transparent" : Theme.blue
                                         border.width: settingsRoot.ghosted ? 1 : 0
                                         border.color: Theme.ghostLine
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -1807,32 +1401,60 @@ Popup {
                                     Behavior on color { ColorAnimation { duration: 150 } }
                                 }
                             }
+
+                            // Stays readable while ghosted: it is the one
+                            // thing worth reading mid-drag.
+                            Text {
+                                Layout.preferredWidth: 48
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(cardSizeSlider.value * 100) + "%"
+                                color: settingsRoot.ghosted ? Theme.ghostText : Theme.textPrimary
+                                font.pixelSize: 16; font.weight: Font.Bold
+                                Behavior on color { ColorAnimation { duration: 150 } }
+                            }
+
+                            PillButton {
+                                readonly property bool padTarget: true
+                                function padActivate() {
+                                    if (settingsRoot.api)
+                                        settingsRoot.api.setCardScale(settingsRoot.defaultCardScale)
+                                }
+                                text: "Reset"
+                                enabled: Math.abs(cardSizeSlider.value - settingsRoot.defaultCardScale) > 0.004
+                                visible: !settingsRoot.ghosted || enabled
+                                Binding on opacity { when: settingsRoot.ghosted; value: 0 }
+                                onClicked: padActivate()
+                            }
                         }
+
+                        RowRule { opacity: settingsRoot.ghosted ? 0 : 1 }
 
                         // The name and store mark under the Library, Favorites
                         // and Played covers. On by default: the art carries the
                         // card. Played and Favorites keep their caption line.
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 420
                             spacing: 14
                             opacity: settingsRoot.ghosted ? 0 : 1
                             Behavior on opacity { NumberAnimation { duration: 150 } }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                // Its texts are held to a width that reads well; it is not.
+                                Layout.maximumWidth: Number.POSITIVE_INFINITY
                                 spacing: 3
 
                                 Text {
                                     text: "Hide game names"
-                                    color: Theme.textBody; font.pixelSize: 14
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
+                                    Layout.maximumWidth: 620
                                     text: "Drops the name and store logo below the Library, "
                                           + "Favorites and Played cards, leaving the cover art."
-                                    color: Theme.textMuted; font.pixelSize: 12
+                                    color: Theme.textSecondary; font.pixelSize: 14
                                     wrapMode: Text.WordWrap
                                 }
                             }
@@ -1846,10 +1468,11 @@ Popup {
 
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                Layout.alignment: Qt.AlignTop
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.rightMargin: 8
                                 padding: 0
-                                implicitWidth: 52
-                                implicitHeight: 30
+                                implicitWidth: 46
+                                implicitHeight: 26
 
                                 Binding {
                                     target: hideTitlesSwitch
@@ -1862,39 +1485,14 @@ Popup {
                                         settingsRoot.api.setHideCardTitles(hideTitlesSwitch.checked);
                                 }
 
-                                indicator: Rectangle {
-                                    implicitWidth: 52
-                                    implicitHeight: 30
-                                    radius: height / 2
-                                    color: hideTitlesSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                    border.width: 1
-                                    border.color: hideTitlesSwitch.checked
-                                                  ? Theme.switchOn
-                                                  : (hideTitlesSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                    Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                    Rectangle {
-                                        width: 22; height: 22
-                                        radius: height / 2
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: hideTitlesSwitch.checked ? parent.width - width - 4 : 4
-                                        color: hideTitlesSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                    }
-                                }
+                                indicator: SwitchTrack { on: hideTitlesSwitch.checked }
 
                                 contentItem: Item {}
                             }
                         }
 
-                        Text {
-                            Layout.topMargin: 12
-                            text: "BROWSE"
-                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                        Heading {
+                            text: "Browse"
                             opacity: settingsRoot.ghosted ? 0 : 1
                             Behavior on opacity { NumberAnimation { duration: 150 } }
                         }
@@ -1904,26 +1502,28 @@ Popup {
                         // default: without it they fill with placeholders.
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 420
                             spacing: 14
                             opacity: settingsRoot.ghosted ? 0 : 1
                             Behavior on opacity { NumberAnimation { duration: 150 } }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                // Its texts are held to a width that reads well; it is not.
+                                Layout.maximumWidth: Number.POSITIVE_INFINITY
                                 spacing: 3
 
                                 Text {
                                     text: "Only hyped games"
-                                    color: Theme.textBody; font.pixelSize: 14
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
+                                    Layout.maximumWidth: 620
                                     text: "In Newly Announced, New Releases and Upcoming, "
                                           + "hides games few people on IGDB are following, "
                                           + "which are mostly placeholder listings."
-                                    color: Theme.textMuted; font.pixelSize: 12
+                                    color: Theme.textSecondary; font.pixelSize: 14
                                     wrapMode: Text.WordWrap
                                 }
                             }
@@ -1937,10 +1537,11 @@ Popup {
 
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                Layout.alignment: Qt.AlignTop
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.rightMargin: 8
                                 padding: 0
-                                implicitWidth: 52
-                                implicitHeight: 30
+                                implicitWidth: 46
+                                implicitHeight: 26
 
                                 Binding {
                                     target: browseHypedSwitch
@@ -1953,30 +1554,7 @@ Popup {
                                         settingsRoot.api.setBrowseHypedOnly(browseHypedSwitch.checked);
                                 }
 
-                                indicator: Rectangle {
-                                    implicitWidth: 52
-                                    implicitHeight: 30
-                                    radius: height / 2
-                                    color: browseHypedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                    border.width: 1
-                                    border.color: browseHypedSwitch.checked
-                                                  ? Theme.switchOn
-                                                  : (browseHypedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                    Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                    Rectangle {
-                                        width: 22; height: 22
-                                        radius: height / 2
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: browseHypedSwitch.checked ? parent.width - width - 4 : 4
-                                        color: browseHypedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                        Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                    }
-                                }
+                                indicator: SwitchTrack { on: browseHypedSwitch.checked }
 
                                 contentItem: Item {}
                             }
@@ -1985,196 +1563,189 @@ Popup {
                         // Holds the rows at the top of the page.
                         Item { Layout.fillHeight: true }
                     }
+                    }
+
+                    // ── PAGE: Appearances ────────────────────────────────────
+                    Item {
+                        id: appearancesPage
+
+                        ColumnLayout {
+                            y: 28
+                            width: settingsRoot.pageWidth
+                            spacing: 18
+
+                            Heading {
+                                Layout.topMargin: 0
+                                text: "Game page"
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 620
+                                text: "How a game's own page looks when you open it from any tab."
+                                color: Theme.textSecondary; font.pixelSize: 14
+                                wrapMode: Text.WordWrap
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 20
+                                PageLook {
+                                    label: "Current"
+                                    note: "Fills the page, beside the menu"
+                                    chosen: !(settingsRoot.api && settingsRoot.api.classicGamePage)
+                                    onPicked: if (settingsRoot.api) settingsRoot.api.setClassicGamePage(false)
+                                }
+                                PageLook {
+                                    label: "Previous"
+                                    note: "Opens over a blurred launcher"
+                                    classic: true
+                                    chosen: !!settingsRoot.api && settingsRoot.api.classicGamePage
+                                    onPicked: if (settingsRoot.api) settingsRoot.api.setClassicGamePage(true)
+                                }
+                            }
+
+                            // Where the shuffle button is (ArtSwapButton.qml), which
+                            // shows only with Alt held.
+                            Heading {
+                                text: "Game artwork"
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 16
+                                Rectangle {
+                                    implicitWidth: 44; implicitHeight: 44; radius: 10
+                                    color: Theme.bgRaised
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 20; height: 20
+                                        source: "assets/shuffle.png"
+                                        sourceSize: Qt.size(40, 40)
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 560
+                                    text: settingsRoot.api && settingsRoot.api.classicGamePage
+                                          ? "Hold Alt over an installed game's card, or Alt-click its page, to show this "
+                                            + "button. Click it for a different cover, banner or logo."
+                                          : "Hold Alt over an installed game's card or on its page to show this button. "
+                                            + "Click it for a different cover, banner or logo."
+                                    color: Theme.textSecondary; font.pixelSize: 16
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+                    }
 
                     // ── PAGE: Directories ────────────────────────────────────
+                    Item {
                     ColumnLayout {
-                        spacing: 18
+                        anchors { top: parent.top; topMargin: 28; bottom: parent.bottom; bottomMargin: 28 }
+                        width: settingsRoot.pageWidth
+                        spacing: 14
+
+                        Heading {
+                            Layout.topMargin: 0
+                            text: "Game folders"
+                            note: "Folders Vortex scans for locally installed games."
+                        }
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Folders Vortex scans for locally installed games."
-                            color: Theme.textMuted; font.pixelSize: 14
+                            Layout.topMargin: 10
+                            visible: dirList.count === 0
+                            text: "No game folders configured yet. Use the button below to add one."
+                            color: Theme.textSecondary; font.pixelSize: 16
                             wrapMode: Text.WordWrap
                         }
 
-                        // Directory list
-                        Rectangle {
+                        ListView {
+                            id: dirList
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            color: Theme.bgSunken; radius: 10
-                            border.color: Theme.borderQuiet; border.width: 1
+                            Layout.maximumHeight: Math.max(1, dirList.contentHeight)
+                            visible: dirList.count > 0
                             clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: settingsRoot.api ? settingsRoot.api.localDirectories : []
+                            ScrollBar.vertical: VortexScrollBar { }
 
-                            Text {
-                                anchors.centerIn: parent
-                                width: parent.width - 60
-                                visible: dirList.count === 0
-                                text: "No game folders configured yet.\nUse the button below to add one."
-                                horizontalAlignment: Text.AlignHCenter
-                                color: Theme.textFaint; font.pixelSize: 14
-                                wrapMode: Text.WordWrap
-                            }
+                            delegate: ListRow {
+                                id: dirRow
+                                required property string modelData
+                                required property int index
 
-                            ListView {
-                                id: dirList
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                clip: true
-                                spacing: 6
+                                readonly property bool armed: settingsRoot.armedIndex === dirRow.index
+                                readonly property bool padFocused:
+                                    settingsRoot.padShowing && settingsRoot.padLevel === "page"
+                                    && settingsRoot.padRow === dirRow.index
 
-                                model: settingsRoot.api ? settingsRoot.api.localDirectories : []
+                                width: dirList.width - (dirList.contentHeight > dirList.height + 1 ? 14 : 0)
+                                height: 60
+                                folder: true
 
-                                ScrollBar.vertical: VortexScrollBar { }
-
-                                delegate: Rectangle {
-                                    id: dirRow
-                                    required property string modelData
-                                    required property int index
-
-                                    readonly property bool armed: settingsRoot.armedIndex === dirRow.index
-                                    readonly property bool padFocused:
-                                        settingsRoot.padShowing && settingsRoot.padLevel === "page"
-                                        && settingsRoot.padRow === dirRow.index
-
-                                    width: dirList.width - 20
-                                    height: 46; radius: 8
-                                    color: dirRow.armed ? Theme.dangerBgSubtle : Theme.bgSurface
-                                    border.width: 1
-                                    border.color: dirRow.armed ? Theme.dangerBorder : "transparent"
-
-                                    // Hover tracking only — the row itself is not clickable.
-                                    MouseArea {
-                                        id: rowHover
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        acceptedButtons: Qt.NoButton
+                                Text {
+                                    anchors {
+                                        left: parent.left; leftMargin: 34
+                                        right: dirRow.armed ? dirConfirm.left : dirRemove.left; rightMargin: 16
+                                        verticalCenter: parent.verticalCenter
                                     }
+                                    text: dirRow.modelData
+                                    color: Theme.textPrimary; font.pixelSize: 16
+                                    elide: Text.ElideMiddle
+                                }
 
-                                    Text {
-                                        anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-                                        text: (dirRow.index + 1) + "."
-                                        color: Theme.textFaint; font.pixelSize: 13
+                                // Confirm step: removing deletes artwork, so never one click.
+                                Row {
+                                    id: dirConfirm
+                                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                    spacing: 8
+                                    visible: dirRow.armed
+
+                                    PillButton {
+                                        text: "Remove"
+                                        kind: "danger"
+                                        size: 38
+                                        focused: dirRow.padFocused && settingsRoot.padArmedChoice === 0
+                                        onClicked: settingsRoot.removeDirectory(dirRow.modelData)
                                     }
-
-                                    Text {
-                                        anchors {
-                                            left: parent.left; leftMargin: 44
-                                            right: parent.right; rightMargin: dirRow.armed ? 180 : 48
-                                            verticalCenter: parent.verticalCenter
-                                        }
-                                        text: dirRow.modelData
-                                        color: dirRow.armed ? Theme.textSecondary : Theme.textBody; font.pixelSize: 14
-                                        elide: Text.ElideMiddle
+                                    PillButton {
+                                        text: "Cancel"
+                                        size: 38
+                                        focused: dirRow.padFocused && settingsRoot.padArmedChoice === 1
+                                        onClicked: settingsRoot.armedIndex = -1
                                     }
+                                }
 
-                                    // Confirm step — removing deletes artwork, so never one click.
-                                    Row {
-                                        anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                        spacing: 8
-                                        visible: dirRow.armed
-
-                                        Rectangle {
-                                            width: 86; height: 28; radius: 14
-                                            readonly property bool padChosen: dirRow.padFocused && settingsRoot.padArmedChoice === 0
-                                            color: confirmArea.containsMouse || padChosen ? Theme.danger : Theme.dangerRest
-                                            border.width: padChosen ? 2 : 0
-                                            border.color: Theme.focusRing
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "REMOVE"
-                                                color: Theme.textPrimary; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                            }
-                                            MouseArea {
-                                                id: confirmArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: settingsRoot.removeDirectory(dirRow.modelData)
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            width: 74; height: 28; radius: 14
-                                            readonly property bool padChosen: dirRow.padFocused && settingsRoot.padArmedChoice === 1
-                                            color: cancelArea.containsMouse || padChosen ? Theme.bgEmphasis : "transparent"
-                                            border.color: padChosen ? Theme.focusRing : Theme.borderControl
-                                            border.width: padChosen ? 2 : 1
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "CANCEL"
-                                                color: Theme.textSecondary; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                            }
-                                            MouseArea {
-                                                id: cancelArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: settingsRoot.armedIndex = -1
-                                            }
-                                        }
-                                    }
-
-                                    // Remove button
-                                    Rectangle {
-                                        anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                        width: 26; height: 26; radius: 6
-                                        visible: !dirRow.armed
-                                        opacity: rowHover.containsMouse || removeArea.containsMouse
-                                                 || dirRow.padFocused ? 1.0 : 0.35
-                                        color: removeArea.containsMouse ? Theme.dangerRest : "transparent"
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "✕"
-                                            color: removeArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                            font.pixelSize: 12
-                                        }
-
-                                        MouseArea {
-                                            id: removeArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: settingsRoot.armedIndex = dirRow.index
-                                        }
-                                    }
+                                RemoveButton {
+                                    id: dirRemove
+                                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                    visible: !dirRow.armed
+                                    label: "Stop looking in this folder"
+                                    onClicked: settingsRoot.armedIndex = dirRow.index
                                 }
                             }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 15
+                            Layout.topMargin: 4
+                            spacing: 16
 
-                            Rectangle {
+                            PillButton {
                                 id: addDirButton
-                                implicitWidth: 190; implicitHeight: 42; radius: 21
-                                color: addDirArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                border.color: addDirArea.containsMouse ? Theme.focusRing : Theme.borderControl
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "+ ADD DIRECTORY"
-                                    font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                    color: addDirArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                }
-
-                                MouseArea {
-                                    id: addDirArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: settingsRoot.requestAddDirectory()
-                                }
+                                text: "Add folder"
+                                kind: "primary"
+                                onClicked: settingsRoot.requestAddDirectory()
                             }
-
                             Text {
                                 Layout.fillWidth: true
                                 text: settingsRoot.statusMessage
-                                color: Theme.textMuted; font.pixelSize: 13
+                                color: Theme.textSecondary; font.pixelSize: 15
                                 elide: Text.ElideRight
                             }
                         }
+                        Item { Layout.fillHeight: true; Layout.preferredHeight: 0 }
+                    }
                     }
 
                     // ── PAGE: Emulators ──────────────────────────────────────
@@ -2184,8 +1755,84 @@ Popup {
                     // under it what they all share: finding and adding emulators,
                     // and the status line. README.md says which emulators and
                     // folders each platform takes.
+                    Item {
+                    ListView {
+                        id: platformList
+                        anchors.fill: parent
+                        visible: !settingsRoot.consoleOpen
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: settingsRoot.emuPlatforms
+                        ScrollBar.vertical: VortexScrollBar { }
+                        header: Column {
+                            width: settingsRoot.pageWidth
+                            topPadding: 28
+                            bottomPadding: 14
+                            Heading {
+                                width: parent.width
+                                text: "Emulators"
+                                note: "Choose a console to set up what plays its games."
+                            }
+                        }
+                        footer: Item { width: 1; height: 40 }
+
+                        delegate: ListRow {
+                            id: platformRow
+                            required property var modelData
+                            required property int index
+                            readonly property var emulators:
+                                (settingsRoot.api && settingsRoot.api[platformRow.modelData.list]) || []
+                            readonly property bool padFocused:
+                                settingsRoot.padShowing && settingsRoot.padLevel === "platforms"
+                                && settingsRoot.emuPlatform === platformRow.modelData.id
+                            readonly property bool hovered: platformArea.containsMouse && !settingsRoot.padInControl
+                            width: settingsRoot.pageWidth
+                            height: 60
+                            Accessible.role: Accessible.Button
+                            Accessible.name: platformRow.modelData.name
+                            Accessible.onPressAction: settingsRoot.openConsole(platformRow.modelData.id)
+
+                            Rectangle {
+                                anchors { fill: parent; topMargin: 3; bottomMargin: 4 }
+                                radius: 6
+                                color: platformRow.hovered || platformRow.padFocused ? Theme.bgControl : "transparent"
+                                border.width: platformRow.padFocused ? 2 : 0
+                                border.color: Theme.focusRing
+                            }
+                            Text {
+                                anchors {
+                                    left: parent.left; leftMargin: 10
+                                    right: platformState.left; rightMargin: 16
+                                    verticalCenter: parent.verticalCenter
+                                }
+                                text: platformRow.modelData.name
+                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                id: platformState
+                                anchors { right: platformGo.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                                text: settingsRoot.setUpText(platformRow.emulators)
+                                color: Theme.textSecondary; font.pixelSize: 16
+                            }
+                            LineIcon {
+                                id: platformGo
+                                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                name: "right"; size: 16; weight: 3
+                            }
+                            MouseArea {
+                                id: platformArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: settingsRoot.openConsole(platformRow.modelData.id)
+                            }
+                        }
+                    }
                     Flickable {
                         id: emulatorsPage
+                        anchors.fill: parent
+                        visible: settingsRoot.consoleOpen
                         onContentYChanged: settingsRoot.updateRing()
                         onContentHeightChanged: settingsRoot.showStatusLine()
                         onHeightChanged: settingsRoot.showStatusLine()
@@ -2193,59 +1840,81 @@ Popup {
 
                         clip: true
                         contentWidth: width
-                        contentHeight: emulatorsColumn.height
+                        contentHeight: emulatorsColumn.height + 68
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: VortexScrollBar { }
 
                         ColumnLayout {
                             id: emulatorsColumn
-                            width: emulatorsPage.width - 14
+                            y: 28
+                            width: settingsRoot.pageWidth
                             spacing: 14
+
+                            PillButton {
+                                readonly property bool padTarget: true
+                                function padActivate() { settingsRoot.closeConsole() }
+                                icon: "left"
+                                text: "All consoles"
+                                onClicked: padActivate()
+                            }
+
+                            // ── The same for every platform: adding emulators ──
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 10
+                                spacing: 10
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: settingsRoot.emuPlatforms[settingsRoot.emuPlatformIndex].name
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
+                                    elide: Text.ElideRight
+                                }
+                                PillButton {
+                                    readonly property bool padTarget: true
+                                    function padActivate() { emuFolderDialog.open() }
+                                    text: "Scan a folder"
+                                    onClicked: padActivate()
+                                }
+                                PillButton {
+                                    readonly property bool padTarget: true
+                                    function padActivate() { emuFileDialog.open() }
+                                    text: "Add emulator"
+                                    kind: "primary"
+                                    onClicked: padActivate()
+                                }
+                            }
+                            RowRule { }
 
                             // ── Nintendo Switch: every emulator in use, with a default
                             // and a choice per game.
-                            Rectangle {
+                            Column {
+                                id: switchSection
                                 visible: settingsRoot.emuPlatform === "switch"
                                 Layout.fillWidth: true
-                                // Tall enough for every emulator up to four rows;
-                                // past that the list scrolls on its own.
-                                Layout.preferredHeight: Math.min(268, Math.max(110, emuList.contentHeight + 20))
-                                color: Theme.bgSunken; radius: 10
-                                border.color: Theme.borderQuiet; border.width: 1
-                                clip: true
+                                readonly property var emulators: settingsRoot.api ? settingsRoot.api.switchEmulators : []
 
                                 Text {
-                                    anchors.centerIn: parent
-                                    width: parent.width - 60
-                                    visible: emuList.count === 0
+                                    visible: switchSection.emulators.length === 0
+                                    width: emulatorsColumn.width
                                     text: settingsRoot.api && settingsRoot.api.switchScanning
                                           ? "Looking for emulators…"
-                                          : "No Switch emulator set up yet.\nScan the folder it is in, or add its exe."
-                                    horizontalAlignment: Text.AlignHCenter
-                                    color: Theme.textFaint; font.pixelSize: 14
+                                          : "No Switch emulator set up yet. Scan the folder it is in, or add its exe."
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
-                                ListView {
-                                    id: emuList
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    clip: true
-                                    spacing: 6
-                                    model: settingsRoot.api ? settingsRoot.api.switchEmulators : []
-                                    ScrollBar.vertical: VortexScrollBar { }
-
-                                    delegate: Rectangle {
+                                Repeater {
+                                    model: switchSection.emulators
+                                    delegate: ListRow {
                                         id: emuRow
                                         required property var modelData
-                                        required property int index
-                                        width: emuList.width - 20
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
+                                        width: emulatorsColumn.width
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: emuButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -2254,24 +1923,24 @@ Popup {
                                                 width: parent.width
                                                 text: emuRow.modelData.brand
                                                       + (emuRow.modelData.version ? "  " + emuRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (emuRow.modelData.missing ? "Missing: " : "") + emuRow.modelData.exe
-                                                color: emuRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: emuRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: emuButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: defaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -2279,50 +1948,21 @@ Popup {
                                                         settingsRoot.api.setDefaultSwitchEmulator(emuRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: emuRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: defaultPill.isDefault ? Theme.accent
-                                                     : (defaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: defaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: defaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: defaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: defaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: defaultPill.padActivate()
-                                                }
+                                                text: defaultPill.isDefault ? "Default" : "Make default"
+                                                active: defaultPill.isDefault
+                                                size: 38
+                                                onClicked: defaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeSwitchEmulator(emuRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: emuRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: emuRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: emuRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: parent.padActivate()
-                                                }
-                                                ToolTip.visible: emuRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -2333,24 +1973,21 @@ Popup {
                             Column {
                                 visible: settingsRoot.emuPlatform === "switch"
                                 Layout.fillWidth: true
-                                spacing: 4
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.switchRomFolders : []
 
                                 Text {
                                     text: parent.folders.length === 0
-                                          ? "No game folders yet. Add one in your emulator." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                          ? "No game folders yet. Add one in your emulator." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: parent.folders
-                                    delegate: Text {
+                                    delegate: FolderLine {
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        text: "•  " + modelData.path + "   (" + modelData.from
-                                              + (modelData.missing ? ", missing" : "") + ")"
-                                        color: modelData.missing ? Theme.dangerText : Theme.textFaint
-                                        font.pixelSize: 12
-                                        elide: Text.ElideMiddle
+                                        path: modelData.path + "   (" + modelData.from + (modelData.missing ? ", missing" : "") + ")"
+                                        missing: modelData.missing === true
                                     }
                                 }
                             }
@@ -2361,7 +1998,6 @@ Popup {
                                 id: n3dsSection
                                 visible: settingsRoot.emuPlatform === "3ds"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.n3dsEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.n3dsRomFolders : []
 
@@ -2369,23 +2005,20 @@ Popup {
                                     visible: n3dsSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "Azahar is not set up yet. Scan the folder it is in, or add azahar.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: n3dsSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: n3dsRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: n3dsRemove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -2394,63 +2027,45 @@ Popup {
                                                 width: parent.width
                                                 text: n3dsRow.modelData.brand
                                                       + (n3dsRow.modelData.version ? "  " + n3dsRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (n3dsRow.modelData.missing ? "Missing: " : "") + n3dsRow.modelData.exe
-                                                color: n3dsRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: n3dsRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: n3dsRemove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeN3dsEmulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: n3dsRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: n3dsRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: n3dsRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: n3dsRemove.padActivate()
-                                            }
-                                            ToolTip.visible: n3dsRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
                                 Text {
-                                    text: n3dsSection.folders.length === 0 ? "No game folders yet. Add one in Azahar." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: n3dsSection.folders.length === 0 ? "No game folders yet. Add one in Azahar." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: n3dsSection.folders
-                                    delegate: Text {
+                                    delegate: FolderLine {
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        text: "•  " + modelData.path + "   (" + modelData.from
-                                              + (modelData.missing ? ", missing" : "") + ")"
-                                        color: modelData.missing ? Theme.dangerText : Theme.textFaint
-                                        font.pixelSize: 12
-                                        elide: Text.ElideMiddle
+                                        path: modelData.path + "   (" + modelData.from + (modelData.missing ? ", missing" : "") + ")"
+                                        missing: modelData.missing === true
                                     }
                                 }
                             }
@@ -2464,7 +2079,6 @@ Popup {
                                 id: dsSection
                                 visible: settingsRoot.emuPlatform === "ds"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.dsEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.dsRomFolders : []
 
@@ -2472,23 +2086,20 @@ Popup {
                                     visible: dsSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No DS emulator set up yet. Scan the folder melonDS, DeSmuME or RetroArch is in."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: dsSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: dsRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: dsButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -2497,25 +2108,25 @@ Popup {
                                                 width: parent.width
                                                 text: dsRow.modelData.brand
                                                       + (dsRow.modelData.version ? "  " + dsRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (dsRow.modelData.missing ? "Missing: " : "")
                                                       + (dsRow.modelData.core ? dsRow.modelData.core : dsRow.modelData.exe)
-                                                color: dsRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: dsRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: dsButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: dsDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -2523,51 +2134,22 @@ Popup {
                                                         settingsRoot.api.setDefaultDsEmulator(dsRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: dsRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: dsDefaultPill.isDefault ? Theme.accent
-                                                     : (dsDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: dsDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: dsDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: dsDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: dsDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: dsDefaultPill.padActivate()
-                                                }
+                                                text: dsDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: dsDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: dsDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: dsRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeDsEmulator(dsRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: dsRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: dsRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: dsRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: dsRemove.padActivate()
-                                                }
-                                                ToolTip.visible: dsRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -2576,36 +2158,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: dsSection.folders.length === 0 ? "No DS game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: dsSection.folders.length === 0 ? "No DS game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: dsSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: dsFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: dsFolderRemove.visible ? dsFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + dsFolderRow.modelData.path + "   ("
+                                            text: dsFolderRow.modelData.path + "   ("
                                                   + (dsFolderRow.modelData.own ? "added here" : dsFolderRow.modelData.from)
                                                   + (dsFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: dsFolderRow.modelData.missing ? Theme.dangerText
-                                                 : dsFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : dsFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: dsFolderRemove
                                             visible: dsFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -2613,48 +2197,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeDsRomFolder(dsFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: dsFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: dsFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: dsFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: dsFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: dsFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { dsFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addDsFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addDsFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD DS FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addDsFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addDsFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: dsFolderDialog.open()
-                                    }
+                                    text: "Add DS folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -2676,7 +2233,6 @@ Popup {
                                 id: n64Section
                                 visible: settingsRoot.emuPlatform === "n64"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.n64Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.n64RomFolders : []
 
@@ -2684,23 +2240,20 @@ Popup {
                                     visible: n64Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No N64 emulator set up yet. Scan the folder Gopher64 or RetroArch is in. RetroArch needs its Mupen64Plus-Next or ParaLLEl N64 core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: n64Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: n64Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: n64Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -2709,25 +2262,25 @@ Popup {
                                                 width: parent.width
                                                 text: n64Row.modelData.brand
                                                       + (n64Row.modelData.version ? "  " + n64Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (n64Row.modelData.missing ? "Missing: " : "")
                                                       + (n64Row.modelData.core ? n64Row.modelData.core : n64Row.modelData.exe)
-                                                color: n64Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: n64Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: n64Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: n64DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -2735,51 +2288,22 @@ Popup {
                                                         settingsRoot.api.setDefaultN64Emulator(n64Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: n64Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: n64DefaultPill.isDefault ? Theme.accent
-                                                     : (n64DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: n64DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: n64DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: n64DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: n64DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: n64DefaultPill.padActivate()
-                                                }
+                                                text: n64DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: n64DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: n64DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: n64Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeN64Emulator(n64Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: n64RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: n64RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: n64RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: n64Remove.padActivate()
-                                                }
-                                                ToolTip.visible: n64RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -2788,36 +2312,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: n64Section.folders.length === 0 ? "No N64 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: n64Section.folders.length === 0 ? "No N64 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: n64Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: n64FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: n64FolderRemove.visible ? n64FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + n64FolderRow.modelData.path + "   ("
+                                            text: n64FolderRow.modelData.path + "   ("
                                                   + (n64FolderRow.modelData.own ? "added here" : n64FolderRow.modelData.from)
                                                   + (n64FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: n64FolderRow.modelData.missing ? Theme.dangerText
-                                                 : n64FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : n64FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: n64FolderRemove
                                             visible: n64FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -2825,48 +2351,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeN64RomFolder(n64FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: n64FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: n64FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: n64FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: n64FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: n64FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { n64FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addN64FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addN64FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD N64 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addN64FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addN64FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: n64FolderDialog.open()
-                                    }
+                                    text: "Add N64 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -2888,7 +2387,6 @@ Popup {
                                 id: nesSection
                                 visible: settingsRoot.emuPlatform === "nes"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.nesEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.nesRomFolders : []
 
@@ -2896,23 +2394,20 @@ Popup {
                                     visible: nesSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No NES emulator set up yet. Scan the folder Mesen or RetroArch is in. RetroArch needs its Mesen, Nestopia, FCEUmm or QuickNES core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: nesSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: nesRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: nesButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -2921,25 +2416,25 @@ Popup {
                                                 width: parent.width
                                                 text: nesRow.modelData.brand
                                                       + (nesRow.modelData.version ? "  " + nesRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (nesRow.modelData.missing ? "Missing: " : "")
                                                       + (nesRow.modelData.core ? nesRow.modelData.core : nesRow.modelData.exe)
-                                                color: nesRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: nesRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: nesButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: nesDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -2947,51 +2442,22 @@ Popup {
                                                         settingsRoot.api.setDefaultNesEmulator(nesRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: nesRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: nesDefaultPill.isDefault ? Theme.accent
-                                                     : (nesDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: nesDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: nesDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: nesDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: nesDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: nesDefaultPill.padActivate()
-                                                }
+                                                text: nesDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: nesDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: nesDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: nesRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeNesEmulator(nesRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: nesRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: nesRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: nesRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: nesRemove.padActivate()
-                                                }
-                                                ToolTip.visible: nesRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -3000,36 +2466,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: nesSection.folders.length === 0 ? "No NES game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: nesSection.folders.length === 0 ? "No NES game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: nesSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: nesFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: nesFolderRemove.visible ? nesFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + nesFolderRow.modelData.path + "   ("
+                                            text: nesFolderRow.modelData.path + "   ("
                                                   + (nesFolderRow.modelData.own ? "added here" : nesFolderRow.modelData.from)
                                                   + (nesFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: nesFolderRow.modelData.missing ? Theme.dangerText
-                                                 : nesFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : nesFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: nesFolderRemove
                                             visible: nesFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -3037,48 +2505,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeNesRomFolder(nesFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: nesFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: nesFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: nesFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: nesFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: nesFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { nesFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addNesFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addNesFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD NES FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addNesFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addNesFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: nesFolderDialog.open()
-                                    }
+                                    text: "Add NES folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -3101,7 +2542,6 @@ Popup {
                                 id: snesSection
                                 visible: settingsRoot.emuPlatform === "snes"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.snesEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.snesRomFolders : []
 
@@ -3109,23 +2549,20 @@ Popup {
                                     visible: snesSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No SNES emulator set up yet. Scan the folder Snes9x, bsnes, Mesen or RetroArch is in. RetroArch needs its Snes9x, bsnes, bsnes-hd beta or Mesen-S core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: snesSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: snesRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: snesButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -3134,25 +2571,25 @@ Popup {
                                                 width: parent.width
                                                 text: snesRow.modelData.brand
                                                       + (snesRow.modelData.version ? "  " + snesRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (snesRow.modelData.missing ? "Missing: " : "")
                                                       + (snesRow.modelData.core ? snesRow.modelData.core : snesRow.modelData.exe)
-                                                color: snesRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: snesRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: snesButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: snesDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -3160,51 +2597,22 @@ Popup {
                                                         settingsRoot.api.setDefaultSnesEmulator(snesRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: snesRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: snesDefaultPill.isDefault ? Theme.accent
-                                                     : (snesDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: snesDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: snesDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: snesDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: snesDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: snesDefaultPill.padActivate()
-                                                }
+                                                text: snesDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: snesDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: snesDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: snesRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeSnesEmulator(snesRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: snesRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: snesRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: snesRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: snesRemove.padActivate()
-                                                }
-                                                ToolTip.visible: snesRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -3213,36 +2621,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: snesSection.folders.length === 0 ? "No SNES game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: snesSection.folders.length === 0 ? "No SNES game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: snesSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: snesFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: snesFolderRemove.visible ? snesFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + snesFolderRow.modelData.path + "   ("
+                                            text: snesFolderRow.modelData.path + "   ("
                                                   + (snesFolderRow.modelData.own ? "added here" : snesFolderRow.modelData.from)
                                                   + (snesFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: snesFolderRow.modelData.missing ? Theme.dangerText
-                                                 : snesFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : snesFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: snesFolderRemove
                                             visible: snesFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -3250,48 +2660,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeSnesRomFolder(snesFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: snesFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: snesFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: snesFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: snesFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: snesFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { snesFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addSnesFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addSnesFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD SNES FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addSnesFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addSnesFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: snesFolderDialog.open()
-                                    }
+                                    text: "Add SNES folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -3313,7 +2696,6 @@ Popup {
                                 id: a2600Section
                                 visible: settingsRoot.emuPlatform === "a2600"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.a2600Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.a2600RomFolders : []
 
@@ -3321,23 +2703,20 @@ Popup {
                                     visible: a2600Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Atari 2600 emulator set up yet. Scan the folder Stella or RetroArch is in. RetroArch needs its Stella core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: a2600Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: a2600Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: a2600Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -3346,25 +2725,25 @@ Popup {
                                                 width: parent.width
                                                 text: a2600Row.modelData.brand
                                                       + (a2600Row.modelData.version ? "  " + a2600Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (a2600Row.modelData.missing ? "Missing: " : "")
                                                       + (a2600Row.modelData.core ? a2600Row.modelData.core : a2600Row.modelData.exe)
-                                                color: a2600Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: a2600Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: a2600Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: a2600DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -3372,51 +2751,22 @@ Popup {
                                                         settingsRoot.api.setDefaultA2600Emulator(a2600Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: a2600Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: a2600DefaultPill.isDefault ? Theme.accent
-                                                     : (a2600DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: a2600DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: a2600DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: a2600DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: a2600DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a2600DefaultPill.padActivate()
-                                                }
+                                                text: a2600DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: a2600DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: a2600DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: a2600Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeA2600Emulator(a2600Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: a2600RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: a2600RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: a2600RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a2600Remove.padActivate()
-                                                }
-                                                ToolTip.visible: a2600RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -3425,36 +2775,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: a2600Section.folders.length === 0 ? "No Atari 2600 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: a2600Section.folders.length === 0 ? "No Atari 2600 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: a2600Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: a2600FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: a2600FolderRemove.visible ? a2600FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + a2600FolderRow.modelData.path + "   ("
+                                            text: a2600FolderRow.modelData.path + "   ("
                                                   + (a2600FolderRow.modelData.own ? "added here" : a2600FolderRow.modelData.from)
                                                   + (a2600FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: a2600FolderRow.modelData.missing ? Theme.dangerText
-                                                 : a2600FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : a2600FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: a2600FolderRemove
                                             visible: a2600FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -3462,48 +2814,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeA2600RomFolder(a2600FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: a2600FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: a2600FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: a2600FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: a2600FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: a2600FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { a2600FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addA2600FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addA2600FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD ATARI 2600 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addA2600FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addA2600FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: a2600FolderDialog.open()
-                                    }
+                                    text: "Add Atari 2600 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -3525,7 +2850,6 @@ Popup {
                                 id: a5200Section
                                 visible: settingsRoot.emuPlatform === "a5200"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.a5200Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.a5200RomFolders : []
 
@@ -3533,23 +2857,20 @@ Popup {
                                     visible: a5200Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Atari 5200 emulator set up yet. Scan the folder Altirra or RetroArch is in. RetroArch needs its a5200 core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: a5200Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: a5200Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: a5200Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -3558,25 +2879,25 @@ Popup {
                                                 width: parent.width
                                                 text: a5200Row.modelData.brand
                                                       + (a5200Row.modelData.version ? "  " + a5200Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (a5200Row.modelData.missing ? "Missing: " : "")
                                                       + (a5200Row.modelData.core ? a5200Row.modelData.core : a5200Row.modelData.exe)
-                                                color: a5200Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: a5200Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: a5200Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: a5200DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -3584,51 +2905,22 @@ Popup {
                                                         settingsRoot.api.setDefaultA5200Emulator(a5200Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: a5200Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: a5200DefaultPill.isDefault ? Theme.accent
-                                                     : (a5200DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: a5200DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: a5200DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: a5200DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: a5200DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a5200DefaultPill.padActivate()
-                                                }
+                                                text: a5200DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: a5200DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: a5200DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: a5200Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeA5200Emulator(a5200Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: a5200RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: a5200RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: a5200RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a5200Remove.padActivate()
-                                                }
-                                                ToolTip.visible: a5200RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -3637,36 +2929,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: a5200Section.folders.length === 0 ? "No Atari 5200 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: a5200Section.folders.length === 0 ? "No Atari 5200 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: a5200Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: a5200FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: a5200FolderRemove.visible ? a5200FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + a5200FolderRow.modelData.path + "   ("
+                                            text: a5200FolderRow.modelData.path + "   ("
                                                   + (a5200FolderRow.modelData.own ? "added here" : a5200FolderRow.modelData.from)
                                                   + (a5200FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: a5200FolderRow.modelData.missing ? Theme.dangerText
-                                                 : a5200FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : a5200FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: a5200FolderRemove
                                             visible: a5200FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -3674,48 +2968,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeA5200RomFolder(a5200FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: a5200FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: a5200FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: a5200FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: a5200FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: a5200FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { a5200FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addA5200FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addA5200FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD ATARI 5200 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addA5200FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addA5200FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: a5200FolderDialog.open()
-                                    }
+                                    text: "Add Atari 5200 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -3737,7 +3004,6 @@ Popup {
                                 id: a7800Section
                                 visible: settingsRoot.emuPlatform === "a7800"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.a7800Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.a7800RomFolders : []
 
@@ -3745,23 +3011,20 @@ Popup {
                                     visible: a7800Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Atari 7800 emulator set up yet. Scan the folder A7800 or RetroArch is in. RetroArch needs its ProSystem core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: a7800Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: a7800Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: a7800Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -3770,25 +3033,25 @@ Popup {
                                                 width: parent.width
                                                 text: a7800Row.modelData.brand
                                                       + (a7800Row.modelData.version ? "  " + a7800Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (a7800Row.modelData.missing ? "Missing: " : "")
                                                       + (a7800Row.modelData.core ? a7800Row.modelData.core : a7800Row.modelData.exe)
-                                                color: a7800Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: a7800Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: a7800Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: a7800DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -3796,51 +3059,22 @@ Popup {
                                                         settingsRoot.api.setDefaultA7800Emulator(a7800Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: a7800Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: a7800DefaultPill.isDefault ? Theme.accent
-                                                     : (a7800DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: a7800DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: a7800DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: a7800DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: a7800DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a7800DefaultPill.padActivate()
-                                                }
+                                                text: a7800DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: a7800DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: a7800DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: a7800Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeA7800Emulator(a7800Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: a7800RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: a7800RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: a7800RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: a7800Remove.padActivate()
-                                                }
-                                                ToolTip.visible: a7800RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -3849,36 +3083,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: a7800Section.folders.length === 0 ? "No Atari 7800 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: a7800Section.folders.length === 0 ? "No Atari 7800 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: a7800Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: a7800FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: a7800FolderRemove.visible ? a7800FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + a7800FolderRow.modelData.path + "   ("
+                                            text: a7800FolderRow.modelData.path + "   ("
                                                   + (a7800FolderRow.modelData.own ? "added here" : a7800FolderRow.modelData.from)
                                                   + (a7800FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: a7800FolderRow.modelData.missing ? Theme.dangerText
-                                                 : a7800FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : a7800FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: a7800FolderRemove
                                             visible: a7800FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -3886,48 +3122,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeA7800RomFolder(a7800FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: a7800FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: a7800FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: a7800FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: a7800FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: a7800FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { a7800FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addA7800FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addA7800FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD ATARI 7800 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addA7800FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addA7800FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: a7800FolderDialog.open()
-                                    }
+                                    text: "Add Atari 7800 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -3949,7 +3158,6 @@ Popup {
                                 id: jaguarSection
                                 visible: settingsRoot.emuPlatform === "jaguar"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.jaguarEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.jaguarRomFolders : []
 
@@ -3957,23 +3165,20 @@ Popup {
                                     visible: jaguarSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Atari Jaguar emulator set up yet. Scan the folder BigPEmu or RetroArch is in. RetroArch needs its Virtual Jaguar core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: jaguarSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: jaguarRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: jaguarButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -3982,25 +3187,25 @@ Popup {
                                                 width: parent.width
                                                 text: jaguarRow.modelData.brand
                                                       + (jaguarRow.modelData.version ? "  " + jaguarRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (jaguarRow.modelData.missing ? "Missing: " : "")
                                                       + (jaguarRow.modelData.core ? jaguarRow.modelData.core : jaguarRow.modelData.exe)
-                                                color: jaguarRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: jaguarRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: jaguarButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: jaguarDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -4008,51 +3213,22 @@ Popup {
                                                         settingsRoot.api.setDefaultJaguarEmulator(jaguarRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: jaguarRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: jaguarDefaultPill.isDefault ? Theme.accent
-                                                     : (jaguarDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: jaguarDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: jaguarDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: jaguarDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: jaguarDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: jaguarDefaultPill.padActivate()
-                                                }
+                                                text: jaguarDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: jaguarDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: jaguarDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: jaguarRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeJaguarEmulator(jaguarRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: jaguarRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: jaguarRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: jaguarRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: jaguarRemove.padActivate()
-                                                }
-                                                ToolTip.visible: jaguarRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -4061,36 +3237,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: jaguarSection.folders.length === 0 ? "No Atari Jaguar game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: jaguarSection.folders.length === 0 ? "No Atari Jaguar game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: jaguarSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: jaguarFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: jaguarFolderRemove.visible ? jaguarFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + jaguarFolderRow.modelData.path + "   ("
+                                            text: jaguarFolderRow.modelData.path + "   ("
                                                   + (jaguarFolderRow.modelData.own ? "added here" : jaguarFolderRow.modelData.from)
                                                   + (jaguarFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: jaguarFolderRow.modelData.missing ? Theme.dangerText
-                                                 : jaguarFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : jaguarFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: jaguarFolderRemove
                                             visible: jaguarFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -4098,48 +3276,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeJaguarRomFolder(jaguarFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: jaguarFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: jaguarFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: jaguarFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: jaguarFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: jaguarFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { jaguarFolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addJaguarFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addJaguarFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD ATARI JAGUAR FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addJaguarFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addJaguarFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: jaguarFolderDialog.open()
-                                    }
+                                    text: "Add Atari Jaguar folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -4162,7 +3313,6 @@ Popup {
                                 id: genesisSection
                                 visible: settingsRoot.emuPlatform === "genesis"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.genesisEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.genesisRomFolders : []
 
@@ -4170,23 +3320,20 @@ Popup {
                                     visible: genesisSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Sega emulator set up yet. Scan the folder BlastEm, ares, Kega Fusion or RetroArch is in. RetroArch needs its Genesis Plus GX, PicoDrive or BlastEm core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: genesisSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: genesisRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: genesisButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -4195,28 +3342,28 @@ Popup {
                                                 width: parent.width
                                                 text: genesisRow.modelData.brand
                                                       + (genesisRow.modelData.version ? "  " + genesisRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (genesisRow.modelData.missing ? "Missing: " : "")
                                                       + (genesisRow.modelData.core ? genesisRow.modelData.core : genesisRow.modelData.exe)
-                                                color: genesisRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: genesisRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: genesisButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
                                             // One default per console, for the consoles it plays.
                                             Repeater {
                                                 model: genesisRow.modelData.plays
-                                                delegate: Rectangle {
+                                                delegate: PillButton {
                                                     id: genesisDefaultPill
                                                     required property string modelData
                                                     readonly property bool padTarget: true
@@ -4231,24 +3378,11 @@ Popup {
                                                         genesisRow.modelData.defaultFor.indexOf(genesisDefaultPill.modelData) >= 0
                                                     // Three of the long pills would leave the name no room:
                                                     // one that is not the default shows its mark only.
-                                                    width: genesisDefaultPill.isDefault ? 108 : 48; height: 28; radius: 14
-                                                    color: genesisDefaultPill.isDefault ? Theme.accent
-                                                         : (genesisDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                    border.color: genesisDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: genesisDefaultPill.mark + (genesisDefaultPill.isDefault ? " DEFAULT" : "")
-                                                        color: genesisDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                    }
-                                                    MouseArea {
-                                                        id: genesisDefaultArea
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: genesisDefaultPill.padActivate()
-                                                    }
-                                                    ToolTip.visible: genesisDefaultArea.containsMouse
+                                                    text: genesisDefaultPill.mark + (genesisDefaultPill.isDefault ? " default" : "")
+                                                    active: genesisDefaultPill.isDefault
+                                                    size: 38
+                                                    onClicked: genesisDefaultPill.padActivate()
+                                                    ToolTip.visible: genesisDefaultPill.hovered
                                                     ToolTip.delay: 400
                                                     ToolTip.text: genesisDefaultPill.isDefault
                                                                   ? "The emulator " + genesisDefaultPill.modelData + " games start in"
@@ -4257,31 +3391,15 @@ Popup {
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: genesisRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeGenesisEmulator(genesisRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: genesisRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: genesisRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: genesisRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: genesisRemove.padActivate()
-                                                }
-                                                ToolTip.visible: genesisRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -4290,36 +3408,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: genesisSection.folders.length === 0 ? "No Genesis, 32X or Sega CD game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: genesisSection.folders.length === 0 ? "No Genesis, 32X or Sega CD game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: genesisSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: genesisFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: genesisFolderRemove.visible ? genesisFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + genesisFolderRow.modelData.path + "   ("
+                                            text: genesisFolderRow.modelData.path + "   ("
                                                   + (genesisFolderRow.modelData.own ? "added here" : genesisFolderRow.modelData.from)
                                                   + (genesisFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: genesisFolderRow.modelData.missing ? Theme.dangerText
-                                                 : genesisFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : genesisFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: genesisFolderRemove
                                             visible: genesisFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -4327,48 +3447,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeGenesisRomFolder(genesisFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: genesisFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: genesisFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: genesisFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: genesisFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: genesisFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { genesisFolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addGenesisFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addGenesisFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD SEGA FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addGenesisFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addGenesisFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: genesisFolderDialog.open()
-                                    }
+                                    text: "Add Sega folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -4391,7 +3484,6 @@ Popup {
                                 id: saturnSection
                                 visible: settingsRoot.emuPlatform === "saturn"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.saturnEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.saturnRomFolders : []
 
@@ -4399,23 +3491,20 @@ Popup {
                                     visible: saturnSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Saturn emulator set up yet. Scan the folder Ymir, YabaSanshiro, Mednafen or RetroArch is in. RetroArch needs its Beetle Saturn, YabaSanshiro, Yabause or Kronos core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: saturnSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: saturnRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: saturnButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -4424,25 +3513,25 @@ Popup {
                                                 width: parent.width
                                                 text: saturnRow.modelData.brand
                                                       + (saturnRow.modelData.version ? "  " + saturnRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (saturnRow.modelData.missing ? "Missing: " : "")
                                                       + (saturnRow.modelData.core ? saturnRow.modelData.core : saturnRow.modelData.exe)
-                                                color: saturnRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: saturnRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: saturnButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: saturnDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -4450,51 +3539,22 @@ Popup {
                                                         settingsRoot.api.setDefaultSaturnEmulator(saturnRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: saturnRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: saturnDefaultPill.isDefault ? Theme.accent
-                                                     : (saturnDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: saturnDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: saturnDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: saturnDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: saturnDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: saturnDefaultPill.padActivate()
-                                                }
+                                                text: saturnDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: saturnDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: saturnDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: saturnRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeSaturnEmulator(saturnRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: saturnRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: saturnRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: saturnRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: saturnRemove.padActivate()
-                                                }
-                                                ToolTip.visible: saturnRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -4503,36 +3563,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: saturnSection.folders.length === 0 ? "No Saturn game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: saturnSection.folders.length === 0 ? "No Saturn game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: saturnSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: saturnFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: saturnFolderRemove.visible ? saturnFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + saturnFolderRow.modelData.path + "   ("
+                                            text: saturnFolderRow.modelData.path + "   ("
                                                   + (saturnFolderRow.modelData.own ? "added here" : saturnFolderRow.modelData.from)
                                                   + (saturnFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: saturnFolderRow.modelData.missing ? Theme.dangerText
-                                                 : saturnFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : saturnFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: saturnFolderRemove
                                             visible: saturnFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -4540,48 +3602,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeSaturnRomFolder(saturnFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: saturnFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: saturnFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: saturnFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: saturnFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: saturnFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { saturnFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addSaturnFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addSaturnFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD SATURN FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addSaturnFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addSaturnFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: saturnFolderDialog.open()
-                                    }
+                                    text: "Add Saturn folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -4603,7 +3638,6 @@ Popup {
                                 id: dreamcastSection
                                 visible: settingsRoot.emuPlatform === "dreamcast"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.dreamcastEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.dreamcastRomFolders : []
 
@@ -4611,23 +3645,20 @@ Popup {
                                     visible: dreamcastSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Dreamcast emulator set up yet. Scan the folder Flycast or RetroArch is in. RetroArch needs its Flycast core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: dreamcastSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: dreamcastRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: dreamcastButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -4636,25 +3667,25 @@ Popup {
                                                 width: parent.width
                                                 text: dreamcastRow.modelData.brand
                                                       + (dreamcastRow.modelData.version ? "  " + dreamcastRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (dreamcastRow.modelData.missing ? "Missing: " : "")
                                                       + (dreamcastRow.modelData.core ? dreamcastRow.modelData.core : dreamcastRow.modelData.exe)
-                                                color: dreamcastRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: dreamcastRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: dreamcastButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: dreamcastDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -4662,51 +3693,22 @@ Popup {
                                                         settingsRoot.api.setDefaultDreamcastEmulator(dreamcastRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: dreamcastRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: dreamcastDefaultPill.isDefault ? Theme.accent
-                                                     : (dreamcastDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: dreamcastDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: dreamcastDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: dreamcastDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: dreamcastDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: dreamcastDefaultPill.padActivate()
-                                                }
+                                                text: dreamcastDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: dreamcastDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: dreamcastDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: dreamcastRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeDreamcastEmulator(dreamcastRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: dreamcastRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: dreamcastRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: dreamcastRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: dreamcastRemove.padActivate()
-                                                }
-                                                ToolTip.visible: dreamcastRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -4715,36 +3717,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: dreamcastSection.folders.length === 0 ? "No Dreamcast game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: dreamcastSection.folders.length === 0 ? "No Dreamcast game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: dreamcastSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: dreamcastFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: dreamcastFolderRemove.visible ? dreamcastFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + dreamcastFolderRow.modelData.path + "   ("
+                                            text: dreamcastFolderRow.modelData.path + "   ("
                                                   + (dreamcastFolderRow.modelData.own ? "added here" : dreamcastFolderRow.modelData.from)
                                                   + (dreamcastFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: dreamcastFolderRow.modelData.missing ? Theme.dangerText
-                                                 : dreamcastFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : dreamcastFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: dreamcastFolderRemove
                                             visible: dreamcastFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -4752,48 +3756,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeDreamcastRomFolder(dreamcastFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: dreamcastFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: dreamcastFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: dreamcastFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: dreamcastFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: dreamcastFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { dreamcastFolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addDreamcastFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addDreamcastFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD DREAMCAST FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addDreamcastFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addDreamcastFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: dreamcastFolderDialog.open()
-                                    }
+                                    text: "Add Dreamcast folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -4815,7 +3792,6 @@ Popup {
                                 id: cdiSection
                                 visible: settingsRoot.emuPlatform === "cdi"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.cdiEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.cdiRomFolders : []
 
@@ -4823,23 +3799,20 @@ Popup {
                                     visible: cdiSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No CD-i emulator set up yet. Scan the folder openCDi or RetroArch is in. RetroArch needs its SAME CDi or CDi 2015 core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: cdiSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: cdiRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: cdiButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -4848,25 +3821,25 @@ Popup {
                                                 width: parent.width
                                                 text: cdiRow.modelData.brand
                                                       + (cdiRow.modelData.version ? "  " + cdiRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (cdiRow.modelData.missing ? "Missing: " : "")
                                                       + (cdiRow.modelData.core ? cdiRow.modelData.core : cdiRow.modelData.exe)
-                                                color: cdiRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: cdiRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: cdiButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: cdiDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -4874,51 +3847,22 @@ Popup {
                                                         settingsRoot.api.setDefaultCdiEmulator(cdiRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: cdiRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: cdiDefaultPill.isDefault ? Theme.accent
-                                                     : (cdiDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: cdiDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: cdiDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: cdiDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: cdiDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: cdiDefaultPill.padActivate()
-                                                }
+                                                text: cdiDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: cdiDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: cdiDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: cdiRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeCdiEmulator(cdiRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: cdiRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: cdiRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: cdiRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: cdiRemove.padActivate()
-                                                }
-                                                ToolTip.visible: cdiRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -4927,36 +3871,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: cdiSection.folders.length === 0 ? "No CD-i game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: cdiSection.folders.length === 0 ? "No CD-i game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: cdiSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: cdiFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: cdiFolderRemove.visible ? cdiFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + cdiFolderRow.modelData.path + "   ("
+                                            text: cdiFolderRow.modelData.path + "   ("
                                                   + (cdiFolderRow.modelData.own ? "added here" : cdiFolderRow.modelData.from)
                                                   + (cdiFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: cdiFolderRow.modelData.missing ? Theme.dangerText
-                                                 : cdiFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : cdiFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: cdiFolderRemove
                                             visible: cdiFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -4964,48 +3910,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeCdiRomFolder(cdiFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: cdiFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: cdiFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: cdiFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: cdiFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: cdiFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { cdiFolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addCdiFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addCdiFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD CD-I FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addCdiFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addCdiFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: cdiFolderDialog.open()
-                                    }
+                                    text: "Add CD-I folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -5028,7 +3947,6 @@ Popup {
                                 id: gbSection
                                 visible: settingsRoot.emuPlatform === "gb"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.gbEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.gbRomFolders : []
 
@@ -5036,23 +3954,20 @@ Popup {
                                     visible: gbSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No Game Boy emulator set up yet. Scan the folder mGBA, SameBoy, Mesen or RetroArch is in. RetroArch needs its mGBA or SameBoy core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: gbSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: gbRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: gbButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -5061,29 +3976,29 @@ Popup {
                                                 width: parent.width
                                                 text: gbRow.modelData.brand
                                                       + (gbRow.modelData.version ? "  " + gbRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (gbRow.modelData.missing ? "Missing: " : "")
                                                       + (gbRow.modelData.core ? gbRow.modelData.core : gbRow.modelData.exe)
-                                                color: gbRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: gbRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: gbButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
                                             // One default for GB and GBC games, one for GBA
                                             // games; SameBoy has only the first.
                                             Repeater {
                                                 model: gbRow.modelData.playsGba ? ["GB", "GBA"] : ["GB"]
-                                                delegate: Rectangle {
+                                                delegate: PillButton {
                                                     id: gbDefaultPill
                                                     required property string modelData
                                                     readonly property bool padTarget: true
@@ -5095,24 +4010,11 @@ Popup {
                                                     readonly property bool isDefault: gbDefaultPill.modelData === "GBA"
                                                                                       ? gbRow.modelData.isDefaultGba === true
                                                                                       : gbRow.modelData.isDefaultGb === true
-                                                    width: 142; height: 28; radius: 14
-                                                    color: gbDefaultPill.isDefault ? Theme.accent
-                                                         : (gbDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                    border.color: gbDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: gbDefaultPill.modelData + (gbDefaultPill.isDefault ? " DEFAULT" : " MAKE DEFAULT")
-                                                        color: gbDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                    }
-                                                    MouseArea {
-                                                        id: gbDefaultArea
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: gbDefaultPill.padActivate()
-                                                    }
-                                                    ToolTip.visible: gbDefaultArea.containsMouse
+                                                    text: gbDefaultPill.modelData + (gbDefaultPill.isDefault ? " default" : ": make default")
+                                                    active: gbDefaultPill.isDefault
+                                                    size: 38
+                                                    onClicked: gbDefaultPill.padActivate()
+                                                    ToolTip.visible: gbDefaultPill.hovered
                                                     ToolTip.delay: 400
                                                     ToolTip.text: gbDefaultPill.modelData === "GBA"
                                                                   ? "The emulator Game Boy Advance games start in"
@@ -5121,31 +4023,15 @@ Popup {
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: gbRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeGbEmulator(gbRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: gbRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: gbRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: gbRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: gbRemove.padActivate()
-                                                }
-                                                ToolTip.visible: gbRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -5154,36 +4040,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: gbSection.folders.length === 0 ? "No Game Boy or GBA game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: gbSection.folders.length === 0 ? "No Game Boy or GBA game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: gbSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: gbFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: gbFolderRemove.visible ? gbFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + gbFolderRow.modelData.path + "   ("
+                                            text: gbFolderRow.modelData.path + "   ("
                                                   + (gbFolderRow.modelData.own ? "added here" : gbFolderRow.modelData.from)
                                                   + (gbFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: gbFolderRow.modelData.missing ? Theme.dangerText
-                                                 : gbFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : gbFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: gbFolderRemove
                                             visible: gbFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -5191,48 +4079,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeGbRomFolder(gbFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: gbFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: gbFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: gbFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: gbFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: gbFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { gbFolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addGbFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addGbFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD GAME BOY FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addGbFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addGbFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: gbFolderDialog.open()
-                                    }
+                                    text: "Add Game Boy folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -5254,7 +4115,6 @@ Popup {
                                 id: ps1Section
                                 visible: settingsRoot.emuPlatform === "ps1"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.ps1Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.ps1RomFolders : []
 
@@ -5262,23 +4122,20 @@ Popup {
                                     visible: ps1Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No PS1 emulator set up yet. Scan the folder DuckStation or RetroArch is in. RetroArch needs its Beetle PSX HW, Beetle PSX, SwanStation or PCSX ReARMed core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: ps1Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: ps1Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: ps1Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -5287,25 +4144,25 @@ Popup {
                                                 width: parent.width
                                                 text: ps1Row.modelData.brand
                                                       + (ps1Row.modelData.version ? "  " + ps1Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (ps1Row.modelData.missing ? "Missing: " : "")
                                                       + (ps1Row.modelData.core ? ps1Row.modelData.core : ps1Row.modelData.exe)
-                                                color: ps1Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: ps1Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: ps1Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: ps1DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -5313,51 +4170,22 @@ Popup {
                                                         settingsRoot.api.setDefaultPs1Emulator(ps1Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: ps1Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: ps1DefaultPill.isDefault ? Theme.accent
-                                                     : (ps1DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: ps1DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: ps1DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: ps1DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: ps1DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: ps1DefaultPill.padActivate()
-                                                }
+                                                text: ps1DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: ps1DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: ps1DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: ps1Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removePs1Emulator(ps1Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: ps1RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: ps1RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: ps1RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: ps1Remove.padActivate()
-                                                }
-                                                ToolTip.visible: ps1RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -5366,36 +4194,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: ps1Section.folders.length === 0 ? "No PS1 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: ps1Section.folders.length === 0 ? "No PS1 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: ps1Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: ps1FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: ps1FolderRemove.visible ? ps1FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + ps1FolderRow.modelData.path + "   ("
+                                            text: ps1FolderRow.modelData.path + "   ("
                                                   + (ps1FolderRow.modelData.own ? "added here" : ps1FolderRow.modelData.from)
                                                   + (ps1FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: ps1FolderRow.modelData.missing ? Theme.dangerText
-                                                 : ps1FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : ps1FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps1FolderRemove
                                             visible: ps1FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -5403,48 +4233,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs1RomFolder(ps1FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: ps1FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps1FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: ps1FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps1FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: ps1FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { ps1FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addPs1FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addPs1FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD PS1 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addPs1FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addPs1FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: ps1FolderDialog.open()
-                                    }
+                                    text: "Add PS1 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -5467,7 +4270,6 @@ Popup {
                                 id: pspSection
                                 visible: settingsRoot.emuPlatform === "psp"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.pspEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.pspRomFolders : []
 
@@ -5475,23 +4277,20 @@ Popup {
                                     visible: pspSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No PSP emulator set up yet. Scan the folder PPSSPP or RetroArch is in. RetroArch needs its PPSSPP core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: pspSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: pspRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: pspButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -5500,25 +4299,25 @@ Popup {
                                                 width: parent.width
                                                 text: pspRow.modelData.brand
                                                       + (pspRow.modelData.version ? "  " + pspRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (pspRow.modelData.missing ? "Missing: " : "")
                                                       + (pspRow.modelData.core ? pspRow.modelData.core : pspRow.modelData.exe)
-                                                color: pspRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: pspRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: pspButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: pspDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -5526,51 +4325,22 @@ Popup {
                                                         settingsRoot.api.setDefaultPspEmulator(pspRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: pspRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: pspDefaultPill.isDefault ? Theme.accent
-                                                     : (pspDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: pspDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: pspDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: pspDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: pspDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: pspDefaultPill.padActivate()
-                                                }
+                                                text: pspDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: pspDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: pspDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: pspRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removePspEmulator(pspRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: pspRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: pspRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: pspRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: pspRemove.padActivate()
-                                                }
-                                                ToolTip.visible: pspRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -5579,36 +4349,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: pspSection.folders.length === 0 ? "No PSP game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: pspSection.folders.length === 0 ? "No PSP game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: pspSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: pspFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: pspFolderRemove.visible ? pspFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + pspFolderRow.modelData.path + "   ("
+                                            text: pspFolderRow.modelData.path + "   ("
                                                   + (pspFolderRow.modelData.own ? "added here" : pspFolderRow.modelData.from)
                                                   + (pspFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: pspFolderRow.modelData.missing ? Theme.dangerText
-                                                 : pspFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : pspFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: pspFolderRemove
                                             visible: pspFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -5616,48 +4388,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePspRomFolder(pspFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: pspFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: pspFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: pspFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: pspFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: pspFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { pspFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addPspFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addPspFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD PSP FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addPspFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addPspFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: pspFolderDialog.open()
-                                    }
+                                    text: "Add PSP folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -5680,7 +4425,6 @@ Popup {
                                 id: ps2Section
                                 visible: settingsRoot.emuPlatform === "ps2"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.ps2Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.ps2RomFolders : []
 
@@ -5688,23 +4432,20 @@ Popup {
                                     visible: ps2Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No PS2 emulator set up yet. Scan the folder PCSX2 or RetroArch is in. RetroArch needs its LRPS2 core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: ps2Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: ps2Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: ps2Buttons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -5713,25 +4454,25 @@ Popup {
                                                 width: parent.width
                                                 text: ps2Row.modelData.brand
                                                       + (ps2Row.modelData.version ? "  " + ps2Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (ps2Row.modelData.missing ? "Missing: " : "")
                                                       + (ps2Row.modelData.core ? ps2Row.modelData.core : ps2Row.modelData.exe)
-                                                color: ps2Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: ps2Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: ps2Buttons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: ps2DefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -5739,51 +4480,22 @@ Popup {
                                                         settingsRoot.api.setDefaultPs2Emulator(ps2Row.modelData.id)
                                                 }
                                                 readonly property bool isDefault: ps2Row.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: ps2DefaultPill.isDefault ? Theme.accent
-                                                     : (ps2DefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: ps2DefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: ps2DefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: ps2DefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: ps2DefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: ps2DefaultPill.padActivate()
-                                                }
+                                                text: ps2DefaultPill.isDefault ? "Default" : "Make default"
+                                                active: ps2DefaultPill.isDefault
+                                                size: 38
+                                                onClicked: ps2DefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: ps2Remove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removePs2Emulator(ps2Row.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: ps2RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: ps2RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: ps2RemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: ps2Remove.padActivate()
-                                                }
-                                                ToolTip.visible: ps2RemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -5792,36 +4504,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: ps2Section.folders.length === 0 ? "No PS2 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: ps2Section.folders.length === 0 ? "No PS2 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: ps2Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: ps2FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: ps2FolderRemove.visible ? ps2FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + ps2FolderRow.modelData.path + "   ("
+                                            text: ps2FolderRow.modelData.path + "   ("
                                                   + (ps2FolderRow.modelData.own ? "added here" : ps2FolderRow.modelData.from)
                                                   + (ps2FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: ps2FolderRow.modelData.missing ? Theme.dangerText
-                                                 : ps2FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : ps2FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps2FolderRemove
                                             visible: ps2FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -5829,48 +4543,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs2RomFolder(ps2FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: ps2FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps2FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: ps2FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps2FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: ps2FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { ps2FolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addPs2FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addPs2FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD PS2 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addPs2FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addPs2FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: ps2FolderDialog.open()
-                                    }
+                                    text: "Add PS2 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -5892,7 +4579,6 @@ Popup {
                                 id: gcSection
                                 visible: settingsRoot.emuPlatform === "gc"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.gcEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.gcRomFolders : []
 
@@ -5900,23 +4586,20 @@ Popup {
                                     visible: gcSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "No GameCube emulator set up yet. Scan the folder Dolphin or RetroArch is in. RetroArch needs its Dolphin core."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: gcSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: gcRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: gcButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -5925,7 +4608,7 @@ Popup {
                                                 width: parent.width
                                                 text: gcRow.modelData.brand
                                                       + (gcRow.modelData.version ? "  " + gcRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
@@ -5935,18 +4618,18 @@ Popup {
                                                          ? "Needs Dolphin's Sys folder in system\\dolphin-emu: " : "")
                                                       + (gcRow.modelData.core ? gcRow.modelData.core : gcRow.modelData.exe)
                                                 color: gcRow.modelData.missing || gcRow.modelData.coreFilesMissing
-                                                       ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                       ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: gcButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: gcDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -5954,51 +4637,22 @@ Popup {
                                                         settingsRoot.api.setDefaultGcEmulator(gcRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: gcRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: gcDefaultPill.isDefault ? Theme.accent
-                                                     : (gcDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: gcDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: gcDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: gcDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: gcDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: gcDefaultPill.padActivate()
-                                                }
+                                                text: gcDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: gcDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: gcDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: gcRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeGcEmulator(gcRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: gcRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: gcRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: gcRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: gcRemove.padActivate()
-                                                }
-                                                ToolTip.visible: gcRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -6007,36 +4661,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: gcSection.folders.length === 0 ? "No GameCube game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: gcSection.folders.length === 0 ? "No GameCube game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: gcSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: gcFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: gcFolderRemove.visible ? gcFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + gcFolderRow.modelData.path + "   ("
+                                            text: gcFolderRow.modelData.path + "   ("
                                                   + (gcFolderRow.modelData.own ? "added here" : gcFolderRow.modelData.from)
                                                   + (gcFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: gcFolderRow.modelData.missing ? Theme.dangerText
-                                                 : gcFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : gcFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: gcFolderRemove
                                             visible: gcFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -6044,48 +4700,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeGcRomFolder(gcFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: gcFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: gcFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: gcFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: gcFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: gcFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { gcFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addGcFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addGcFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD GAMECUBE FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addGcFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addGcFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: gcFolderDialog.open()
-                                    }
+                                    text: "Add Gamecube folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -6106,7 +4735,6 @@ Popup {
                                 id: wiiSection
                                 visible: settingsRoot.emuPlatform === "wii"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.wiiEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.wiiRomFolders : []
 
@@ -6114,23 +4742,20 @@ Popup {
                                     visible: wiiSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "Dolphin is not set up yet. Scan the folder it is in, or add Dolphin.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: wiiSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: wiiRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: wiiButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -6139,25 +4764,25 @@ Popup {
                                                 width: parent.width
                                                 text: wiiRow.modelData.brand
                                                       + (wiiRow.modelData.version ? "  " + wiiRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (wiiRow.modelData.missing ? "Missing: " : "")
                                                       + wiiRow.modelData.exe
-                                                color: wiiRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: wiiRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: wiiButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: wiiDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -6165,51 +4790,22 @@ Popup {
                                                         settingsRoot.api.setDefaultWiiEmulator(wiiRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: wiiRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: wiiDefaultPill.isDefault ? Theme.accent
-                                                     : (wiiDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: wiiDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: wiiDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: wiiDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: wiiDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: wiiDefaultPill.padActivate()
-                                                }
+                                                text: wiiDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: wiiDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: wiiDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: wiiRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeWiiEmulator(wiiRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: wiiRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: wiiRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: wiiRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: wiiRemove.padActivate()
-                                                }
-                                                ToolTip.visible: wiiRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -6218,36 +4814,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: wiiSection.folders.length === 0 ? "No Wii game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: wiiSection.folders.length === 0 ? "No Wii game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: wiiSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: wiiFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: wiiFolderRemove.visible ? wiiFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + wiiFolderRow.modelData.path + "   ("
+                                            text: wiiFolderRow.modelData.path + "   ("
                                                   + (wiiFolderRow.modelData.own ? "added here" : wiiFolderRow.modelData.from)
                                                   + (wiiFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: wiiFolderRow.modelData.missing ? Theme.dangerText
-                                                 : wiiFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : wiiFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: wiiFolderRemove
                                             visible: wiiFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -6255,48 +4853,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeWiiRomFolder(wiiFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: wiiFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: wiiFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: wiiFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: wiiFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: wiiFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { wiiFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addWiiFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addWiiFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD WII FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addWiiFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addWiiFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: wiiFolderDialog.open()
-                                    }
+                                    text: "Add Wii folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -6317,7 +4888,6 @@ Popup {
                                 id: wiiuSection
                                 visible: settingsRoot.emuPlatform === "wiiu"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.wiiuEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.wiiuRomFolders : []
 
@@ -6325,23 +4895,20 @@ Popup {
                                     visible: wiiuSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "Cemu is not set up yet. Scan the folder it is in, or add Cemu.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: wiiuSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: wiiuRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: wiiuButtons.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -6350,25 +4917,25 @@ Popup {
                                                 width: parent.width
                                                 text: wiiuRow.modelData.brand
                                                       + (wiiuRow.modelData.version ? "  " + wiiuRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (wiiuRow.modelData.missing ? "Missing: " : "")
                                                       + wiiuRow.modelData.exe
-                                                color: wiiuRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: wiiuRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         Row {
                                             id: wiiuButtons
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                                             spacing: 8
 
-                                            Rectangle {
+                                            PillButton {
                                                 id: wiiuDefaultPill
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
@@ -6376,51 +4943,22 @@ Popup {
                                                         settingsRoot.api.setDefaultWiiUEmulator(wiiuRow.modelData.id)
                                                 }
                                                 readonly property bool isDefault: wiiuRow.modelData.isDefault === true
-                                                width: 120; height: 28; radius: 14
-                                                color: wiiuDefaultPill.isDefault ? Theme.accent
-                                                     : (wiiuDefaultArea.containsMouse ? Theme.bgEmphasis : "transparent")
-                                                border.color: wiiuDefaultPill.isDefault ? Theme.focusRing : Theme.borderControl
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: wiiuDefaultPill.isDefault ? "DEFAULT" : "MAKE DEFAULT"
-                                                    color: wiiuDefaultPill.isDefault ? Theme.textInverse : Theme.textSecondary
-                                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                                }
-                                                MouseArea {
-                                                    id: wiiuDefaultArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: wiiuDefaultPill.padActivate()
-                                                }
+                                                text: wiiuDefaultPill.isDefault ? "Default" : "Make default"
+                                                active: wiiuDefaultPill.isDefault
+                                                size: 38
+                                                onClicked: wiiuDefaultPill.padActivate()
                                             }
 
                                             // Takes it out of Vortex only; nothing on disk is touched.
-                                            Rectangle {
+                                            RemoveButton {
                                                 id: wiiuRemove
                                                 readonly property bool padTarget: true
                                                 function padActivate() {
                                                     if (settingsRoot.api)
                                                         settingsRoot.api.removeWiiUEmulator(wiiuRow.modelData.id)
                                                 }
-                                                width: 28; height: 28; radius: 6
-                                                color: wiiuRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: "✕"
-                                                    color: wiiuRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                    font.pixelSize: 12
-                                                }
-                                                MouseArea {
-                                                    id: wiiuRemoveArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: wiiuRemove.padActivate()
-                                                }
-                                                ToolTip.visible: wiiuRemoveArea.containsMouse
-                                                ToolTip.delay: 400
-                                                ToolTip.text: "Remove from Vortex"
+                                                label: "Remove from Vortex"
+                                                onClicked: padActivate()
                                             }
                                         }
                                     }
@@ -6429,36 +4967,38 @@ Popup {
                                 Text {
                                     width: emulatorsColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: wiiuSection.folders.length === 0 ? "No Wii U game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: wiiuSection.folders.length === 0 ? "No Wii U game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                 }
                                 Repeater {
                                     model: wiiuSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: wiiuFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: wiiuFolderRemove.visible ? wiiuFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + wiiuFolderRow.modelData.path + "   ("
+                                            text: wiiuFolderRow.modelData.path + "   ("
                                                   + (wiiuFolderRow.modelData.own ? "added here" : wiiuFolderRow.modelData.from)
                                                   + (wiiuFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: wiiuFolderRow.modelData.missing ? Theme.dangerText
-                                                 : wiiuFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : wiiuFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the rest follow the emulators.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: wiiuFolderRemove
                                             visible: wiiuFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -6466,48 +5006,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeWiiURomFolder(wiiuFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: wiiuFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: wiiuFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: wiiuFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: wiiuFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: wiiuFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { wiiuFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addWiiUFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addWiiUFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD WII U FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addWiiUFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addWiiUFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: wiiuFolderDialog.open()
-                                    }
+                                    text: "Add Wii U folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -6528,7 +5041,6 @@ Popup {
                                 id: xboxSection
                                 visible: settingsRoot.emuPlatform === "xbox"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.xboxEmulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.xboxRomFolders : []
 
@@ -6536,23 +5048,20 @@ Popup {
                                     visible: xboxSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "xemu is not set up yet. Scan the folder it is in, or add xemu.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: xboxSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: xboxRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: xboxRemove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -6561,82 +5070,68 @@ Popup {
                                                 width: parent.width
                                                 text: xboxRow.modelData.brand
                                                       + (xboxRow.modelData.version ? "  " + xboxRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (xboxRow.modelData.missing ? "Missing: " : "") + xboxRow.modelData.exe
-                                                color: xboxRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: xboxRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: xboxRemove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeXboxEmulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: xboxRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: xboxRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: xboxRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: xboxRemove.padActivate()
-                                            }
-                                            ToolTip.visible: xboxRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
                                 Text {
                                     width: emulatorsColumn.width
-                                    text: xboxSection.folders.length === 0 ? "No Xbox game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: xboxSection.folders.length === 0 ? "No Xbox game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                     wrapMode: Text.WordWrap
                                 }
                                 Repeater {
                                     model: xboxSection.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: xboxFolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: xboxFolderRemove.visible ? xboxFolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + xboxFolderRow.modelData.path + "   ("
+                                            text: xboxFolderRow.modelData.path + "   ("
                                                   + (xboxFolderRow.modelData.own ? "added here" : xboxFolderRow.modelData.from)
                                                   + (xboxFolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: xboxFolderRow.modelData.missing ? Theme.dangerText
-                                                 : xboxFolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : xboxFolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; xemu's own games folder follows xemu.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: xboxFolderRemove
                                             visible: xboxFolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -6644,48 +5139,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeXboxRomFolder(xboxFolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: xboxFolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: xboxFolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: xboxFolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: xboxFolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: xboxFolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { xboxFolderDialog.open() }
-                                    width: 190; height: 36; radius: 18
-                                    color: addXboxFolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addXboxFolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD XBOX FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addXboxFolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addXboxFolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: xboxFolderDialog.open()
-                                    }
+                                    text: "Add Xbox folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -6706,7 +5174,6 @@ Popup {
                                 id: x360Section
                                 visible: settingsRoot.emuPlatform === "x360"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.xbox360Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.xbox360RomFolders : []
 
@@ -6714,23 +5181,21 @@ Popup {
                                     visible: x360Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "Xenia is not set up yet. Scan the folder Xenia Manager or Xenia is in, or add its exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: x360Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: x360Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: x360Row.modelData.manager ? 74 : 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
+                                        height: x360Row.modelData.manager ? 92 : 68
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: x360Remove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -6740,90 +5205,76 @@ Popup {
                                                 text: x360Row.modelData.brand
                                                       + (x360Row.modelData.version ? "  " + x360Row.modelData.version : "")
                                                       + (x360Row.modelData.manager ? "  \u2014 via Xenia Manager" : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (x360Row.modelData.missing ? "Missing: " : "") + x360Row.modelData.exe
-                                                color: x360Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: x360Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                             Text {
                                                 visible: !!x360Row.modelData.manager
                                                 width: parent.width
                                                 text: "Starts games through Xenia Manager, adding any it does not list yet."
-                                                color: Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: x360Remove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeXbox360Emulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: x360RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: x360RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: x360RemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: x360Remove.padActivate()
-                                            }
-                                            ToolTip.visible: x360RemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
                                 Text {
                                     width: emulatorsColumn.width
-                                    text: x360Section.folders.length === 0 ? "No Xbox 360 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: x360Section.folders.length === 0 ? "No Xbox 360 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                     wrapMode: Text.WordWrap
                                 }
                                 Repeater {
                                     model: x360Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: x360FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: x360FolderRemove.visible ? x360FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + x360FolderRow.modelData.path + "   ("
+                                            text: x360FolderRow.modelData.path + "   ("
                                                   + (x360FolderRow.modelData.own ? "added here" : x360FolderRow.modelData.from)
                                                   + (x360FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: x360FolderRow.modelData.missing ? Theme.dangerText
-                                                 : x360FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : x360FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the others follow Xenia Manager and Xenia.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: x360FolderRemove
                                             visible: x360FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -6831,48 +5282,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeXbox360RomFolder(x360FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: x360FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: x360FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: x360FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: x360FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: x360FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { x360FolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addX360FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addX360FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD XBOX 360 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addX360FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addX360FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: x360FolderDialog.open()
-                                    }
+                                    text: "Add Xbox 360 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -6893,7 +5317,6 @@ Popup {
                                 id: ps3Section
                                 visible: settingsRoot.emuPlatform === "ps3"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.ps3Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.ps3RomFolders : []
 
@@ -6901,23 +5324,20 @@ Popup {
                                     visible: ps3Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "RPCS3 is not set up yet. Scan the folder it is in, or add rpcs3.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: ps3Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: ps3Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: ps3Remove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -6926,82 +5346,68 @@ Popup {
                                                 width: parent.width
                                                 text: ps3Row.modelData.brand
                                                       + (ps3Row.modelData.version ? "  " + ps3Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (ps3Row.modelData.missing ? "Missing: " : "") + ps3Row.modelData.exe
-                                                color: ps3Row.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: ps3Row.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps3Remove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs3Emulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: ps3RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps3RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: ps3RemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps3Remove.padActivate()
-                                            }
-                                            ToolTip.visible: ps3RemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
                                 Text {
                                     width: emulatorsColumn.width
-                                    text: ps3Section.folders.length === 0 ? "No PS3 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: ps3Section.folders.length === 0 ? "No PS3 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                     wrapMode: Text.WordWrap
                                 }
                                 Repeater {
                                     model: ps3Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: ps3FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: ps3FolderRemove.visible ? ps3FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + ps3FolderRow.modelData.path + "   ("
+                                            text: ps3FolderRow.modelData.path + "   ("
                                                   + (ps3FolderRow.modelData.own ? "added here" : ps3FolderRow.modelData.from)
                                                   + (ps3FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: ps3FolderRow.modelData.missing ? Theme.dangerText
-                                                 : ps3FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : ps3FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the other follows RPCS3.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps3FolderRemove
                                             visible: ps3FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -7009,48 +5415,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs3RomFolder(ps3FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: ps3FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps3FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: ps3FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps3FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: ps3FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { ps3FolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addPs3FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addPs3FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD PS3 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addPs3FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addPs3FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: ps3FolderDialog.open()
-                                    }
+                                    text: "Add Ps3 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -7071,7 +5450,6 @@ Popup {
                                 id: ps4Section
                                 visible: settingsRoot.emuPlatform === "ps4"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.ps4Emulators : []
                                 readonly property var folders: settingsRoot.api ? settingsRoot.api.ps4RomFolders : []
 
@@ -7079,23 +5457,20 @@ Popup {
                                     visible: ps4Section.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "shadPS4 is not set up yet. Scan the folder it is in, or add shadPS4QtLauncher.exe or shadPS4.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: ps4Section.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: ps4Row
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: ps4Remove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -7104,7 +5479,7 @@ Popup {
                                                 width: parent.width
                                                 text: ps4Row.modelData.brand
                                                       + (ps4Row.modelData.version ? "  " + ps4Row.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
@@ -7112,76 +5487,62 @@ Popup {
                                                 text: ps4Row.modelData.missing ? "Missing: " + ps4Row.modelData.exe
                                                       : !ps4Row.modelData.ready ? "No shadPS4 version downloaded in " + ps4Row.modelData.exe
                                                       : (ps4Row.modelData.viaLauncher ? "The version selected in " : "") + ps4Row.modelData.exe
-                                                color: ps4Row.modelData.missing || !ps4Row.modelData.ready ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: ps4Row.modelData.missing || !ps4Row.modelData.ready ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps4Remove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs4Emulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: ps4RemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps4RemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: ps4RemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps4Remove.padActivate()
-                                            }
-                                            ToolTip.visible: ps4RemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
                                 Text {
                                     width: emulatorsColumn.width
-                                    text: ps4Section.folders.length === 0 ? "No PS4 game folders yet." : "Game folders:"
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    text: ps4Section.folders.length === 0 ? "No PS4 game folders yet." : "Game folders"
+                                    topPadding: 24
+                                    color: Theme.textPrimary; font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
                                     wrapMode: Text.WordWrap
                                 }
                                 Repeater {
                                     model: ps4Section.folders
-                                    delegate: Item {
+                                    delegate: ListRow {
                                         id: ps4FolderRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 24
+                                        height: 56
+                                        folder: true
 
                                         Text {
                                             anchors {
-                                                left: parent.left
+                                                left: parent.left; leftMargin: 34
                                                 right: ps4FolderRemove.visible ? ps4FolderRemove.left : parent.right
                                                 rightMargin: 8
                                                 verticalCenter: parent.verticalCenter
                                             }
-                                            text: "•  " + ps4FolderRow.modelData.path + "   ("
+                                            text: ps4FolderRow.modelData.path + "   ("
                                                   + (ps4FolderRow.modelData.own ? "added here" : ps4FolderRow.modelData.from)
                                                   + (ps4FolderRow.modelData.missing ? ", missing" : "") + ")"
                                             color: ps4FolderRow.modelData.missing ? Theme.dangerText
-                                                 : ps4FolderRow.modelData.own ? Theme.textBody : Theme.textFaint
-                                            font.pixelSize: 12
+                                                 : ps4FolderRow.modelData.own ? Theme.textPrimary : Theme.textSecondary
+                                            font.pixelSize: 16
                                             elide: Text.ElideMiddle
                                         }
 
                                         // Only the folders added here can be taken
                                         // out; the others follow shadPS4.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: ps4FolderRemove
                                             visible: ps4FolderRow.modelData.own === true
                                             readonly property bool padTarget: visible
@@ -7189,48 +5550,21 @@ Popup {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removePs4RomFolder(ps4FolderRow.modelData.path)
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 24; height: 24; radius: 6
-                                            color: ps4FolderRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: ps4FolderRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 11
-                                            }
-                                            MouseArea {
-                                                id: ps4FolderRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: ps4FolderRemove.padActivate()
-                                            }
-                                            ToolTip.visible: ps4FolderRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Stop looking in this folder"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Stop looking in this folder"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
 
-                                Rectangle {
+                                Item { width: 1; height: 14 }
+
+                                PillButton {
                                     readonly property bool padTarget: true
                                     function padActivate() { ps4FolderDialog.open() }
-                                    width: 220; height: 36; radius: 18
-                                    color: addPs4FolderArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addPs4FolderArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD PS4 FOLDER…"
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                        color: addPs4FolderArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addPs4FolderArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: ps4FolderDialog.open()
-                                    }
+                                    text: "Add PS4 folder"
+                                    size: 40
+                                    onClicked: padActivate()
                                 }
 
                                 FolderDialog {
@@ -7250,30 +5584,26 @@ Popup {
                                 id: vitaSection
                                 visible: settingsRoot.emuPlatform === "vita"
                                 Layout.fillWidth: true
-                                spacing: 6
                                 readonly property var emulators: settingsRoot.api ? settingsRoot.api.vitaEmulators : []
 
                                 Text {
                                     visible: vitaSection.emulators.length === 0
                                     width: emulatorsColumn.width
                                     text: "Vita3K is not set up yet. Scan the folder it is in, or add Vita3K.exe."
-                                    color: Theme.textFaint; font.pixelSize: 13
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.WordWrap
                                 }
 
                                 Repeater {
                                     model: vitaSection.emulators
-                                    delegate: Rectangle {
+                                    delegate: ListRow {
                                         id: vitaRow
                                         required property var modelData
                                         width: emulatorsColumn.width
-                                        height: 56; radius: 8
-                                        color: Theme.bgSurface
-                                        border.color: Theme.borderQuiet; border.width: 1
 
                                         Column {
                                             anchors {
-                                                left: parent.left; leftMargin: 14
+                                                left: parent.left
                                                 right: vitaRemove.left; rightMargin: 14
                                                 verticalCenter: parent.verticalCenter
                                             }
@@ -7282,45 +5612,29 @@ Popup {
                                                 width: parent.width
                                                 text: vitaRow.modelData.brand
                                                       + (vitaRow.modelData.version ? "  " + vitaRow.modelData.version : "")
-                                                color: Theme.textBody; font.pixelSize: 14; font.bold: true
+                                                color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Text {
                                                 width: parent.width
                                                 text: (vitaRow.modelData.missing ? "Missing: " : "") + vitaRow.modelData.exe
-                                                color: vitaRow.modelData.missing ? Theme.dangerText : Theme.textFaint
-                                                font.pixelSize: 12
+                                                color: vitaRow.modelData.missing ? Theme.dangerText : Theme.textSecondary
+                                                font.pixelSize: 14
                                                 elide: Text.ElideMiddle
                                             }
                                         }
 
                                         // Takes it out of Vortex only; nothing on disk is touched.
-                                        Rectangle {
+                                        RemoveButton {
                                             id: vitaRemove
                                             readonly property bool padTarget: true
                                             function padActivate() {
                                                 if (settingsRoot.api)
                                                     settingsRoot.api.removeVitaEmulator()
                                             }
-                                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                            width: 28; height: 28; radius: 6
-                                            color: vitaRemoveArea.containsMouse ? Theme.dangerRest : "transparent"
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "✕"
-                                                color: vitaRemoveArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                                                font.pixelSize: 12
-                                            }
-                                            MouseArea {
-                                                id: vitaRemoveArea
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: vitaRemove.padActivate()
-                                            }
-                                            ToolTip.visible: vitaRemoveArea.containsMouse
-                                            ToolTip.delay: 400
-                                            ToolTip.text: "Remove from Vortex"
+                                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                            label: "Remove from Vortex"
+                                            onClicked: padActivate()
                                         }
                                     }
                                 }
@@ -7330,57 +5644,9 @@ Popup {
                                     width: emulatorsColumn.width
                                     text: "Games installed in Vita3K: "
                                           + (vitaSection.emulators.length > 0 ? vitaSection.emulators[0].storage : "")
-                                    color: Theme.textMuted; font.pixelSize: 13
+                                    topPadding: 12
+                                    color: Theme.textSecondary; font.pixelSize: 16
                                     wrapMode: Text.Wrap
-                                }
-                            }
-
-                            // ── Shared by every platform ──
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Layout.topMargin: 6
-                                spacing: 12
-
-                                Rectangle {
-                                    readonly property bool padTarget: true
-                                    function padActivate() { emuFolderDialog.open() }
-                                    implicitWidth: 170; implicitHeight: 42; radius: 21
-                                    color: scanEmuArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: scanEmuArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "SCAN FOLDER…"
-                                        font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                        color: scanEmuArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: scanEmuArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: emuFolderDialog.open()
-                                    }
-                                }
-
-                                Rectangle {
-                                    readonly property bool padTarget: true
-                                    function padActivate() { emuFileDialog.open() }
-                                    implicitWidth: 170; implicitHeight: 42; radius: 21
-                                    color: addEmuArea.containsMouse ? Theme.accent : Theme.bgRaised
-                                    border.color: addEmuArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "+ ADD EMULATOR"
-                                        font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                        color: addEmuArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    }
-                                    MouseArea {
-                                        id: addEmuArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: emuFileDialog.open()
-                                    }
                                 }
                             }
 
@@ -7390,7 +5656,7 @@ Popup {
                                 Layout.fillWidth: true
                                 visible: settingsRoot.switchStatus !== ""
                                 text: settingsRoot.switchStatus
-                                color: Theme.textSecondary; font.pixelSize: 13
+                                color: Theme.textPrimary; font.pixelSize: 16
                                 wrapMode: Text.Wrap
                             }
 
@@ -7417,125 +5683,88 @@ Popup {
                         }
                     }
 
+                    }
+
                     // ── PAGE: Removed games ──────────────────────────────────
                     //
                     // Games taken out of the library from a card's ⋮ menu. The
                     // scan honours that list, so this page is the only way
                     // back — which is the reason it exists at all.
+                    Item {
                     ColumnLayout {
-                        spacing: 18
+                        anchors { top: parent.top; topMargin: 28; bottom: parent.bottom; bottomMargin: 28 }
+                        width: settingsRoot.pageWidth
+                        spacing: 14
+
+                        Heading {
+                            Layout.topMargin: 0
+                            text: "Removed games"
+                            note: "Games hidden from the library. Their files were never touched: "
+                                  + "restoring one puts it back where it was."
+                        }
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Games hidden from the library. Their files were never touched — "
-                                  + "restoring one puts it back where it was."
-                            color: Theme.textMuted; font.pixelSize: 14
+                            Layout.maximumWidth: 620
+                            Layout.topMargin: 10
+                            visible: removedList.count === 0
+                            text: "Nothing removed. Use the three-dot button on a game card to take one out of the library."
+                            color: Theme.textSecondary; font.pixelSize: 16
                             wrapMode: Text.WordWrap
                         }
 
-                        Rectangle {
+                        ListView {
+                            id: removedList
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            color: Theme.bgSunken; radius: 10
-                            border.color: Theme.borderQuiet; border.width: 1
+                            Layout.maximumHeight: Math.max(1, removedList.contentHeight)
+                            visible: removedList.count > 0
                             clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: settingsRoot.api ? settingsRoot.api.removedGames : []
+                            ScrollBar.vertical: VortexScrollBar { }
 
-                            Text {
-                                anchors.centerIn: parent
-                                width: parent.width - 60
-                                visible: removedList.count === 0
-                                // "three-dot" rather than a ⋮ glyph: no font
-                                // family is set anywhere in this UI, and the
-                                // one the panel falls back to draws it as a
-                                // hairline that reads as a stray pipe.
-                                text: "Nothing removed.\nUse the three-dot button on a game card to take one out of the library."
-                                horizontalAlignment: Text.AlignHCenter
-                                color: Theme.textFaint; font.pixelSize: 14
-                                wrapMode: Text.WordWrap
-                            }
+                            delegate: ListRow {
+                                id: removedRow
+                                // An object rather than a path string: the
+                                // record carries the identity keys the
+                                // bridge matches on as well as the title.
+                                required property var modelData
+                                required property int index
+                                readonly property bool padFocused:
+                                    settingsRoot.padShowing && settingsRoot.padLevel === "page"
+                                    && settingsRoot.padRow === removedRow.index
 
-                            ListView {
-                                id: removedList
-                                anchors.fill: parent
-                                anchors.margins: 10
-                                clip: true
-                                spacing: 6
+                                width: removedList.width - (removedList.contentHeight > removedList.height + 1 ? 14 : 0)
+                                height: 60
 
-                                model: settingsRoot.api ? settingsRoot.api.removedGames : []
-
-                                ScrollBar.vertical: VortexScrollBar { }
-
-                                delegate: Rectangle {
-                                    id: removedRow
-                                    // An object rather than a path string: the
-                                    // record carries the identity keys the
-                                    // bridge matches on as well as the title.
-                                    required property var modelData
-                                    required property int index
-                                    readonly property bool padFocused:
-                                        settingsRoot.padShowing && settingsRoot.padLevel === "page"
-                                        && settingsRoot.padRow === removedRow.index
-
-                                    width: removedList.width - 20
-                                    height: 46; radius: 8
-                                    color: Theme.bgSurface
-
-                                    // Hover tracking only — the row itself is
-                                    // not clickable, exactly as above.
-                                    MouseArea {
-                                        id: removedRowHover
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        acceptedButtons: Qt.NoButton
+                                Text {
+                                    anchors {
+                                        left: parent.left
+                                        right: removedSource.left; rightMargin: 16
+                                        verticalCenter: parent.verticalCenter
                                     }
-
-                                    Text {
-                                        anchors {
-                                            left: parent.left; leftMargin: 16
-                                            right: parent.right; rightMargin: 190
-                                            verticalCenter: parent.verticalCenter
-                                        }
-                                        text: removedRow.modelData.name
-                                        color: Theme.textBody; font.pixelSize: 14
-                                        elide: Text.ElideRight
+                                    text: removedRow.modelData.name
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    id: removedSource
+                                    anchors {
+                                        right: restoreButton.left; rightMargin: 18
+                                        verticalCenter: parent.verticalCenter
                                     }
-
-                                    Text {
-                                        anchors {
-                                            right: parent.right; rightMargin: 116
-                                            verticalCenter: parent.verticalCenter
-                                        }
-                                        text: removedRow.modelData.source || ""
-                                        color: Theme.textFaint; font.pixelSize: 11
-                                        font.bold: true; font.letterSpacing: 1
-                                    }
-
-                                    // No confirm step: putting a game back
-                                    // cannot lose anything.
-                                    Rectangle {
-                                        anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                        width: 92; height: 28; radius: 14
-                                        color: restoreArea.containsMouse ? Theme.accent : "transparent"
-                                        border.color: restoreArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                        border.width: 1
-                                        opacity: removedRowHover.containsMouse || restoreArea.containsMouse
-                                                 || removedRow.padFocused ? 1.0 : 0.55
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "RESTORE"
-                                            color: restoreArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                            font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                        }
-
-                                        MouseArea {
-                                            id: restoreArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: settingsRoot.restoreGame(removedRow.modelData)
-                                        }
-                                    }
+                                    text: removedRow.modelData.source || ""
+                                    color: Theme.textSecondary; font.pixelSize: 14
+                                }
+                                // No confirm step: putting a game back
+                                // cannot lose anything.
+                                PillButton {
+                                    id: restoreButton
+                                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                    text: "Restore"
+                                    size: 38
+                                    onClicked: settingsRoot.restoreGame(removedRow.modelData)
                                 }
                             }
                         }
@@ -7543,13 +5772,27 @@ Popup {
                         Text {
                             Layout.fillWidth: true
                             text: settingsRoot.statusMessage
-                            color: Theme.textMuted; font.pixelSize: 13
+                            color: Theme.textSecondary; font.pixelSize: 15
                             elide: Text.ElideRight
+                        }
+                        Item { Layout.fillHeight: true; Layout.preferredHeight: 0 }
+                    }
+                    }
+
+                    // ── PAGE: AI blocked games ───────────────────────────────
+                    Item {
+                        AiBlockedPage {
+                            id: aiBlockedPage
+                            anchors.fill: parent
+                            api: settingsRoot.api
+                            lineWidth: settingsRoot.pageWidth
+                            current: settingsRoot.visible && settingsRoot.activeSection === "AI blocked games"
+                            padShowing: settingsRoot.padShowing && settingsRoot.aiListOpen
                         }
                     }
 
                     // ── PAGE: Recommendations ────────────────────────────────
-                    // Taller than the popup at any window size, so the page
+                    // Taller than most windows, so the page
                     // scrolls rather than squeezing its sections. Same Flickable
                     // + VortexScrollBar pairing as the recommendations tab.
                     Flickable {
@@ -7558,180 +5801,52 @@ Popup {
 
                         clip: true
                         contentWidth: width
-                        contentHeight: recsColumn.height
+                        contentHeight: recsColumn.height + 68
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: VortexScrollBar { }
 
                         ColumnLayout {
                             id: recsColumn
 
-                            // Leaves the scrollbar's 14px gutter free, so the
-                            // wrapping description text never runs under it.
-                            width: recsPage.width - 14
+                            y: 28
+                            width: settingsRoot.pageWidth
                             spacing: 18
 
-                            Text {
-                                Layout.fillWidth: true
-                                text: "How Vortex ranks the picks on the Recommendations tab."
-                                color: Theme.textMuted; font.pixelSize: 14
-                                wrapMode: Text.WordWrap
-                            }
-
-                            Text {
-                                text: "MOOD"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                Layout.topMargin: 0
+                                text: "Mood"
+                                note: "How Vortex ranks the picks on the Recommendations tab."
+                                ruled: false
                             }
 
                             // The same four moods as the startup picker, reachable
                             // again without restarting. Picking one re-ranks only —
                             // it does not rescan the disk, so it is cheap enough to
                             // change on a whim.
-                            ComboBox {
+                            SegmentedPicker {
                                 id: moodPicker
 
-                                // A opens the list; up/down walk it, A picks
-                                // and B folds it away (padNavigate / padBack).
+                                // Left and right walk the moods, A picks one.
                                 readonly property bool padTarget: true
-                                function padActivate() { moodPicker.popup.open() }
-
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: 260
-                                Layout.preferredHeight: 46
-
-                                model: settingsRoot.moods
-                                padding: 0
-                                rightPadding: 36
-
-                                // currentIndex is -1 until the first assignment lands.
-                                readonly property var selected:
-                                    settingsRoot.moods[Math.max(0, moodPicker.currentIndex)]
-
-                                // api.currentMood is the source of truth, but choosing an
-                                // item makes ComboBox write currentIndex itself, which
-                                // would clobber a plain binding. A Binding element keeps
-                                // reapplying, so a mood set anywhere else still shows here.
-                                Binding {
-                                    target: moodPicker
-                                    property: "currentIndex"
-                                    value: settingsRoot.moodIndex(
-                                               settingsRoot.api ? settingsRoot.api.currentMood : 3)
+                                property int padIndex: settingsRoot.moodIndex(moodPicker.value)
+                                function padStep(direction) {
+                                    const next = moodPicker.padIndex + (direction === "right" ? 1 : -1)
+                                    if (next < 0)
+                                        return false
+                                    moodPicker.padIndex = Math.min(settingsRoot.moods.length - 1, next)
+                                    return true
                                 }
+                                function padActivate() { moodPicker.picked(settingsRoot.moods[moodPicker.padIndex].value) }
 
-                                onActivated: function (index) {
-                                    if (settingsRoot.api)
-                                        settingsRoot.api.setMood(settingsRoot.moods[index].id);
-                                }
-
-                                background: Rectangle {
-                                    radius: 10
-                                    color: moodPicker.hovered ? Theme.bgRaised : Theme.bgPanel
-                                    border.width: 1
-                                    border.color: moodPicker.popup.visible
-                                                  ? moodPicker.selected.accent : Theme.borderMuted
-
-                                    Behavior on color { ColorAnimation { duration: 150 } }
-                                    Behavior on border.color { ColorAnimation { duration: 150 } }
-                                }
-
-                                contentItem: Item {
-                                    Text {
-                                        id: pickerIcon
-                                        anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-                                        text: moodPicker.selected.icon
-                                        font.pixelSize: 18
-                                    }
-
-                                    Text {
-                                        anchors {
-                                            left: pickerIcon.right; leftMargin: 12
-                                            right: parent.right
-                                            verticalCenter: parent.verticalCenter
-                                        }
-                                        text: moodPicker.selected.name.toUpperCase()
-                                        color: moodPicker.selected.accent
-                                        font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                        elide: Text.ElideRight
-                                    }
-                                }
-
-                                indicator: Text {
-                                    anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                                    text: "▾"
-                                    color: Theme.textMuted; font.pixelSize: 12
-                                    rotation: moodPicker.popup.visible ? 180 : 0
-                                    Behavior on rotation { NumberAnimation { duration: 150 } }
-                                }
-
-                                delegate: ItemDelegate {
-                                    id: moodItem
-
-                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                    required property int index
-                                    required property var modelData
-
-                                    readonly property bool current: moodPicker.currentIndex === moodItem.index
-
-                                    width: moodItem.ListView.view ? moodItem.ListView.view.width : moodPicker.width
-                                    height: 42
-                                    padding: 0
-
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: moodItem.hovered
-                                               || (moodPicker.highlightedIndex === moodItem.index && settingsRoot.padInControl)
-                                               ? Theme.bgActive
-                                               : (moodItem.current ? Theme.bgRaised : "transparent")
-                                    }
-
-                                    contentItem: Item {
-                                        Text {
-                                            id: itemIcon
-                                            anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                                            text: moodItem.modelData.icon
-                                            font.pixelSize: 16
-                                        }
-
-                                        Text {
-                                            anchors {
-                                                left: itemIcon.right; leftMargin: 12
-                                                right: parent.right; rightMargin: 12
-                                                verticalCenter: parent.verticalCenter
-                                            }
-                                            text: moodItem.modelData.name.toUpperCase()
-                                            color: moodItem.current ? moodItem.modelData.accent : Theme.textBody
-                                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-
-                                popup: Popup {
-                                    y: moodPicker.height + 6
-                                    width: moodPicker.width
-                                    implicitHeight: contentItem.implicitHeight + 12
-                                    padding: 6
-
-                                    background: Rectangle {
-                                        color: Theme.bgSurface; radius: 10
-                                        border.color: Theme.borderMuted; border.width: 1
-                                    }
-
-                                    contentItem: ListView {
-                                        clip: true
-                                        implicitHeight: contentHeight
-                                        spacing: 2
-                                        model: moodPicker.delegateModel
-                                        currentIndex: moodPicker.highlightedIndex
-                                    }
-                                }
+                                options: settingsRoot.moods
+                                value: settingsRoot.api ? settingsRoot.api.currentMood : 3
+                                focusedIndex: settingsRoot.padShowing && settingsRoot.padItem === moodPicker
+                                              && settingsRoot.padLevel === "page" ? moodPicker.padIndex : -1
+                                onPicked: (mood) => { if (settingsRoot.api) settingsRoot.api.setMood(mood) }
                             }
 
-                            Text {
-                                Layout.topMargin: 8
-                                text: "QUALITY FILTER"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Quality filter"
                             }
 
                             // Restricts the Discover picks to games that are widely
@@ -7741,23 +5856,25 @@ Popup {
                             // for them, and the pool is only 18 games for 10 slots.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Only well-known games"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Limits discovery picks to games that are widely played, "
                                               + "highly rated, or newly released. Your own library is unaffected."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -7771,10 +5888,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // api.curatedOnly is the source of truth, but flicking the
                                     // switch makes Switch write `checked` itself, which would
@@ -7791,30 +5909,7 @@ Popup {
                                             settingsRoot.api.setCuratedOnly(curatedSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: curatedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: curatedSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (curatedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: curatedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: curatedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: curatedSwitch.checked }
 
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
@@ -7822,31 +5917,35 @@ Popup {
                                 }
                             }
 
+                            RowRule { }
+
                             // The AI slop filter (analytics/ai_disclosure.py): Steam's AI
                             // disclosures, IGDB's ai-generated keywords and the user's own
                             // marks. Unlike the curated filter it covers every section and
                             // Browse too. On by default.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Hide AI slop"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Hides games whose art, voices or writing were AI-generated, "
                                               + "going by Steam's AI disclosure and IGDB. AI used only for code, "
                                               + "translation or the store page is fine. Applies to "
                                               + "Recommendations and Browse."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -7859,10 +5958,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // A Binding, not a plain one, for curatedSwitch's reason.
                                     Binding {
@@ -7876,88 +5976,51 @@ Popup {
                                             settingsRoot.api.setAiSlopFilter(aiSlopSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: aiSlopSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: aiSlopSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (aiSlopSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: aiSlopSwitch.checked ? parent.width - width - 4 : 4
-                                            color: aiSlopSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: aiSlopSwitch.checked }
 
                                     contentItem: Item {}
                                 }
                             }
 
-                            // The filter's list, in a window of its own: every game it
-                            // hides, marked ones included, each with UNBLOCK, and the
-                            // ones unblocked, each with BLOCK AGAIN.
+                            RowRule { }
+
+                            // On to the filter's list, a section of its own.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
-                                        text: "Blocked games"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        text: "AI blocked games"
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "See every game the filter is hiding, and unblock any of them."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
 
-                                Rectangle {
+                                PillButton {
                                     id: aiSlopListButton
                                     readonly property bool padTarget: true
-                                    function padActivate() { aiSlopListWindow.openList() }
-
+                                    function padActivate() { settingsRoot.showSection("AI blocked games") }
                                     Layout.alignment: Qt.AlignVCenter
-                                    implicitWidth: 104; implicitHeight: 30; radius: 15
-                                    color: aiSlopListHover.hovered ? Theme.accent : "transparent"
-                                    border.color: aiSlopListHover.hovered ? Theme.focusRing : Theme.borderControl
-                                    border.width: 1
-                                    Behavior on color { ColorAnimation { duration: 150 } }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "VIEW LIST"
-                                        color: aiSlopListHover.hovered ? Theme.textInverse : Theme.textSecondary
-                                        font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                    }
-
-                                    HoverHandler { id: aiSlopListHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: aiSlopListWindow.openList() }
+                                    text: "View list"
+                                    onClicked: padActivate()
                                 }
                             }
 
-                            Text {
-                                Layout.topMargin: 8
-                                text: "PLATFORMS"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Platforms"
                             }
 
                             // The platform picker. Nothing ticked (the default) is PC
@@ -7967,7 +6030,7 @@ Popup {
                             // downloads them in the background. One checkbox per
                             // console is a long list, so it folds away behind this
                             // header, the way the mood picker folds into its button.
-                            Rectangle {
+                            RowLayout {
                                 id: platformHeader
 
                                 property bool expanded: false
@@ -7979,31 +6042,18 @@ Popup {
                                 readonly property bool padTarget: true
                                 function padActivate() { platformHeader.expanded = !platformHeader.expanded }
 
-                                HoverHandler { id: platformHeaderHover; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: platformHeader.expanded = !platformHeader.expanded }
-
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 560
-                                Layout.preferredHeight: 62
-                                radius: 10
-                                color: platformHeaderHover.hovered ? Theme.bgRaised : Theme.bgPanel
-                                border.width: 1
-                                border.color: platformHeader.expanded ? Theme.borderControl : Theme.borderMuted
-
-                                Behavior on color { ColorAnimation { duration: 150 } }
-                                Behavior on border.color { ColorAnimation { duration: 150 } }
+                                spacing: 14
 
                                 ColumnLayout {
-                                    anchors {
-                                        left: parent.left; leftMargin: 16
-                                        right: platformChevron.left; rightMargin: 12
-                                        verticalCenter: parent.verticalCenter
-                                    }
+                                    Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Platforms you play on"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
@@ -8013,20 +6063,17 @@ Popup {
                                               ? "PC only. Tick consoles to get picks for them too."
                                               : "PC + " + n + (n === 1 ? " platform" : " platforms")
                                                 + (settingsRoot.api && settingsRoot.api.catalogRefreshing
-                                                   ? " — downloading their games…" : "")
-                                        color: n === 0 ? Theme.textMuted : Theme.switchOn
-                                        font.pixelSize: 12
+                                                   ? ", downloading their games…" : "")
+                                        color: Theme.textSecondary
+                                        font.pixelSize: 14
                                         elide: Text.ElideRight
                                     }
                                 }
 
-                                Text {
-                                    id: platformChevron
-                                    anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                                    text: "▾"
-                                    color: Theme.textMuted; font.pixelSize: 12
-                                    rotation: platformHeader.expanded ? 180 : 0
-                                    Behavior on rotation { NumberAnimation { duration: 150 } }
+                                PillButton {
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: platformHeader.expanded ? "Done" : "Choose"
+                                    onClicked: platformHeader.expanded = !platformHeader.expanded
                                 }
                             }
 
@@ -8036,19 +6083,15 @@ Popup {
 
                                 visible: platformHeader.expanded
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 560
-                                Layout.topMargin: -8
-                                implicitHeight: platformColumn.implicitHeight + 28
-                                radius: 10
+                                implicitHeight: platformColumn.implicitHeight + 40
+                                radius: 12
                                 color: Theme.bgPanel
-                                border.width: 1
-                                border.color: Theme.borderMuted
 
                                 Column {
                                     id: platformColumn
 
-                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
-                                    spacing: 16
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
+                                    spacing: 20
 
                                     Row {
                                         spacing: 16
@@ -8065,7 +6108,7 @@ Popup {
                                                 function padActivate() { settingsRoot.bulkPlatforms(bulkLink.modelData.all) }
                                                 text: bulkLink.modelData.label
                                                 color: bulkHover.hovered ? Theme.linkHover : Theme.link
-                                                font.pixelSize: 12
+                                                font.pixelSize: 15; font.weight: Font.Bold
                                                 HoverHandler { id: bulkHover; cursorShape: Qt.PointingHandCursor }
                                                 TapHandler {
                                                     onTapped: settingsRoot.bulkPlatforms(bulkLink.modelData.all)
@@ -8084,9 +6127,9 @@ Popup {
                                             spacing: 6
 
                                             Text {
-                                                text: platformGroup.modelData.title.toUpperCase()
-                                                color: Theme.textFaint
-                                                font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.5
+                                                text: platformGroup.modelData.title
+                                                color: Theme.textPrimary
+                                                font.pixelSize: 15; font.weight: Font.Bold
                                             }
 
                                             Flow {
@@ -8122,7 +6165,7 @@ Popup {
                                                                              : undefined
 
                                                         width: platformFlow.cell
-                                                        height: 32
+                                                        height: 36
                                                         radius: 6
                                                         color: checkHover.hovered ? Theme.bgRaised : "transparent"
 
@@ -8136,18 +6179,17 @@ Popup {
                                                         Rectangle {
                                                             id: checkBox
                                                             anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
-                                                            width: 18; height: 18; radius: 4
-                                                            color: platformCheck.checked ? Theme.positive : Theme.bgSurface
+                                                            width: 20; height: 20; radius: 5
+                                                            color: platformCheck.checked ? Theme.blue : Theme.bgInput
                                                             border.width: 1
-                                                            border.color: platformCheck.checked ? Theme.positive : Theme.borderControl
+                                                            border.color: platformCheck.checked ? Theme.blue : Theme.inputBorder
                                                             Behavior on color { ColorAnimation { duration: 120 } }
 
-                                                            Text {
+                                                            LineIcon {
                                                                 anchors.centerIn: parent
                                                                 visible: platformCheck.checked
-                                                                text: "✓"
-                                                                color: Theme.textInverse
-                                                                font.pixelSize: 12; font.bold: true
+                                                                name: "check"; size: 14; weight: 3.4
+                                                                color: Theme.inkOnBlue
                                                             }
                                                         }
 
@@ -8165,7 +6207,7 @@ Popup {
                                                                        + platformCheck.count + "</font>" : "")
                                                             textFormat: Text.StyledText
                                                             color: platformCheck.checked ? Theme.textPrimary : Theme.textBody
-                                                            font.pixelSize: 13
+                                                            font.pixelSize: 15
                                                             elide: Text.ElideRight
                                                         }
                                                     }
@@ -8175,6 +6217,8 @@ Popup {
                                     }
                                 }
                             }
+
+                            RowRule { }
 
                             // Reserved Discover slots. The platforms' own row shows
                             // them either way; this decides whether they also get a
@@ -8186,7 +6230,6 @@ Popup {
                                 readonly property bool active: platformHeader.enabled_.length > 0
 
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 Layout.topMargin: 4
                                 spacing: 14
                                 enabled: reserveRow.active
@@ -8194,20 +6237,23 @@ Popup {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Reserve Discover slots for your platforms"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: reserveRow.active
                                               ? "Hold some of Discover's 12 places for games on the platforms you ticked. "
                                                 + "Off, they only appear in their own row."
                                               : "Tick a platform above to use this."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
 
@@ -8234,10 +6280,9 @@ Popup {
                                                         settingsRoot.api.setReservedDiscoverSlotCount(stepButton.next)
                                                 }
 
-                                                width: 28; height: 28; radius: 8
-                                                color: stepHover.hovered && stepButton.usable ? Theme.bgRaised : Theme.bgSurface
-                                                border.width: 1; border.color: Theme.borderMuted
-                                                opacity: stepButton.usable ? 1.0 : 0.4
+                                                width: 32; height: 32; radius: Theme.hoverRadius
+                                                color: stepHover.hovered && stepButton.usable ? Theme.bgEmphasis : Theme.bgControl
+                                                                                                opacity: stepButton.usable ? 1.0 : 0.4
 
                                                 HoverHandler { id: stepHover; cursorShape: Qt.PointingHandCursor }
                                                 TapHandler {
@@ -8270,10 +6315,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // Same reason curatedSwitch above uses a Binding
                                     // element: flicking the switch makes it write
@@ -8289,30 +6335,7 @@ Popup {
                                             settingsRoot.api.setReserveDiscoverSlots(reserveSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: reserveSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: reserveSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (reserveSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: reserveSwitch.checked ? parent.width - width - 4 : 4
-                                            color: reserveSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: reserveSwitch.checked }
 
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
@@ -8320,10 +6343,8 @@ Popup {
                                 }
                             }
 
-                            Text {
-                                Layout.topMargin: 8
-                                text: "PROFILE"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Profile"
                             }
 
                             // Drops the games you have actually played from the
@@ -8334,23 +6355,25 @@ Popup {
                             // Played games stay out of the results either way.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Ignore games you've played"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Relaxed, Competitive and Immersive stop using your playtime, "
                                               + "and go on the mood and your favourites instead. Neutral is unaffected."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -8364,10 +6387,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // Same reason curatedSwitch above uses a Binding
                                     // element: flicking the switch makes it write
@@ -8383,30 +6407,7 @@ Popup {
                                             settingsRoot.api.setIgnorePlayedGames(ignorePlayedSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: ignorePlayedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: ignorePlayedSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (ignorePlayedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: ignorePlayedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: ignorePlayedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: ignorePlayedSwitch.checked }
 
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
@@ -8414,29 +6415,33 @@ Popup {
                                 }
                             }
 
+                            RowRule { }
+
                             // The counterpart. A game that was played AND hearted
                             // counts as played, so it survives this one and only
                             // the pure hearts go -- the same call the cards make
                             // when they say "played" rather than "liked".
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Ignore games you've liked"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Drops your favourites from the same three moods. "
                                               + "Turn both of these on and the picks come from the mood alone."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -8450,10 +6455,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // Binding element, same reason as the two switches above.
                                     Binding {
@@ -8467,30 +6473,7 @@ Popup {
                                             settingsRoot.api.setIgnoreLikedGames(ignoreLikedSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: ignoreLikedSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: ignoreLikedSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (ignoreLikedSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: ignoreLikedSwitch.checked ? parent.width - width - 4 : 4
-                                            color: ignoreLikedSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: ignoreLikedSwitch.checked }
 
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
@@ -8498,10 +6481,8 @@ Popup {
                                 }
                             }
 
-                            Text {
-                                Layout.topMargin: 8
-                                text: "PLAYTIME"
-                                color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                            Heading {
+                                text: "Playtime"
                             }
 
                             // Which figure a Steam game's playtime comes from.
@@ -8518,25 +6499,27 @@ Popup {
                             // switched back without having lost anything.
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: 420
                                 spacing: 14
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
+                                    // Its texts are held to a width that reads well; it is not.
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     spacing: 3
 
                                     Text {
                                         text: "Use Steam's own playtime"
-                                        color: Theme.textBody; font.pixelSize: 14
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
                                         text: "Steam games show the total Steam reports, exactly as it reports it. "
                                               + "It counts sessions you started outside Vortex, but none of it can be "
                                               + "broken down into time played and time idle. Leave this off and Vortex "
                                               + "tracks them itself, starting from the hours Steam already had."
-                                        color: Theme.textMuted; font.pixelSize: 12
+                                        color: Theme.textSecondary; font.pixelSize: 14
                                         wrapMode: Text.WordWrap
                                     }
                                 }
@@ -8550,10 +6533,11 @@ Popup {
 
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Layout.alignment: Qt.AlignTop
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
                                     padding: 0
-                                    implicitWidth: 52
-                                    implicitHeight: 30
+                                    implicitWidth: 46
+                                    implicitHeight: 26
 
                                     // Same reason the switches above use a Binding
                                     // element: flicking the switch writes `checked`
@@ -8569,30 +6553,7 @@ Popup {
                                             settingsRoot.api.setUseSteamPlaytime(steamPlaytimeSwitch.checked);
                                     }
 
-                                    indicator: Rectangle {
-                                        implicitWidth: 52
-                                        implicitHeight: 30
-                                        radius: height / 2
-                                        color: steamPlaytimeSwitch.checked ? Theme.switchOnBg : Theme.bgSurface
-                                        border.width: 1
-                                        border.color: steamPlaytimeSwitch.checked
-                                                      ? Theme.switchOn
-                                                      : (steamPlaytimeSwitch.hovered ? Theme.borderControl : Theme.borderMuted)
-
-                                        Behavior on color { ColorAnimation { duration: 150 } }
-                                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                                        Rectangle {
-                                            width: 22; height: 22
-                                            radius: height / 2
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            x: steamPlaytimeSwitch.checked ? parent.width - width - 4 : 4
-                                            color: steamPlaytimeSwitch.checked ? Theme.switchOn : Theme.bgSwitchHandle
-
-                                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                                            Behavior on color { ColorAnimation { duration: 150 } }
-                                        }
-                                    }
+                                    indicator: SwitchTrack { on: steamPlaytimeSwitch.checked }
 
                                     // The label lives in the RowLayout above, so the
                                     // control itself contributes no extra text.
@@ -8605,28 +6566,24 @@ Popup {
                     // ── PAGE: Connections ────────────────────────────────────
                     //
                     // Accounts Vortex signs in to on your behalf.
-                    ColumnLayout {
+                    Item {
                         id: connectionsPage
+                    ColumnLayout {
+                        anchors { top: parent.top; topMargin: 28; bottom: parent.bottom }
+                        width: settingsRoot.pageWidth
                         spacing: 18
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: "Accounts Vortex can use to fill in your library."
-                            color: Theme.textMuted; font.pixelSize: 14
-                            wrapMode: Text.WordWrap
+                        Heading {
+                            Layout.topMargin: 0
+                            text: "Accounts"
+                            note: "Accounts Vortex can use to fill in your library."
                         }
 
-                        Text {
-                            text: "STEAM ACCOUNT"
-                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
-                        }
-
-                        // The session behind the Library's NOT INSTALLED
-                        // toggle. Signing in happens on Steam's own page;
+                        // The session behind the Library's "Not installed"
+                        // switch. Signing in happens on Steam's own page;
                         // Vortex keeps the session, never the password.
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 420
                             spacing: 14
 
                             readonly property bool signedIn:
@@ -8634,28 +6591,32 @@ Popup {
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                // Its texts are held to a width that reads well; it is not.
+                                Layout.maximumWidth: Number.POSITIVE_INFINITY
                                 spacing: 3
 
                                 Text {
-                                    text: parent.parent.signedIn
-                                          ? "Signed in as the account Steam is using"
-                                          : "Not signed in for the account Steam is using"
-                                    color: Theme.textBody; font.pixelSize: 14
+                                    text: "Steam account"
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "Lets the Library show the Steam games you own but haven't "
-                                          + "installed (the NOT INSTALLED toggle). You sign in once per "
+                                    Layout.maximumWidth: 620
+                                    text: (parent.parent.signedIn
+                                           ? "Signed in as the account Steam is using. "
+                                           : "Not signed in for the account Steam is using. ")
+                                          + "Lets the Library show the Steam games you own but haven't "
+                                          + "installed (the Not installed switch). You sign in once per "
                                           + "Steam account, on Steam's own page, and Vortex follows "
                                           + "whichever account Steam is on. Signing out here forgets "
                                           + "only this account's session."
-                                    color: Theme.textMuted; font.pixelSize: 12
+                                    color: Theme.textSecondary; font.pixelSize: 14
                                     wrapMode: Text.WordWrap
                                 }
                             }
 
-                            Rectangle {
+                            PillButton {
                                 id: steamAccountButton
                                 readonly property bool signedIn: parent.signedIn
                                 readonly property bool padTarget: true
@@ -8663,42 +6624,19 @@ Popup {
                                     steamAccountButton.signedIn ? settingsRoot.requestSteamSignOut()
                                                                 : settingsRoot.requestSteamSignIn()
                                 }
-                                Layout.alignment: Qt.AlignTop
-                                implicitWidth: 92; implicitHeight: 28; radius: 14
-                                color: steamAccountArea.containsMouse ? Theme.accent : "transparent"
-                                border.color: steamAccountArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: steamAccountButton.signedIn ? "SIGN OUT" : "SIGN IN"
-                                    color: steamAccountArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                }
-
-                                MouseArea {
-                                    id: steamAccountArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: steamAccountButton.signedIn ? settingsRoot.requestSteamSignOut()
-                                                                           : settingsRoot.requestSteamSignIn()
-                                }
+                                Layout.alignment: Qt.AlignVCenter
+                                text: steamAccountButton.signedIn ? "Sign out" : "Sign in"
+                                onClicked: padActivate()
                             }
                         }
 
-                        Text {
-                            Layout.topMargin: 10
-                            text: "EPIC GAMES ACCOUNT"
-                            color: Theme.textFaint; font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
-                        }
+                        RowRule { }
 
                         // The session Legendary installs, updates and lists
                         // Epic games with. Signing in happens on Epic's own
                         // page; Vortex keeps the session, never the password.
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 420
                             spacing: 14
 
                             readonly property bool signedIn:
@@ -8708,35 +6646,37 @@ Popup {
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                // Its texts are held to a width that reads well; it is not.
+                                Layout.maximumWidth: Number.POSITIVE_INFINITY
                                 spacing: 3
 
                                 Text {
-                                    text: !parent.parent.available ? "Unavailable in this build"
-                                          : parent.parent.signedIn
-                                            ? ("Signed in to Epic Games"
-                                               + (settingsRoot.api.epicAccount
-                                                  ? " as " + settingsRoot.api.epicAccount : ""))
-                                            : "Not signed in"
-                                    color: Theme.textBody; font.pixelSize: 14
+                                    text: "Epic Games account"
+                                    color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
+                                    Layout.maximumWidth: 620
                                     text: parent.parent.available
-                                          ? "Shows the Epic games you own (the NOT INSTALLED toggle) and "
+                                          ? (parent.parent.signedIn
+                                             ? "Signed in" + (settingsRoot.api.epicAccount
+                                                              ? " as " + settingsRoot.api.epicAccount : "") + ". "
+                                             : "Not signed in. ")
+                                            + "Shows the Epic games you own (the Not installed switch) and "
                                             + "lets Vortex install, pause, update and uninstall them through "
                                             + "Legendary, an open-source Epic client. You sign in once, on "
                                             + "Epic's own page. Games the Epic Games Launcher installed are "
                                             + "listed and launched either way."
-                                          : "Legendary isn't included in this build, so Epic games installed "
+                                          : "Unavailable in this build. Legendary isn't included in this build, so Epic games installed "
                                             + "by the Epic Games Launcher are listed and launched through it, "
                                             + "but sign-in and installs from Vortex are off."
-                                    color: Theme.textMuted; font.pixelSize: 12
+                                    color: Theme.textSecondary; font.pixelSize: 14
                                     wrapMode: Text.WordWrap
                                 }
                             }
 
-                            Rectangle {
+                            PillButton {
                                 id: epicAccountButton
                                 readonly property bool signedIn: parent.signedIn
                                 readonly property bool padTarget: true
@@ -8745,35 +6685,195 @@ Popup {
                                                                : settingsRoot.requestEpicSignIn()
                                 }
                                 visible: parent.available
-                                Layout.alignment: Qt.AlignTop
-                                implicitWidth: 92; implicitHeight: 28; radius: 14
-                                color: epicAccountArea.containsMouse ? Theme.accent : "transparent"
-                                border.color: epicAccountArea.containsMouse ? Theme.focusRing : Theme.borderControl
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: epicAccountButton.signedIn ? "SIGN OUT" : "SIGN IN"
-                                    color: epicAccountArea.containsMouse ? Theme.textInverse : Theme.textSecondary
-                                    font.pixelSize: 10; font.bold: true; font.letterSpacing: 1
-                                }
-
-                                MouseArea {
-                                    id: epicAccountArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: epicAccountButton.signedIn ? settingsRoot.requestEpicSignOut()
-                                                                          : settingsRoot.requestEpicSignIn()
-                                }
+                                Layout.alignment: Qt.AlignVCenter
+                                text: epicAccountButton.signedIn ? "Sign out" : "Sign in"
+                                onClicked: padActivate()
                             }
                         }
 
                         // Holds the rows at the top of the page.
                         Item { Layout.fillHeight: true }
                     }
+                    }
                 }
             }
         }
+    }
+
+    // How wide the pages get, and how far in from the section list.
+    readonly property real pageInset: Math.round(Math.max(24, Math.min(56, settingsRoot.width * 0.04)))
+    readonly property real pageWidth: Math.max(200, Math.min(860, settingsRoot.width - 230 - 2 * settingsRoot.pageInset))
+
+    // ── Pieces the pages are made of ────────────────────────────────────────
+    // A section's title, over the line its first row hangs from.
+    component Heading: Column {
+        id: heading
+        property string text: ""
+        property string note: ""
+        property bool ruled: true
+        Layout.fillWidth: true
+        Layout.topMargin: 24
+        spacing: 10
+        Text {
+            text: heading.text
+            color: Theme.textPrimary
+            font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.3
+        }
+        Text {
+            visible: heading.note !== ""
+            width: Math.min(620, heading.width)
+            text: heading.note
+            color: Theme.textSecondary; font.pixelSize: 16
+            wrapMode: Text.WordWrap
+        }
+        Rectangle {
+            visible: heading.ruled
+            width: heading.width; height: 1
+            color: Theme.divider
+        }
+    }
+    // Between two rows of a section.
+    component RowRule: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: Theme.divider
+    }
+    // A line or a button in the sketch below.
+    component Bit: Rectangle { radius: 2; color: Theme.textFaint }
+    // One of the looks a game's page can have: a sketch of it, and its name.
+    component PageLook: Rectangle {
+        id: look
+        property string label
+        property string note
+        property bool classic: false
+        property bool chosen: false
+        signal picked()
+
+        // A pad stop; A picks it.
+        readonly property bool padTarget: true
+        function padActivate() { look.picked() }
+
+        width: 300; height: 252
+        radius: 12
+        color: lookArea.containsMouse && !settingsRoot.padInControl ? Theme.bgRaised : Theme.bgPanel
+        border.width: look.chosen ? 2 : 1
+        border.color: look.chosen ? Theme.blue : Theme.borderQuiet
+        Behavior on color { ColorAnimation { duration: 120 } }
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: look.label + " game page"
+        Accessible.checked: look.chosen
+        Accessible.onPressAction: look.picked()
+
+        // The launcher, and the page on it.
+        Rectangle {
+            x: 14; y: 14
+            width: parent.width - 28; height: 153
+            color: Theme.bgWindow
+            clip: true
+
+            Rectangle { width: 48; height: parent.height; visible: !look.classic; color: Theme.menuBg }
+            Rectangle { x: 48; width: parent.width - 48; height: 16; visible: !look.classic; color: Theme.bgBar }
+
+            Item {
+                visible: !look.classic
+                x: 48; y: 16; width: parent.width - 48; height: parent.height - 16
+                Rectangle { width: parent.width; height: 58; color: Theme.bgEmphasis }
+                Rectangle { x: 14; y: 32; width: 38; height: 56; radius: 3; color: Theme.textMuted }
+                Bit { x: 62; y: 46; width: 92; height: 9; color: Theme.textPrimary }
+                Bit { x: 62; y: 70; width: 40; height: 14; radius: 7; color: Theme.accent }
+                Bit { x: 108; y: 70; width: 34; height: 14; radius: 7; color: Theme.bgEmphasis }
+                Bit { x: 14; y: 102; width: 120; height: 5 }
+                Bit { x: 14; y: 113; width: 104; height: 5 }
+                Bit { x: 152; y: 102; width: 58; height: 5 }
+                Bit { x: 152; y: 113; width: 44; height: 5 }
+            }
+            Rectangle {
+                visible: look.classic
+                anchors.centerIn: parent
+                width: parent.width * 0.88; height: parent.height * 0.88
+                radius: 7
+                color: ClassicTheme.bgPanel
+                border.color: ClassicTheme.borderStrong
+                Rectangle { x: 1; y: 1; width: parent.width - 2; height: 84; radius: 6; color: Theme.bgEmphasis }
+                Bit { x: 14; y: 40; width: 92; height: 9; color: Theme.textPrimary }
+                Rectangle { x: 1; y: 58; width: parent.width - 2; height: 27; color: Theme.borderControl }
+                Bit { x: 14; y: 64; width: 44; height: 15; radius: 3; color: Theme.accent }
+                Bit { x: 64; y: 64; width: 38; height: 15; radius: 3; color: Theme.textGhost }
+                Bit { x: 14; y: 97; width: 206; height: 5 }
+                Bit { x: 14; y: 108; width: 176; height: 5 }
+                Bit { anchors { right: parent.right; top: parent.top; margins: 7 }
+                      width: 11; height: 11; radius: 3; color: Theme.textMuted }
+            }
+        }
+
+        Rectangle {
+            x: 16; y: 187
+            width: 20; height: 20; radius: 10
+            color: "transparent"
+            border.width: 2
+            border.color: look.chosen ? Theme.blue : Theme.borderStrong
+            Rectangle {
+                anchors.centerIn: parent
+                visible: look.chosen
+                width: 10; height: 10; radius: 5
+                color: Theme.blue
+            }
+        }
+        Text {
+            x: 48; y: 184
+            text: look.label
+            color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+        }
+        Text {
+            x: 48; y: 208
+            width: parent.width - 62
+            text: look.note
+            color: Theme.textSecondary; font.pixelSize: 14
+            elide: Text.ElideRight
+        }
+        MouseArea {
+            id: lookArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: look.picked()
+        }
+    }
+    // One line of a list: an emulator, a folder, a removed game.
+    component ListRow: Item {
+        id: listRow
+        property bool folder: false
+        height: 68
+        LineIcon {
+            visible: listRow.folder
+            anchors.verticalCenter: parent.verticalCenter
+            name: "folder"
+        }
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: 1
+            color: Theme.divider
+        }
+    }
+    // A game folder that is an emulator's own, only listed here.
+    component FolderLine: ListRow {
+        id: folderLine
+        property string path: ""
+        property bool missing: false
+        folder: true
+        height: 56
+        Text {
+            anchors { left: parent.left; leftMargin: 34; right: parent.right; verticalCenter: parent.verticalCenter }
+            text: folderLine.path
+            color: folderLine.missing ? Theme.dangerText : Theme.textSecondary
+            font.pixelSize: 16
+            elide: Text.ElideMiddle
+        }
+    }
+    component RemoveButton: RoundButton {
+        icon: "close"
+        size: 38
+        iconSize: 18
+        quiet: true
     }
 }

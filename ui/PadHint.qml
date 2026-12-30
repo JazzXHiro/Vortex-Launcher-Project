@@ -49,8 +49,7 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         text: hint.label
         color: hint.labelColor
-        font.pixelSize: Math.round(hint.size * 0.58)
-        font.bold: true
-        font.letterSpacing: 1
+        font.pixelSize: Math.round(hint.size * 0.62)
+        font.weight: Font.DemiBold
     }
 }

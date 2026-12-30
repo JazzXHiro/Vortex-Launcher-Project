@@ -4333,6 +4333,8 @@ void VortexBridge::loadSettings() {
         m_cardScale = std::clamp(object.value("cardScale").toDouble(0.85), 0.7, 1.2);
     if (object.contains("hideCardTitles"))
         m_hideCardTitles = object.value("hideCardTitles").toBool(true);
+    m_sideMenuOpen = object.value("sideMenuOpen").toBool(true);
+    m_classicGamePage = object.value("classicGamePage").toBool(false);
     // Saved as upcomingHypedOnly while it covered the Upcoming rail alone.
     if (object.contains("browseHypedOnly"))
         m_browseHypedOnly = object.value("browseHypedOnly").toBool(true);
@@ -4404,6 +4406,8 @@ void VortexBridge::saveSettings() const {
     object["trailerQuality"] = m_trailerQuality;
     object["cardScale"] = m_cardScale;
     object["hideCardTitles"] = m_hideCardTitles;
+    object["sideMenuOpen"] = m_sideMenuOpen;
+    object["classicGamePage"] = m_classicGamePage;
     object["browseHypedOnly"] = m_browseHypedOnly;
     object["browseFoldedRails"] = QJsonArray::fromStringList(m_browseFoldedRails);
     object["aiSlopFilter"] = m_aiSlopFilter;
@@ -4944,6 +4948,22 @@ void VortexBridge::setHideCardTitles(bool enabled) {
     emit hideCardTitlesChanged();
 }
 
+void VortexBridge::setSideMenuOpen(bool open) {
+    if (open == m_sideMenuOpen)
+        return;
+    m_sideMenuOpen = open;
+    saveSettings();
+    emit sideMenuOpenChanged();
+}
+
+void VortexBridge::setClassicGamePage(bool classic) {
+    if (classic == m_classicGamePage)
+        return;
+    m_classicGamePage = classic;
+    saveSettings();
+    emit classicGamePageChanged();
+}
+
 void VortexBridge::setBrowseRailFolded(const QString &rail, bool folded) {
     if (rail.isEmpty() || m_browseFoldedRails.contains(rail) == folded)
         return;
@@ -5307,8 +5327,9 @@ void VortexBridge::loadAiSlopBlocked() {
         return;
     }
     const int generation = ++m_aiSlopBlockedGen;
+    // Its own signal: the list itself has not changed, and is long to pass on.
     m_aiSlopBlockedLoading = true;
-    emit aiSlopBlockedChanged();
+    emit aiSlopBlockedLoadingChanged();
 
     const fs::path scriptPath = *script;
     QThread *thread = QThread::create([this, scriptPath, generation]() {
@@ -5371,6 +5392,7 @@ void VortexBridge::loadAiSlopBlocked() {
             }
             m_aiSlopBlocked = marks + blocked;
             m_aiSlopBlockedLoading = false;
+            emit aiSlopBlockedLoadingChanged();
             emit aiSlopBlockedChanged();
         }, Qt::QueuedConnection);
     });

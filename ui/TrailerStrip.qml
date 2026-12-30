@@ -26,7 +26,7 @@ Column {
 
     spacing: 14
 
-    DetailsSectionTitle { text: "TRAILERS" }
+    ClassicDetailsSectionTitle { text: "TRAILERS" }
 
     ListView {
         id: trailerList
@@ -57,7 +57,7 @@ Column {
             Rectangle {
                 anchors.centerIn: parent
                 width: 320; height: 180; radius: 10
-                color: Theme.bgRaised
+                color: ClassicTheme.bgRaised
                 clip: true
                 // See RoundedCorners.qml. The ring is drawn last, by
                 // trailerRing, since a Rectangle's own border sits under its
@@ -88,13 +88,13 @@ Column {
                     visible: trailerCard.modelData.name !== ""
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 1.0; color: Theme.overlayStrong }
+                        GradientStop { position: 1.0; color: ClassicTheme.overlayStrong }
                     }
                     Text {
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom
                                   leftMargin: 12; rightMargin: 12; bottomMargin: 9 }
                         text: trailerCard.modelData.name
-                        color: Theme.textPrimary
+                        color: ClassicTheme.textPrimary
                         font.pixelSize: 12; font.bold: true
                         elide: Text.ElideRight
                     }
@@ -104,9 +104,9 @@ Column {
                 Rectangle {
                     anchors.centerIn: parent
                     width: 56; height: 56; radius: 28
-                    color: trailerCard.hovered ? Theme.bgEmphasis : Theme.overlayButton
+                    color: trailerCard.hovered ? ClassicTheme.bgEmphasis : ClassicTheme.overlayButton
                     border.width: 2
-                    border.color: trailerCard.hovered ? Theme.focusRing : Theme.borderControl
+                    border.color: trailerCard.hovered ? ClassicTheme.focusRing : ClassicTheme.borderControl
                     Behavior on color { ColorAnimation { duration: 150 } }
 
                     Shape {
@@ -117,7 +117,7 @@ Column {
                         ShapePath {
                             strokeWidth: 0
                             strokeColor: "transparent"
-                            fillColor: Theme.textPrimary
+                            fillColor: ClassicTheme.textPrimary
                             startX: 0; startY: 0
                             PathLine { x: 18; y: 10 }
                             PathLine { x: 0; y: 20 }
@@ -132,7 +132,7 @@ Column {
                     radius: parent.radius
                     color: "transparent"
                     border.width: 2
-                    border.color: trailerCard.hovered ? Theme.focusRing : Theme.borderMuted
+                    border.color: trailerCard.hovered ? ClassicTheme.focusRing : ClassicTheme.borderMuted
                 }
 
                 MouseArea {

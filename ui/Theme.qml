@@ -32,25 +32,33 @@ QtObject {
     readonly property color bgSunken:        "#0d0d0d"
 
     // A panel sitting on the window: a modal's body, a mood card, the mood picker.
-    readonly property color bgPanel:         "#121212"
+    readonly property color bgPanel:         "#161616"
 
     // Cards, menus and rows: the tile menu, recommendation and wishlist tiles,
     // a folder row, the scrollbar track, a switch at off.
-    readonly property color bgSurface:       "#141414"
+    readonly property color bgSurface:       "#161616"
 
     // The workhorse. Pill buttons at rest, library capsules, the hero banner,
     // and a quiet row under the cursor.
-    readonly property color bgRaised:        "#1a1a1a"
+    readonly property color bgRaised:        "#242424"
 
     // Engaged, but not emphasised: the selected sidebar section, a hovered menu
     // item, a neutral button in the details dialog.
-    readonly property color bgActive:        "#1f1f1f"
+    readonly property color bgActive:        "#2e2e2e"
 
     // A control at rest on a raised panel: the profile graph's period and view.
     readonly property color bgControl:       "#242424"
 
+    // A pill button at rest and under the pointer. Nothing outlines one, so its
+    // fill alone has to stand off the page, the bar and a dialog.
+    readonly property color pillRest:        "#333333"
+    readonly property color pillHover:       "#444444"
+    // The same on the filter panel's grey boxes.
+    readonly property color pillOnBox:       "#404040"
+    readonly property color pillOnBoxHover:  "#555555"
+
     // Emphasised by hover or focus: a tab pill, a cancel, the scan progress track.
-    readonly property color bgEmphasis:      "#2a2a2a"
+    readonly property color bgEmphasis:      "#3a3a3a"
 
     // Inert, and meant to look it: an unreached step dot, a cancel that is not
     // the action being offered.
@@ -58,10 +66,42 @@ QtObject {
 
     // The knob on a switch that is off.
     readonly property color bgSwitchHandle:  "#555555"
-    // A switch that is on: Steam's navy track, its blue knob and rim -- the
-    // same pair as the Library's NOT INSTALLED toggle when it is on.
-    readonly property color switchOnBg:      steamBg
-    readonly property color switchOn:        steamAccent
+    // A switch that is on: the blue track, and the dark knob on it -- the same
+    // pair as the Library's "Not installed" toggle when it is on.
+    readonly property color switchOnBg:      blue
+    readonly property color switchOn:        inkOnBlue
+
+    // The bar along the top, and every page's own chrome round the content.
+    readonly property color bgBar:           "#161616"
+
+    // The corners of what lights up under the pointer: a rounded rectangle for
+    // every icon button and word alike, never a circle. A details page's actions
+    // are cut the same.
+    readonly property real hoverRadius: 8
+
+    // Behind the bar's bare icons under the pointer, and held down: clear enough
+    // for a game's banner to show through.
+    readonly property color barHover:        "#29f7f7f7"
+    readonly property color barPressed:      "#47f7f7f7"
+
+    // What floats: a menu, a popover, a dialog, a toast. Lighter than the panel
+    // it opens over, and always with popBorder round it.
+    readonly property color bgPop:           "#1c1c1c"
+    readonly property color popBorder:       "#555555"
+    readonly property color popHover:        "#333333"  // a row in one, under the pointer
+
+    // A text box: near black, with an outline that can be made out.
+    readonly property color bgInput:         "#0e0e0e"
+    readonly property color inputBorder:     "#777777"
+
+    // The side menu, the one light surface.
+    readonly property color menuBg:          "#d2d2d2"
+    readonly property color menuInk:         "#161616"
+    readonly property color menuSelected:    "#3f464c"  // the page you are on
+    readonly property color menuSelectedInk: "#ffffff"
+    readonly property color menuHover:       "#b0b5ba"  // under the pointer
+    // The same, behind words on the dark pages: lighter than menuSelected.
+    readonly property color hoverFill:       "#59626a"
 
     // The three dots on a capsule's overflow button — a foreground mark that
     // happens to be drawn as three Rectangles rather than as text.
@@ -74,26 +114,26 @@ QtObject {
     // Outlines
     // ─────────────────────────────────────────────────────────────────────────
 
-    readonly property color borderQuiet:     "#252525"  // modal edge, inset panel
+    readonly property color borderQuiet:     "#333333"  // modal edge, inset panel
     readonly property color borderMuted:     "#2a2a2a"  // a control at rest
-    readonly property color borderControl:   "#333333"  // the default outline
-    readonly property color borderStrong:    "#4a4a4a"  // hovered or focused
+    readonly property color borderControl:   "#444444"  // the default outline
+    readonly property color borderStrong:    "#777777"  // hovered or focused
 
     // The 1-px rules that split a dialog into sections. Painted as a thin
     // Rectangle rather than an outline, so it is a fill by the time it is used.
-    readonly property color divider:         "#252525"
+    readonly property color divider:         "#333333"
 
     // ─────────────────────────────────────────────────────────────────────────
     // Foregrounds, brightest to faintest
     // ─────────────────────────────────────────────────────────────────────────
 
-    readonly property color textPrimary:     "white"    // headings, selected labels
+    readonly property color textPrimary:     "#f7f7f7"    // headings, selected labels
     readonly property color textInverse:     "black"    // on a white or accent fill
-    readonly property color textBody:        "#dddddd"  // body copy, card titles
-    readonly property color textSecondary:   "#aaaaaa"  // labels, metadata, prose
-    readonly property color textMuted:       "#888888"  // control labels, descriptions
-    readonly property color textFaint:       "#666666"  // section headers, hints, counters
-    readonly property color textGhost:       "#444444"  // empty states, placeholders
+    readonly property color textBody:        "#d2d2d2"  // body copy, card titles
+    readonly property color textSecondary:   "#b4b4b4"  // labels, metadata, prose
+    readonly property color textMuted:       "#a8a8a8"  // control labels, descriptions
+    readonly property color textFaint:       "#8f8f8f"  // section headers, hints, counters
+    readonly property color textGhost:       "#8a8a8a"  // empty states, placeholders
 
     // ─────────────────────────────────────────────────────────────────────────
     // Accent
@@ -106,64 +146,37 @@ QtObject {
     readonly property color accent:          "#ffffff"  // filled primary / hover
     readonly property color focusRing:       "#ffffff"  // the highlighted outline
 
+    // The one colour that means "on": a switch, a ticked box, a filter in use,
+    // a chart's line.
+    readonly property color blue:            "#66c0f4"
+    readonly property color inkOnBlue:       "#1b2838"  // text and marks on it
+    readonly property color blueText:        "#8fd3fa"  // blue as text, on black
+
     // ─────────────────────────────────────────────────────────────────────────
     // Semantic
     // ─────────────────────────────────────────────────────────────────────────
 
     readonly property color positive:        "#27ae60"  // installed, success
-    readonly property color positiveBg:      "#1e4d2f"  // a green track or fill
-    readonly property color positiveDim:     "#1d4a2b"  // wishlisted button fill
     readonly property color positiveText:    "#7fe0a0"  // the INSTALLED badge label
     readonly property color playHover:       "#4ade80"  // the library card's PLAY, hovered
 
     readonly property color danger:          "#e74c3c"  // destructive, hovered
     readonly property color dangerRest:      "#c0392b"  // destructive at rest
     readonly property color dangerBg:        "#4a1d1a"  // uninstall while focused
-    readonly property color dangerBgSubtle:  "#231717"  // a row armed for removal
-    readonly property color dangerBorder:    "#5c2b2b"  // that row's edge
     readonly property color dangerText:      "#ff8a7a"  // "delete this game's files?"
-    readonly property color dangerIcon:      "#ff6b5b"  // the trash glyph, focused
 
-    // A review card's backlight, edge and verdict label: brighter than
-    // positive/danger so the cards read as lit panels, not status chips.
-    readonly property color reviewUp:        "#22e07a"  // recommended glow and edge
+    // The verdict on a review: the card's light, then its words.
+    readonly property color reviewUp:        "#4ade80"
+    readonly property color reviewDown:      "#ff6b60"
     readonly property color reviewUpText:    "#8dffbe"  // "Recommended"
-    readonly property color reviewDown:      "#ff3d55"  // not-recommended glow and edge
     readonly property color reviewDownText:  "#ff9c94"  // "Not recommended"
-    readonly property color gloss:           "#ffffff"  // reflection and sheen, used at low alpha
+    readonly property color gloss:           "#ffffff"  // light caught on glass
 
-    // The frosted genre pill on the details pages (GlassChip). Translucent
-    // white so whatever is behind it shows through as fog.
-    readonly property color glassChipTop:    "#33ffffff"  // the face, top of its fade
-    readonly property color glassChipBottom: "#14ffffff"  // the face, bottom of its fade
-    readonly property color glassChipRim:    "#52ffffff"  // the face's outline
-    readonly property color glassChipLedge:  "#47c3cad6"  // the raised edge showing below it
-
-    // The brushed-silver panel behind About and Details (GlossPanel). A dark
-    // gunmetal rather than a mid grey: a mid grey fogs over on the black page
-    // and takes the body text's contrast with it.
-    readonly property color silverHi:        "#454a54"  // the lit top-left corner
-    readonly property color silverMid:       "#2c3037"  // the first band
-    readonly property color silverLow:       "#1c1e23"  // the dark band across the middle
-    readonly property color silverRise:      "#2b2e35"  // the second, dimmer highlight
-    readonly property color silverEdge:      "#6b727e"  // its outline at rest
-    readonly property color silverEdgeHover: "#d9dee6"  // its outline under the cursor
-    readonly property color silverTabLine:   "#bcc3cd"  // the line under its heading, at rest
-    readonly property color silverTabShade:  "#101215"  // the heading's tab, used at partial alpha
-    readonly property color silverTabShadow: "#000000"  // the shadow its line casts, at partial alpha
-    readonly property color silverHalo:      "#c7cdd6"  // the soft ring around it
-    readonly property color onSilverTitle:   "#c9ced6"  // section title on the panel
-    readonly property color onSilverLabel:   "#98a0ac"  // a fact's label on the panel
-    readonly property color onSilverRule:    "#1affffff"  // the hairline between two facts
-    readonly property color onSilverLink:    "#7fcbff"  // a link on the panel
-    readonly property color onSilverLinkHover: "#b5e1ff"
-
-    readonly property color warning:         "#e67e22"  // step unavailable
     readonly property color caution:         "#e0a33a"  // a blocker worth acting on
     readonly property color favorite:        "#e0245e"  // the heart, when set
 
-    readonly property color link:            "#3498db"
-    readonly property color linkHover:       "#5dade2"
+    readonly property color link:            "#8fd3fa"
+    readonly property color linkHover:       "#c2e7fd"
 
     // Steam's own navy, for the button that hands off to Steam.
     readonly property color steamBg:         "#1b2838"
@@ -174,10 +187,6 @@ QtObject {
     readonly property color epicBg:          "#121212"
     readonly property color epicBgPressed:   "#202020"
     readonly property color epicAccent:      "#26bbff"
-    // The drive picker's selected row and install button -- Steam's own
-    // install blue.
-    readonly property color installWave:     "#1a9fff"
-    readonly property color installWaveDeep: "#0b5fb0"
     // The light sweep across a card while Steam downloads it
     // (InstallSweep.qml): one blue, tinted towards the line and shaded away
     // from it.
@@ -197,19 +206,6 @@ QtObject {
     readonly property color artScrim:        "#000000"
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Moods
-    //
-    // main.qml paints the mood cards and SettingsWindow.qml lists the same four
-    // in a picker. They used to carry separate copies of these four hex values
-    // with a comment warning they must not drift; now they cannot.
-    // ─────────────────────────────────────────────────────────────────────────
-
-    readonly property color moodNeutral:     "#7f8c8d"
-    readonly property color moodRelaxed:     "#27ae60"
-    readonly property color moodCompetitive: "#e74c3c"
-    readonly property color moodImmersive:   "#9b59b6"
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Translucent overlays
     //
     // These sit over artwork, so they are alpha rather than a flat grey — the
@@ -218,18 +214,10 @@ QtObject {
 
     readonly property color scrim:           "#cc000000"  // behind a modal
     readonly property color dim:             "#80000000"  // behind the settings panel
-    readonly property color overlayBadge:    "#D9000000"  // playtime badge
     readonly property color overlayStrong:   "#E6000000"  // the ML PICK badge
     readonly property color overlayButton:   "#B3000000"  // overflow button at rest
     readonly property color overlayMenu:     "#8C000000"  // trailer quality menu, video shows through
     readonly property color overlayPositive: "#D91e4d2f"  // the INSTALLED badge
-
-    // The Library's filter panel. The boxes are a light grey at low alpha, not a
-    // dark one at high: that way they stay lighter than the panel over any cover.
-    readonly property color filterPanel:     "#D9000000"
-    readonly property color filterBox:       "#4D8c8c8c"
-    readonly property color filterBoxEdge:   "#33ffffff"  // box and panel outlines, header rules
-    readonly property color filterRowHover:  "#1fffffff"  // a row or header under the pointer
 
     // The settings panel while its card-size slider is held: every fill drops
     // out and the panel is drawn as outlines, so the cards resizing behind it
@@ -237,6 +225,13 @@ QtObject {
     readonly property color ghostLine:       "#66ffffff"  // panel edge, controls
     readonly property color ghostLineFaint:  "#33ffffff"  // dividers, idle rows
     readonly property color ghostText:       "#b3ffffff"  // the slider's readout
+
+    // The Library's filter panel. The boxes are a light grey at low alpha, not a
+    // dark one at high: that way they stay lighter than the panel over any cover.
+    readonly property color filterPanel:     "#D9000000"
+    readonly property color filterBox:       "#4D8c8c8c"
+    readonly property color filterBoxEdge:   "#33ffffff"  // box and panel outlines, header rules
+    readonly property color filterRowHover:  "#1fffffff"  // a row or header under the pointer
 
     // ─────────────────────────────────────────────────────────────────────────
     // Scrollbar

@@ -6,6 +6,7 @@
 #include "vortex_log.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -82,6 +83,23 @@ int main(int argc, char *argv[]) {
   vlog::init();
   if (!vlog::file_path().empty())
     vlog::line("Vortex", "Logging to " + vlog::file_path());
+
+  // The interface font, embedded so it looks the same on every PC. One variable
+  // file holds every weight. Segoe UI covers what it lacks, and stands in for
+  // it if it cannot be loaded.
+  {
+    QStringList families{u"Segoe UI"_s};
+    const int id = QFontDatabase::addApplicationFont(
+        u":/Vortex/third_party/schibsted-grotesk/SchibstedGrotesk.ttf"_s);
+    const QStringList loaded = QFontDatabase::applicationFontFamilies(id);
+    if (!loaded.isEmpty())
+      families.prepend(loaded.constFirst());
+    else
+      vlog::line("Vortex", "[warn] The interface font did not load; using Segoe UI");
+    QFont font = QGuiApplication::font();
+    font.setFamilies(families);
+    QGuiApplication::setFont(font);
+  }
 
   // The "Basic" style, so the custom Button backgrounds and contentItems in
   // GameDetails.qml work without warnings.

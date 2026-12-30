@@ -21,7 +21,7 @@ Item {
         radius: 8
         color: "transparent"
         border.width: toggle.focused ? 2 : 0
-        border.color: Theme.focusRing
+        border.color: ClassicTheme.focusRing
     }
 
     Row {
@@ -32,7 +32,7 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: "FINISHED"
-            color: toggle.checked || toggle.lit ? Theme.textSecondary : Theme.textMuted
+            color: toggle.checked || toggle.lit ? ClassicTheme.textSecondary : ClassicTheme.textMuted
             font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
             Behavior on color { ColorAnimation { duration: 150 } }
         }
@@ -41,10 +41,10 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 34; height: 18
             radius: height / 2
-            color: toggle.checked ? Theme.switchOnBg : Theme.bgSurface
+            color: toggle.checked ? ClassicTheme.switchOnBg : ClassicTheme.bgSurface
             border.width: 1
-            border.color: toggle.checked ? Theme.switchOn
-                        : (toggle.lit ? Theme.borderStrong : Theme.borderControl)
+            border.color: toggle.checked ? ClassicTheme.switchOn
+                        : (toggle.lit ? ClassicTheme.borderStrong : ClassicTheme.borderControl)
             Behavior on color { ColorAnimation { duration: 150 } }
             Behavior on border.color { ColorAnimation { duration: 150 } }
 
@@ -53,7 +53,7 @@ Item {
                 radius: height / 2
                 anchors.verticalCenter: parent.verticalCenter
                 x: toggle.checked ? parent.width - width - 3 : 3
-                color: toggle.checked ? Theme.switchOn : Theme.bgSwitchHandle
+                color: toggle.checked ? ClassicTheme.switchOn : ClassicTheme.bgSwitchHandle
                 Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: 150 } }
             }

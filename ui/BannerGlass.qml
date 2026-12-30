@@ -19,6 +19,7 @@ Item {
     // keep the title legible on a bright banner, little enough that the art's
     // colour still comes through.
     property real tint: 0.3
+    property color tintColor: Theme.bgBar
 
     anchors.fill: parent
 
@@ -71,7 +72,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: glass.radius
-            color: Qt.alpha(Theme.bgPanel, glass.tint)
+            color: Qt.alpha(glass.tintColor, glass.tint)
         }
     }
 }

@@ -23,7 +23,6 @@ Rectangle {
     // and the video takes all of it, on black, without the arrows and name.
     readonly property bool fullscreen: trailerBox.media.trailerFullscreen
     color: trailerBox.fullscreen ? "black" : Theme.scrim
-    radius: trailerBox.fullscreen ? 0 : 20
 
     // Swallows clicks on the backdrop; a click there closes.
     MouseArea {
@@ -70,41 +69,30 @@ Rectangle {
         text: (trailerBox.media.currentTrailer && trailerBox.media.currentTrailer.name
                ? trailerBox.media.currentTrailer.name + "   ·   " : "")
               + (trailerBox.media.trailerIndex + 1) + " / " + trailerBox.media.trailers.length
-        color: Theme.textMuted
-        font.pixelSize: 13
+        color: Theme.textBody
+        font.pixelSize: 16
     }
 
     Repeater {
         model: [-1, 1]
-        delegate: Rectangle {
-            id: trailerArrow
+        delegate: RoundButton {
             required property int modelData
-            readonly property bool hovered: trailerArrowArea.containsMouse
-
             anchors.verticalCenter: parent.verticalCenter
-            x: trailerArrow.modelData < 0 ? 16 : trailerBox.width - width - 16
-            width: 46; height: 46; radius: 23
+            x: modelData < 0 ? 14 : trailerBox.width - width - 14
             visible: trailerBox.media.trailers.length > 1 && !trailerBox.fullscreen
-            color: trailerArrow.hovered ? Theme.bgEmphasis : Theme.overlayButton
-            border.color: trailerArrow.hovered ? Theme.focusRing : Theme.borderControl
-
-            Image {
-                anchors.centerIn: parent
-                width: 20; height: 20
-                source: trailerArrow.modelData < 0 ? "assets/arrow_left.png"
-                                                   : "assets/arrow_right.png"
-                sourceSize.width: 40
-                sourceSize.height: 40
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
-            MouseArea {
-                id: trailerArrowArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: trailerBox.media.stepTrailer(trailerArrow.modelData)
-            }
+            size: 44
+            icon: modelData < 0 ? "left" : "right"
+            label: modelData < 0 ? "Previous" : "Next"
+            onClicked: trailerBox.media.stepTrailer(modelData)
         }
+    }
+
+    RoundButton {
+        anchors { top: parent.top; right: parent.right; margins: 14 }
+        visible: !trailerBox.fullscreen
+        size: 44
+        icon: "close"
+        label: "Close"
+        onClicked: trailerBox.media.trailerIndex = -1
     }
 }

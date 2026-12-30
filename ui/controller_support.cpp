@@ -19,6 +19,8 @@
 #include <QDateTime>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QObject>
 #include <QPoint>
 #include <QQmlApplicationEngine>
@@ -90,6 +92,9 @@ class ControllerSupport : public QObject {
     // True from the moment the pad acts until the mouse is moved again. The UI
     // hangs its highlights off this so hover and pad focus never both show.
     Q_PROPERTY(bool padInControl READ isPadInControl NOTIFY padInControlChanged)
+    // Whether ALT is down while the launcher has the keyboard: a game's page
+    // shows its "Change cover" buttons for as long.
+    Q_PROPERTY(bool altHeld READ isAltHeld NOTIFY altHeldChanged)
 
 public:
     explicit ControllerSupport(QObject *parent = nullptr);
@@ -97,10 +102,11 @@ public:
 
     bool isConnected() const { return m_connected; }
     bool isPadInControl() const { return m_padInControl; }
+    bool isAltHeld() const { return m_altHeld; }
 
 protected:
     // Watches the whole application for real mouse movement, which is what
-    // brings the pointer back after the pad has hidden it.
+    // brings the pointer back after the pad has hidden it, and for ALT.
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
@@ -122,8 +128,10 @@ signals:
     void options();                // R3 — the focused card's overflow menu
     void connectedChanged();
     void padInControlChanged();
+    void altHeldChanged();
 
 private:
+    void setAltHeld(bool value);
     void poll();
     void setConnected(bool value);
     void releaseAllInput();
@@ -150,6 +158,7 @@ private:
     // Who is driving, plus where the mouse sat when the pad took over, so a
     // nudge can be told apart from Qt re-reporting the same position.
     bool    m_padInControl = false;
+    bool    m_altHeld = false;
     QPoint  m_cursorAnchor;
 
 #ifdef Q_OS_WIN
@@ -170,6 +179,9 @@ private:
 };
 
 ControllerSupport::ControllerSupport(QObject *parent) : QObject(parent) {
+    if (QCoreApplication *app = QCoreApplication::instance())
+        app->installEventFilter(this);
+
 #ifdef Q_OS_WIN
     // Newest first. 9_1_0 ships with every Windows since 7, so the last entry
     // is effectively guaranteed to load; the earlier ones are only preferred
@@ -187,10 +199,6 @@ ControllerSupport::ControllerSupport(QObject *parent) : QObject(parent) {
     }
 
     if (!m_getState) return;  // no XInput on this box — stay dormant
-
-    // Only worth watching the mouse once there is something that can hide it.
-    if (QCoreApplication *app = QCoreApplication::instance())
-        app->installEventFilter(this);
 
     m_timer.setInterval(kPollIntervalMs);
     m_timer.setTimerType(Qt::PreciseTimer);
@@ -233,7 +241,34 @@ void ControllerSupport::showCursor() {
     emit padInControlChanged();
 }
 
+void ControllerSupport::setAltHeld(bool value) {
+    if (m_altHeld == value) return;
+    m_altHeld = value;
+    emit altHeldChanged();
+}
+
 bool ControllerSupport::eventFilter(QObject *watched, QEvent *event) {
+    switch (event->type()) {
+    case QEvent::KeyPress:
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt)
+            setAltHeld(true);
+        break;
+    case QEvent::KeyRelease:
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt)
+            setAltHeld(false);
+        break;
+    case QEvent::MouseMove:
+        // Let go of in another window, as with Alt+Tab, there is no release.
+        if (m_altHeld && !(static_cast<QMouseEvent *>(event)->modifiers() & Qt::AltModifier))
+            setAltHeld(false);
+        break;
+    case QEvent::ApplicationStateChange:
+    case QEvent::WindowDeactivate:
+        setAltHeld(false);
+        break;
+    default:
+        break;
+    }
     if (m_padInControl) {
         switch (event->type()) {
         case QEvent::MouseMove:

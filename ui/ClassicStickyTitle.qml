@@ -37,7 +37,7 @@ Item {
         anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
         visible: !title.hasLogo
         text: title.name
-        color: Theme.textPrimary
+        color: ClassicTheme.textPrimary
         font.pixelSize: 24; font.bold: true
         elide: Text.ElideRight
     }

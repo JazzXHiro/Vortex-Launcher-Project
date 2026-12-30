@@ -1,6 +1,6 @@
 import QtQuick
 
-// What the filter panel (FilterPanel.qml) is set to, and what there is to set
+// What the filter panel (FilterPanel.qml) and the sort menu (SortMenu.qml) are set to, and what there is to set
 // it to. The grid takes `spec` to api.libraryRows(), which does the work; the
 // panel only draws this and calls the functions below.
 QtObject {
@@ -34,29 +34,29 @@ QtObject {
     // ── What there is to tick ────────────────────────────────────────────────
 
     readonly property var sortOptions: [
-        { value: "none",        label: "None" },
+        { value: "none",        label: "Default order" },
         { value: "name",        label: "Name" },
         { value: "rating",      label: "Rating" },
-        { value: "releaseYear", label: "Release Year" },
-        { value: "timePlayed",  label: "Time Played" },
-        { value: "size",        label: "Game Size" },
-        { value: "timeToBeat",  label: "Time to Beat" },
-        { value: "dateAdded",   label: "Date Added" },
-        { value: "lastPlayed",  label: "Last Played" }
+        { value: "releaseYear", label: "Release year" },
+        { value: "timePlayed",  label: "Time played" },
+        { value: "size",        label: "Game size" },
+        { value: "timeToBeat",  label: "Time to beat" },
+        { value: "dateAdded",   label: "Date added" },
+        { value: "lastPlayed",  label: "Last played" }
     ]
     readonly property var statusOptions: [
         { value: "installed",    label: "Installed" },
-        { value: "notInstalled", label: "Not Installed" },
+        { value: "notInstalled", label: "Not installed" },
         { value: "favorite",     label: "Favorite" },
         { value: "played",       label: "Played" },
         { value: "finished",     label: "Finished" }
     ]
     // The first four are always listed; IGDB's own names are on the left.
     readonly property var mainModes: [
-        { value: "Single player", label: "Single Player" },
+        { value: "Single player", label: "Single player" },
         { value: "Multiplayer",   label: "Multiplayer" },
         { value: "Co-operative",  label: "Cooperative" },
-        { value: "Split screen",  label: "Local Multiplayer" }
+        { value: "Split screen",  label: "Local multiplayer" }
     ]
     property var modeOptions: filter.mainModes
     property var genreOptions: []
@@ -80,6 +80,10 @@ QtObject {
     readonly property bool sorted: filter.sortBy !== "none"
     // Everything as it is when Vortex starts, so there is nothing to reset.
     readonly property bool untouched: !filter.active && !filter.sorted && !filter.descending
+    // How many boxes are ticked, a narrowed range of years counting as one.
+    readonly property int tickCount: filter.status.length + filter.modes.length + filter.genres.length
+                                     + filter.platforms.length + filter.libraries.length
+                                     + (filter.yearFrom > 0 || filter.yearTo > 0 ? 1 : 0)
     readonly property var spec: ({
         sortBy: filter.sortBy, descending: filter.descending,
         status: filter.status, modes: filter.modes, genres: filter.genres,
@@ -88,7 +92,7 @@ QtObject {
     })
 
     // Whether games that are not installed are on show, which is what the top
-    // bar's NOT INSTALLED button says. Installed ticked by itself hides them
+    // bar's "Not installed" switch says. Installed ticked by itself hides them
     // with the setting still on.
     readonly property bool showsNotInstalled: !!filter.api && filter.api.showUninstalled
         && !(filter.status.length === 1 && filter.status[0] === "installed")
@@ -119,7 +123,14 @@ QtObject {
         }
     }
 
+    // The panel's Reset: the ticks, the years and the sort, which is in there too.
     function reset() {
+        filter.resetFilters()
+        filter.sortBy = "none"
+        filter.descending = false
+    }
+    // The ticks and the years alone.
+    function resetFilters() {
         // By way of toggle(), which gives back the setting if it was the tick
         // that turned it on.
         if (filter.status.indexOf("notInstalled") >= 0)
@@ -127,8 +138,6 @@ QtObject {
         for (const group of ["status", "modes", "genres", "platforms", "libraries"])
             if (filter[group].length > 0)
                 filter[group] = []
-        filter.sortBy = "none"
-        filter.descending = false
         if (filter.yearFrom > 0 || filter.yearTo > 0) {
             // The knobs glide back.
             filter.sliding = true
@@ -138,7 +147,7 @@ QtObject {
         }
     }
 
-    // The NOT INSTALLED button. Off unticks Not Installed, through the
+    // The "Not installed" switch. Off unticks Not Installed, through the
     // Connections below; on ticks it where Installed alone would hide them.
     function setNotInstalledShown(shown) {
         if (!filter.api)

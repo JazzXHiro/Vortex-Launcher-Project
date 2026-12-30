@@ -146,6 +146,7 @@ analytics/   Python recommender — scoring, evaluation, IGDB catalog, SQLite
 scripts/     package_release.ps1 — stages the payload, compiles the installer
 installer/   vortex.iss — Inno Setup definition
 third_party/ libchdr (BSD) — reads PSP serials from .chd images; see its VERSION.txt
+             schibsted-grotesk (OFL) — the interface font
 ```
 
 ## License

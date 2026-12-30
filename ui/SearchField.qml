@@ -15,6 +15,10 @@ Rectangle {
     property alias text: input.text
     property alias placeholderText: placeholder.text
     property int fontSize: 13
+    // No pill round it: the top bar's, which sits among words. It lights up like
+    // them instead, once it holds the caret, reaching a little past the icon.
+    property bool plain: false
+    readonly property real reach: field.plain ? 12 : 0
 
     // Enter. Browse uses it to search now instead of waiting out the debounce.
     signal accepted()
@@ -44,18 +48,28 @@ Rectangle {
     implicitWidth: 260
     implicitHeight: 35
     radius: height / 2
-    color: input.activeFocus ? Theme.bgEmphasis : (field.hovered ? Theme.bgEmphasis : Theme.bgRaised)
-    border.width: input.activeFocus ? 2 : 1
+    color: field.plain ? "transparent"
+         : input.activeFocus || field.hovered ? Theme.bgActive : Theme.bgInput
+    border.width: field.plain ? 0 : input.activeFocus ? 2 : 1
     border.color: input.activeFocus ? Theme.focusRing
-                                    : (field.hovered ? Theme.borderStrong : Theme.borderControl)
+                                    : (field.hovered ? Theme.textPrimary : Theme.inputBorder)
 
     Behavior on color { ColorAnimation { duration: 150 } }
+
+    // The grey of the menu's current page: it stays while the box is in use. Short
+    // of the right edge, where the next word along has a highlight of its own.
+    HoverFill {
+        shown: field.plain && input.activeFocus
+        color: Theme.menuSelected
+        reachX: field.reach; reachY: -3
+        anchors.rightMargin: 0
+    }
 
     // Under the input, so a click anywhere on the pill -- the icon, the
     // padding -- lands the caret rather than doing nothing.
     MouseArea {
         id: hoverArea
-        anchors.fill: parent
+        anchors { fill: parent; leftMargin: -field.reach }
         hoverEnabled: true
         cursorShape: Qt.IBeamCursor
         onClicked: input.forceActiveFocus()
@@ -65,11 +79,12 @@ Rectangle {
     // launcher's MouseAreas never do, so a click elsewhere left the caret
     // here. This sits above the whole window and only watches: a press
     // outside the pill lets go of the keyboard, and the click still lands on
-    // whatever was under it.
+    // whatever was under it. Above popups too (Qt puts their overlay at
+    // z 1000001), or a search box inside one never hears of the click.
     Item {
         parent: field.Window.contentItem
         anchors.fill: parent
-        z: 1000000
+        z: 1000002
         enabled: input.activeFocus
 
         PointHandler {
@@ -77,23 +92,19 @@ Rectangle {
             onActiveChanged: {
                 if (!active)
                     return
-                const p = field.mapFromItem(null, point.scenePressPosition)
-                if (!field.contains(p))
+                const p = hoverArea.mapFromItem(null, point.scenePressPosition)
+                if (!hoverArea.contains(p))
                     input.focus = false
             }
         }
     }
 
-    Text {
+    LineIcon {
         id: icon
-        anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-        // Segoe's own search glyph, the same font GameDetails uses for its
-        // folder icons; MDL2 shares the codepoint on Windows 10.
-        text: String.fromCharCode(0xE721)
-        font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                     ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-        font.pixelSize: field.fontSize
-        color: input.activeFocus ? Theme.textBody : Theme.textMuted
+        anchors { left: parent.left; leftMargin: field.plain ? 0 : 14; verticalCenter: parent.verticalCenter }
+        name: "search"
+        size: field.fontSize + 3
+        color: Theme.textPrimary
     }
 
     TextInput {
@@ -106,8 +117,8 @@ Rectangle {
         }
         clip: true
         color: Theme.textPrimary
-        selectionColor: Theme.accent
-        selectedTextColor: Theme.textInverse
+        selectionColor: Theme.blue
+        selectedTextColor: Theme.inkOnBlue
         font.pixelSize: field.fontSize
         selectByMouse: true
 
@@ -128,7 +139,7 @@ Rectangle {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: input.text === ""
-            color: Theme.textFaint
+            color: Theme.textBody
             font.pixelSize: field.fontSize
             elide: Text.ElideRight
         }
@@ -141,20 +152,26 @@ Rectangle {
         visible: field.padButton !== "" && field.padShown && input.text === "" && !input.activeFocus
     }
 
-    Rectangle {
+    // Just the cross, which lights up under the pointer. The room round it takes
+    // the click too.
+    Item {
         id: clearButton
         readonly property bool hovered: clearArea.containsMouse
 
         anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-        width: parent.height - 12; height: width; radius: width / 2
+        width: parent.height - 12; height: width
         visible: input.text !== ""
-        color: clearButton.hovered ? Theme.bgActive : "transparent"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Clear the search"
+        Accessible.onPressAction: input.text = ""
 
-        Text {
+        LineIcon {
             anchors.centerIn: parent
-            text: "✕"
-            font.pixelSize: field.fontSize - 2
+            name: "close"
+            size: field.fontSize - 2
+            weight: 3
             color: clearButton.hovered ? Theme.textPrimary : Theme.textMuted
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
 
         MouseArea {

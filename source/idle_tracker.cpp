@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -14,11 +15,16 @@
 
 namespace {
 
-// Matches monitor_steam_session()'s poll interval. Nothing here needs to be
-// finer: the numbers that come out are compared against a five-minute
+// Matches monitor_steam_session()'s poll interval. The system's idle clock needs
+// nothing finer: the numbers that come out are compared against a five-minute
 // threshold, and the OS reports how long it has been idle, so a late sample
 // cannot skew the total.
 constexpr int kSampleIntervalMs = 2000;
+
+// A pad has no such clock: a button pressed and let go between two looks at it
+// was never seen. A quick tap lasts around 80 ms, so connected pads are looked
+// at this often in between.
+constexpr int kPadPollMs = 50;
 
 constexpr unsigned long kIdleThresholdMs = 5UL * 60UL * 1000UL;
 
@@ -30,6 +36,10 @@ constexpr unsigned long kIdleThresholdMs = 5UL * 60UL * 1000UL;
 // target, and this has to build into the CLI too.
 class GamepadWatcher {
 public:
+    using XInputGetStateFn = DWORD(WINAPI *)(DWORD, XINPUT_STATE *);
+
+    explicit GamepadWatcher(XInputGetStateFn getState) : m_getState(getState) {}
+
     GamepadWatcher() {
         // Newest first. 9_1_0 ships with every Windows since 7.
         const wchar_t *candidates[] = {L"xinput1_4.dll", L"xinput1_3.dll",
@@ -44,7 +54,10 @@ public:
         }
     }
 
-    // True when any pad shows someone using it since the last call.
+    // True when any pad shows someone using it. sample() looks at every slot,
+    // poll() only at the pads the last sample() found: empty slots are
+    // expensive to query (XInputGetState re-enumerates USB), which is why
+    // controller_support.cpp backs off on them, to this same sample interval.
     //
     // This is the whole reason the class exists: XInput activity does not
     // update GetLastInputInfo, so without it a session played entirely on a
@@ -58,57 +71,73 @@ public:
     // stick out past its deadzone -- the deadzones XInput itself recommends,
     // which are what a real hand clears and drift does not. Holding a stick
     // steadily out, auto-running, still counts: that is a stick off centre,
-    // not a small change.
-    bool sawInput() {
-        if (!m_getState) return false;
-
-        bool moved = false;
+    // not a small change. A stick has to be out on two looks in a row, though:
+    // at poll()'s rate a single stray report would otherwise be caught, and
+    // each one would restart the idle clock.
+    bool sample() {
+        bool used = false;
         for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
-            XINPUT_STATE state{};
-            // Empty slots are expensive to query (XInputGetState re-enumerates
-            // USB), which is why controller_support.cpp backs off on them. Here
-            // the sample interval is already the interval it backs off to, so
-            // polling every slot each time costs the same.
-            if (m_getState(slot, &state) != ERROR_SUCCESS) {
-                m_known[slot] = false;
-                continue;
-            }
-            ++connected[slot];
-
-            const XINPUT_GAMEPAD &pad = state.Gamepad;
-            // The first sample after a pad appears is its baseline: a button
-            // already down is not new input, and there is nothing to compare.
+            used |= look(slot);
             if (m_known[slot]) {
-                if (state.dwPacketNumber != m_packet[slot])
-                    ++changed[slot];
-                const bool used =
-                    pad.wButtons != m_buttons[slot] || pad.wButtons != 0 ||
-                    pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
-                    pad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
-                    outside(pad.sThumbLX, pad.sThumbLY,
-                            XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ||
-                    outside(pad.sThumbRX, pad.sThumbRY,
-                            XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-                if (used) {
-                    ++counted[slot];
-                    moved = true;
-                }
+                ++connected[slot];
+                if (m_moved[slot]) ++changed[slot];
+                if (m_used[slot]) ++counted[slot];
             }
-            m_packet[slot]  = state.dwPacketNumber;
-            m_buttons[slot] = pad.wButtons;
-            m_known[slot]   = true;
+            m_moved[slot] = m_used[slot] = false;
         }
-        return moved;
+        return used;
+    }
+
+    bool poll() {
+        bool used = false;
+        for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot)
+            if (m_known[slot]) used |= look(slot);
+        return used;
+    }
+
+    bool any_connected() const {
+        return std::any_of(std::begin(m_known), std::end(m_known),
+                           [](bool known) { return known; });
     }
 
     // Per slot, for IdleTracker::summary(): samples the pad was connected
-    // for, samples its packet number moved on, samples that were real input.
+    // for, samples its packet number moved on, samples that were real input --
+    // each counting the polls since the sample before.
     long long connected[XUSER_MAX_COUNT] = {};
     long long changed[XUSER_MAX_COUNT]   = {};
     long long counted[XUSER_MAX_COUNT]   = {};
 
 private:
-    using XInputGetStateFn = DWORD(WINAPI *)(DWORD, XINPUT_STATE *);
+    bool look(DWORD slot) {
+        XINPUT_STATE state{};
+        if (!m_getState || m_getState(slot, &state) != ERROR_SUCCESS) {
+            m_known[slot] = false;
+            return false;
+        }
+
+        const XINPUT_GAMEPAD &pad = state.Gamepad;
+        const bool stickOut = outside(pad.sThumbLX, pad.sThumbLY,
+                                      XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ||
+                              outside(pad.sThumbRX, pad.sThumbRY,
+                                      XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        // The first look after a pad appears is its baseline: a button already
+        // down is not new input, and there is nothing to compare.
+        const bool used =
+            m_known[slot] &&
+            (pad.wButtons != m_buttons[slot] || pad.wButtons != 0 ||
+             pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
+             pad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
+             (stickOut && m_stickOut[slot]));
+
+        if (m_known[slot] && state.dwPacketNumber != m_packet[slot])
+            m_moved[slot] = true;
+        m_packet[slot]   = state.dwPacketNumber;
+        m_buttons[slot]  = pad.wButtons;
+        m_stickOut[slot] = stickOut;
+        m_known[slot]    = true;
+        if (used) m_used[slot] = true;
+        return used;
+    }
 
     // Measured as a radius, so a diagonal is held to the same distance as a
     // straight push.
@@ -121,7 +150,11 @@ private:
     XInputGetStateFn m_getState = nullptr;
     DWORD            m_packet[XUSER_MAX_COUNT]  = {};
     WORD             m_buttons[XUSER_MAX_COUNT] = {};
+    bool             m_stickOut[XUSER_MAX_COUNT] = {};
     bool             m_known[XUSER_MAX_COUNT]   = {};
+    // Since the last sample(): its packet number changed; it was used.
+    bool             m_moved[XUSER_MAX_COUNT]   = {};
+    bool             m_used[XUSER_MAX_COUNT]    = {};
 };
 
 unsigned long system_idle_ms() {
@@ -183,9 +216,8 @@ void IdleTracker::start() {
     if (m_thread.joinable()) return;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_stopping    = false;
-        m_idleSeconds = 0;
-        m_prevIdleMs  = 0;
+        m_stopping  = false;
+        m_stretches = {};
     }
     m_thread = std::thread([this]() { run(); });
 }
@@ -199,39 +231,47 @@ long long IdleTracker::stop() {
         m_wake.notify_all();
         m_thread.join();
     }
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_idleSeconds;
+    return idle_seconds();
 }
 
 long long IdleTracker::idle_seconds() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    // run() folds the open stretch in as it stops.
-    if (m_stopping || m_prevIdleMs < kIdleThresholdMs) return m_idleSeconds;
-    return m_idleSeconds + static_cast<long long>(m_prevIdleMs / 1000UL);
+    return m_stretches.seconds();
 }
 
-// Sums the full length of every no-input stretch that crossed the threshold,
-// grace period included. Taking the length from the OS's own idle clock rather
-// than counting elapsed samples means a missed or late sample changes nothing,
-// and a stretch is never charged twice.
-void IdleTracker::accumulate(unsigned long idleMs) {
-    if (m_prevIdleMs >= kIdleThresholdMs && idleMs < m_prevIdleMs)
-        m_idleSeconds += static_cast<long long>(m_prevIdleMs / 1000UL);
-    m_prevIdleMs = idleMs;
+void IdleStretches::sample(unsigned long long nowMs, unsigned long long idleMs) {
+    if (m_sampled) {
+        // How far the start of the stretch moved: nothing (or a clock tick)
+        // when it simply went on, and its whole length when input ended it.
+        const unsigned long long wentOnMs = m_openMs + (nowMs - m_atMs);
+        const unsigned long long endedMs  = wentOnMs > idleMs ? wentOnMs - idleMs : 0;
+        if (endedMs >= kIdleThresholdMs)
+            m_closed += static_cast<long long>(endedMs / 1000ULL);
+    }
+    m_sampled = true;
+    m_atMs    = nowMs;
+    m_openMs  = idleMs;
+}
+
+long long IdleStretches::seconds() const {
+    return m_openMs < kIdleThresholdMs
+               ? m_closed
+               : m_closed + static_cast<long long>(m_openMs / 1000ULL);
 }
 
 void IdleTracker::run() {
 #ifdef _WIN32
     GamepadWatcher pads;
 
-    // Establish the pads' baseline packet numbers before the first comparison,
-    // or the first sample reports input that never happened.
-    pads.sawInput();
+    // Establish the pads' baseline before the first comparison, or the first
+    // sample reports input that never happened.
+    pads.sample();
 
     // When a pad last reported input -- or, until one does, when sampling
     // began, since no-input time from before the game came up is not this
-    // session's to charge.
-    auto lastPadInput = std::chrono::steady_clock::now();
+    // session's to charge. On the tick count, like the system's own idle clock:
+    // it runs on through a sleep.
+    unsigned long long lastPadInput = GetTickCount64();
 
     // A pad sample can only say "input since the last sample", so it becomes
     // an idle figure of its own and the smaller of that and the system's wins.
@@ -239,47 +279,47 @@ void IdleTracker::run() {
     // hand back GetLastInputInfo's figure, which counts from the last keyboard
     // or mouse touch -- for a controller player, possibly the whole session --
     // and the following pad press would then charge all of it as idle.
-    const auto take = [this, &pads, &lastPadInput]() -> unsigned long {
-        const auto now = std::chrono::steady_clock::now();
-        if (pads.sawInput()) lastPadInput = now;
-        const unsigned long sincePadMs = static_cast<unsigned long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                now - lastPadInput).count());
-        const unsigned long systemMs = system_idle_ms();
-        {
-            std::lock_guard<std::mutex> guard(m_mutex);
-            ++m_samples;
-            m_maxSystemIdleMs = std::max(m_maxSystemIdleMs, systemMs);
-            m_maxPadQuietMs   = std::max(m_maxPadQuietMs, sincePadMs);
-        }
-        return std::min(systemMs, sincePadMs);
-    };
-
-    for (;;) {
-        // Sampled outside the lock on purpose: XInputGetState on an empty slot
+    const auto take = [this, &pads, &lastPadInput]() -> unsigned long long {
+        // Read outside the lock on purpose: XInputGetState on an empty slot
         // re-enumerates USB, and holding the mutex across that would stall
         // stop() behind it.
-        const unsigned long idleMs = take();
-        {
-            std::lock_guard<std::mutex> guard(m_mutex);
-            accumulate(idleMs);
-        }
+        const bool               padUsed  = pads.sample();
+        const unsigned long      systemMs = system_idle_ms();
+        const unsigned long long now      = GetTickCount64();
+        if (padUsed) lastPadInput = now;
+        const unsigned long sincePadMs = static_cast<unsigned long>(now - lastPadInput);
 
+        std::lock_guard<std::mutex> guard(m_mutex);
+        ++m_samples;
+        m_maxSystemIdleMs = std::max(m_maxSystemIdleMs, systemMs);
+        m_maxPadQuietMs   = std::max(m_maxPadQuietMs, sincePadMs);
+        m_stretches.sample(now, std::min(systemMs, sincePadMs));
+        return now;
+    };
+
+    // Waits, and says whether the session is over.
+    const auto stopped_within = [this](int ms) {
         std::unique_lock<std::mutex> lock(m_mutex);
-        if (m_wake.wait_for(lock, std::chrono::milliseconds(kSampleIntervalMs),
-                            [this] { return m_stopping; }))
-            break;
+        return m_wake.wait_for(lock, std::chrono::milliseconds(ms),
+                               [this] { return m_stopping; });
+    };
+
+    for (bool stopped = false; !stopped;) {
+        const unsigned long long sampledAt = take();
+        while (!stopped && pads.any_connected() &&
+               GetTickCount64() - sampledAt < kSampleIntervalMs) {
+            stopped = stopped_within(kPadPollMs);
+            if (pads.poll()) lastPadInput = GetTickCount64();
+        }
+        if (!stopped && !pads.any_connected())
+            stopped = stopped_within(kSampleIntervalMs);
     }
 
     // The game exited somewhere inside the last interval, so take a final
-    // reading rather than trusting one that could be two seconds stale, then
-    // close out a stretch still open at exit.
-    const unsigned long finalIdleMs = take();
-    std::lock_guard<std::mutex> guard(m_mutex);
-    accumulate(finalIdleMs);
-    if (m_prevIdleMs >= kIdleThresholdMs)
-        m_idleSeconds += static_cast<long long>(m_prevIdleMs / 1000UL);
+    // reading rather than trusting one that could be two seconds stale.
+    take();
 
+    std::lock_guard<std::mutex> guard(m_mutex);
     for (int slot = 0; slot < kPadSlots; ++slot) {
         m_padConnected[slot] = pads.connected[slot];
         m_padChanged[slot]   = pads.changed[slot];

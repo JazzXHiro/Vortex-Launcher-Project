@@ -3,8 +3,8 @@ import QtQuick
 import QtQuick.Controls
 import Vortex
 
-// One titled, sideways-scrolling row of covers on the Browse tab, with edge
-// arrows for the mouse, that folds to its title from a chevron beside it.
+// One titled, sideways-scrolling row of covers on the Browse tab, with arrows
+// for the mouse, that folds to its title from a chevron beside it.
 // BrowsePage stacks three -- new releases, upcoming and newly announced --
 // and hands them all the same card, sized by the page so the rows match.
 Item {
@@ -19,7 +19,9 @@ Item {
     // Padded out past the cards on every side so a highlighted cover can
     // grow without being clipped, as BrowseDetails' screenshot strip does.
     property int popRoom: 12
-    property int titleHeight: 14
+    property int titleHeight: 44
+    // From the page's edge to the first card.
+    property int sidePad: 28
     property int cardWidth: 180
     property int coverHeight: 270
     property int cardHeight: 320
@@ -82,10 +84,6 @@ Item {
     property real openness: rail.expanded ? 1 : 0
     Behavior on openness { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
-    readonly property string iconFont:
-        Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-            ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-
     height: rail.titleHeight
             + (railList.y + railList.height - rail.titleHeight) * rail.openness
     // Only while folding or folded, so an open rail's covers can still pop
@@ -94,50 +92,22 @@ Item {
     // An empty rail closes up, so the one under it moves into its place.
     visible: railList.count > 0
 
-    // The title and its chevron, one click target. Above the list, whose
-    // pop room tucks under the title and would otherwise take the click.
-    Item {
+    // Above the list, whose pop room tucks under the title and would otherwise
+    // take the click.
+    RailHeader {
         id: railHeader
-        readonly property bool hovered: railHeaderArea.containsMouse && rail.mouseInControl
-        x: railList.leftMargin
+        x: rail.sidePad
         z: 1
-        width: railHeaderRow.implicitWidth
+        width: rail.width - 2 * rail.sidePad
         height: rail.titleHeight
-
-        Row {
-            id: railHeaderRow
-            height: parent.height
-            spacing: 8
-
-            Text {
-                id: railTitle
-                height: rail.titleHeight
-                verticalAlignment: Text.AlignVCenter
-                text: rail.title
-                color: railHeader.hovered ? Theme.textMuted : Theme.textFaint
-                font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
-                Behavior on color { ColorAnimation { duration: 150 } }
-            }
-
-            // Points right when folded, turns down when open.
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: String.fromCharCode(0xE76C)   // chevron right
-                font.family: rail.iconFont
-                font.pixelSize: 9
-                color: railTitle.color
-                rotation: 90 * rail.openness
-            }
-        }
-
-        MouseArea {
-            id: railHeaderArea
-            // A little past the text, so the small title is easy to hit.
-            anchors { fill: parent; margins: -6 }
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: rail.toggleRequested()
-        }
+        title: rail.title
+        expanded: rail.expanded
+        mouseInControl: rail.mouseInControl
+        arrows: rail.expanded && railList.endX > railList.startX + 1
+        canBack: railList.canBack
+        canForward: railList.canForward
+        onFoldRequested: rail.toggleRequested()
+        onScrollRequested: (step) => railList.scrollPage(step)
     }
 
     ListView {
@@ -152,15 +122,15 @@ Item {
         readonly property bool canForward: railList.contentX < railList.endX - 1
 
         // The pop room above the covers tucks under the title.
-        y: railTitle.height + 8 - rail.popRoom
+        y: rail.titleHeight + 8 - rail.popRoom
         width: rail.width
         opacity: rail.openness
         visible: rail.openness > 0
         height: rail.cardHeight + 2 * rail.popRoom
         orientation: ListView.Horizontal
         spacing: 20
-        leftMargin: rail.popRoom + 16
-        rightMargin: rail.popRoom + 16
+        leftMargin: rail.sidePad
+        rightMargin: rail.sidePad
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: railItems
@@ -183,10 +153,7 @@ Item {
             }
         }
 
-        // VortexScrollBar is vertical-only.
-        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-
-        // The edge arrows: a page of cards at a time, keeping the last card
+        // The arrows: a page of cards at a time, keeping the last card
         // of the old page in view so the jump is easy to follow.
         function scrollPage(step) {
             const shown = railList.width - railList.leftMargin - railList.rightMargin
@@ -207,53 +174,7 @@ Item {
 
         // No wheel handling: the vertical wheel passes through to the page,
         // which scrolls the rails as a whole. The rail itself moves sideways
-        // by the edge arrows, a drag, a touchpad's sideways swipe or the pad.
+        // by the arrows, a drag, a touchpad's sideways swipe or the pad.
 
-    }
-
-    // Over the rail's ends, centred on the covers. Each shows only while there
-    // is more of the rail its way, and only for the mouse -- the pad already
-    // walks the rail card by card.
-    Repeater {
-        model: [-1, 1]
-        delegate: Rectangle {
-            id: railArrow
-            required property int modelData
-            readonly property bool active: rail.mouseInControl && rail.expanded
-                && (railArrow.modelData < 0 ? railList.canBack : railList.canForward)
-            readonly property bool hovered: railArrowArea.containsMouse
-
-            x: railArrow.modelData < 0 ? 8 : rail.width - width - 8
-            y: railList.y + rail.popRoom + rail.coverHeight / 2 - height / 2
-            // A slim tab rather than a round button, so it hides less of the
-            // cover it sits over.
-            width: 30; height: 84; radius: 8
-            color: railArrow.hovered ? Theme.bgEmphasis : Theme.overlayButton
-            border.color: railArrow.hovered ? Theme.focusRing : Theme.borderControl
-            opacity: railArrow.active ? 1 : 0
-            enabled: railArrow.active
-            Behavior on opacity { NumberAnimation { duration: 150 } }
-
-            // Double chevrons, white on transparent so they read against the
-            // dark tab. The assets are 512x512; decoded at twice the drawn
-            // size, as the review thumbs are.
-            Image {
-                anchors.centerIn: parent
-                width: 18; height: 18
-                source: railArrow.modelData < 0 ? "assets/arrow_left.png"
-                                                : "assets/arrow_right.png"
-                sourceSize.width: 36
-                sourceSize.height: 36
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-            }
-            MouseArea {
-                id: railArrowArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: railList.scrollPage(railArrow.modelData)
-            }
-        }
     }
 }

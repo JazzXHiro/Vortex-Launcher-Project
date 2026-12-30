@@ -134,7 +134,7 @@ Item {
     // too short even for two. A folded rail still counts, so folding one
     // does not resize the cards of the others.
     readonly property int railPopRoom: 12
-    readonly property int railTitleHeight: 14
+    readonly property int railTitleHeight: 44
     readonly property int railTextHeight: 50
     readonly property int railsShown:
         page.railLists.filter(function (list) { return list.count > 0 }).length
@@ -158,6 +158,14 @@ Item {
     // the menu -- so that card keeps its controls up under it.
     property string menuGameName: ""
     signal settingsRequested()
+
+    // Where the search box goes: the top bar's place for one.
+    property Item searchSlot: null
+    // The page's margin, and the grid's columns, as on the library's grid.
+    property int sidePad: 28
+    property int cardColumns: 4
+    property int cardCellWidth: page.cardMinCellWidth
+    property int cardInset: 8
 
     function focusSearch() {
         searchBox.focusField()
@@ -261,37 +269,35 @@ Item {
             page.api.searchCatalog(page.query)
     }
 
-    Column {
-        id: header
-        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
-        spacing: 14
-        width: Math.min(parent.width, 640)
+    // Up in the bar while this tab shows.
+    SearchField {
+        id: searchBox
+        parent: page.searchSlot || page
+        anchors.fill: parent
+        visible: page.current
+        plain: true
+        fontSize: 16
+        placeholderText: "Search any game"
+        padButton: "Y"
+        padShown: page.padConnected
+        enabled: page.igdbConfigured
+        onTextChanged: debounce.restart()
+        onAccepted: page.runSearch()
+    }
 
-        SearchField {
-            id: searchBox
-            width: parent.width
-            height: 48
-            fontSize: 16
-            placeholderText: "Search any game on IGDB"
-            padButton: "Y"
-            padShown: page.padConnected
-            enabled: page.igdbConfigured
-            onTextChanged: debounce.restart()
-            onAccepted: page.runSearch()
-        }
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            // Faded rather than hidden, so it keeps its room and the grid
-            // under it does not jump down as an answer arrives. The rails
-            // carry their own titles, so they take its room instead.
-            visible: !page.showingNew
-            opacity: page.results.length > 0 && !page.searching ? 1.0 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
-            text: page.results.length + (page.results.length === 1 ? " RESULT" : " RESULTS")
-            color: Theme.textFaint
-            font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
-        }
+    Text {
+        id: resultCount
+        x: page.sidePad
+        y: 22
+        // Faded rather than hidden, so it keeps its room and the grid
+        // under it does not jump down as an answer arrives. The rails
+        // carry their own titles, so they take its room instead.
+        visible: !page.showingNew
+        opacity: page.results.length > 0 && !page.searching ? 1.0 : 0.0
+        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+        text: page.results.length + (page.results.length === 1 ? " result" : " results")
+        color: Theme.textBody
+        font.pixelSize: 16
     }
 
     // ── States ──────────────────────────────────────────────────────────────
@@ -304,68 +310,51 @@ Item {
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(560, page.width - 48)
             horizontalAlignment: Text.AlignHCenter
-            color: Theme.textGhost
-            font.pixelSize: 16; font.bold: true; font.letterSpacing: 2
+            wrapMode: Text.Wrap
+            color: Theme.textBody
+            font.pixelSize: 20; font.weight: Font.DemiBold
             text: {
                 if (!page.igdbConfigured)
-                    return "BROWSE NEEDS IGDB KEYS\nAdd them in Settings to search the catalog"
+                    return "Browse needs IGDB keys\nAdd them in Settings to search the catalog"
                 if (page.showingNew) {
                     if (page.announcedLoading || page.newLoading || page.upcomingLoading)
-                        return "LOADING RELEASES…"
+                        return "Loading releases…"
                     const status = page.api ? page.api.browseAnnouncedStatus
                                               || page.api.browseNewReleasesStatus
                                               || page.api.browseUpcomingStatus : ""
                     if (status !== "")
-                        return status.toUpperCase()
+                        return status
                 } else if (page.searching) {
-                    return "SEARCHING…"
+                    return "Searching…"
                 } else if (page.api && page.api.browseStatus !== "") {
-                    return page.api.browseStatus.toUpperCase()
+                    return page.api.browseStatus
                 }
-                return "SEARCH FOR ANY GAME\nSee its details, screenshots and reviews"
+                return "Search for any game\nSee its details, screenshots and reviews"
             }
         }
 
-        Rectangle {
-            id: settingsLink
-            readonly property bool hovered: settingsLinkArea.containsMouse && page.mouseInControl
+        PillButton {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: !page.igdbConfigured
-            width: settingsLinkLabel.implicitWidth + 44; height: 35; radius: 17
-            color: settingsLink.hovered ? Theme.accent : Theme.bgRaised
-            border.color: settingsLink.hovered ? Theme.focusRing : Theme.borderControl
-
-            Text {
-                id: settingsLinkLabel
-                anchors.centerIn: parent
-                text: "OPEN SETTINGS"
-                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                color: settingsLink.hovered ? Theme.textInverse : Theme.textMuted
-            }
-            MouseArea {
-                id: settingsLinkArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: page.settingsRequested()
-            }
+            kind: "primary"
+            text: "Open settings"
+            mouseInControl: page.mouseInControl
+            onClicked: page.settingsRequested()
         }
     }
 
     // ── Results ─────────────────────────────────────────────────────────────
     GridView {
         id: browseGrid
-        anchors { top: header.bottom; topMargin: 24; left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors { top: resultCount.bottom; topMargin: 6; left: parent.left; leftMargin: page.sidePad - page.cardInset
+                  bottom: parent.bottom }
+        width: page.cardColumns * page.cardCellWidth
         clip: true
-        // Elastic gutters, as on the library grid.
-        readonly property int minCellWidth: page.cardMinCellWidth
-        readonly property int columns:
-            Math.max(1, Math.floor(browseGrid.width / browseGrid.minCellWidth))
-
-        cellWidth: browseGrid.width > 0
-                   ? Math.floor(browseGrid.width / browseGrid.columns)
-                   : browseGrid.minCellWidth
+        // As on the library grid.
+        readonly property int columns: page.cardColumns
+        cellWidth: page.cardCellWidth
         cellHeight: page.cardCoverHeight + 80
         // The launcher page's bottom margin, moved inside the scroll range as
         // on the library grid.
@@ -376,7 +365,13 @@ Item {
         currentIndex: -1
         delegate: resultCard
 
-        ScrollBar.vertical: VortexScrollBar { }
+        ScrollBar.vertical: VortexScrollBar {
+            parent: page
+            x: page.width - width
+            y: browseGrid.y
+            height: browseGrid.height
+            visible: browseGrid.visible && size < 1.0
+        }
         WheelScroller { view: browseGrid }
 
         // A new answer is a new array; start from the top of it.
@@ -392,8 +387,7 @@ Item {
     // the scrollbar, or the pad crossing to a rail out of view.
     Flickable {
         id: railFlick
-        anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right
-                  bottom: parent.bottom }
+        anchors { fill: parent; topMargin: 16 }
         visible: page.showingNew
         contentWidth: railFlick.width
         // The launcher page's bottom margin, as the grid keeps it.
@@ -429,12 +423,13 @@ Item {
                 expanded: page.foldedRails.indexOf("new") < 0
                 onToggleRequested: page.foldRail("new", newRail.expanded)
                 width: railColumn.width
-                title: "NEW RELEASES"
+                title: "New releases"
                 cards: page.railModel
                 card: resultCard
                 mouseInControl: page.mouseInControl
                 padActive: page.padActive
                 popRoom: page.railPopRoom
+                sidePad: page.sidePad
                 titleHeight: page.railTitleHeight
                 cardWidth: page.railCardWidth
                 coverHeight: page.railCoverHeight
@@ -447,12 +442,13 @@ Item {
                 expanded: page.foldedRails.indexOf("upcoming") < 0
                 onToggleRequested: page.foldRail("upcoming", upcomingRail.expanded)
                 width: railColumn.width
-                title: "UPCOMING"
+                title: "Upcoming"
                 cards: page.upcomingModel
                 card: resultCard
                 mouseInControl: page.mouseInControl
                 padActive: page.padActive
                 popRoom: page.railPopRoom
+                sidePad: page.sidePad
                 titleHeight: page.railTitleHeight
                 cardWidth: page.railCardWidth
                 coverHeight: page.railCoverHeight
@@ -465,12 +461,13 @@ Item {
                 expanded: page.foldedRails.indexOf("announced") < 0
                 onToggleRequested: page.foldRail("announced", announcedRail.expanded)
                 width: railColumn.width
-                title: "NEWLY ANNOUNCED"
+                title: "Newly announced"
                 cards: page.announcedModel
                 card: resultCard
                 mouseInControl: page.mouseInControl
                 padActive: page.padActive
                 popRoom: page.railPopRoom
+                sidePad: page.sidePad
                 titleHeight: page.railTitleHeight
                 cardWidth: page.railCardWidth
                 coverHeight: page.railCoverHeight

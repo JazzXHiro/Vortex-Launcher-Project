@@ -1,20 +1,20 @@
 import QtQuick
 import Vortex
 
-// ABOUT: IGDB's summary, with the storyline behind a toggle, on a silver panel.
-GlossPanel {
+// About: IGDB's summary, with the storyline behind "Show more".
+Column {
     id: about
 
     property var details: ({})
     property bool storyExpanded: false
+    // The pad's stop, already gated on the pad being in control.
+    property bool padFocused: false
 
     readonly property bool hasContent:
         !!about.details && (!!about.details.summary || !!about.details.storyline)
 
-    title: "ABOUT"
-
-    // A on the panel: the storyline toggle, when there is one. True if it
-    // did anything.
+    // A on the section: the storyline, when there is one. True if it did
+    // anything.
     function toggleStory() {
         if (!about.details || !about.details.storyline)
             return false
@@ -22,46 +22,36 @@ GlossPanel {
         return true
     }
 
-    Column {
-        id: aboutColumn
-        width: parent.width
-        spacing: 14
+    spacing: 14
 
-        Text {
-            width: Math.min(aboutColumn.width, 1100)
-            text: (about.details && about.details.summary) || ""
-            visible: text !== ""
-            color: Theme.textBody
-            font.pixelSize: 16
-            lineHeight: 1.35
-            wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-        }
-
-        Text {
-            width: Math.min(aboutColumn.width, 1100)
-            visible: about.storyExpanded && text !== ""
-            text: (about.details && about.details.storyline) || ""
-            // textSecondary greys out against the metal; body colour reads.
-            color: Theme.textBody
-            font.pixelSize: 15
-            lineHeight: 1.35
-            wrapMode: Text.WordWrap
-            textFormat: Text.PlainText
-        }
-
-        Text {
-            visible: !!about.details && !!about.details.storyline
-            text: about.storyExpanded ? "Hide storyline" : "Read the storyline"
-            color: storyToggleArea.containsMouse ? Theme.onSilverLinkHover : Theme.onSilverLink
-            font.pixelSize: 14; font.bold: true
-            MouseArea {
-                id: storyToggleArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: about.storyExpanded = !about.storyExpanded
-            }
-        }
+    DetailsSectionTitle {
+        text: "About"
+        HoverFill { shown: about.padFocused; reachX: 8; reachY: 3 }
+    }
+    Text {
+        width: Math.min(about.width, 860)
+        text: (about.details && about.details.summary) || ""
+        visible: text !== ""
+        color: Theme.textBody
+        font.pixelSize: 17
+        lineHeight: 1.4
+        wrapMode: Text.WordWrap
+        textFormat: Text.PlainText
+    }
+    Text {
+        width: Math.min(about.width, 860)
+        visible: about.storyExpanded && text !== ""
+        text: (about.details && about.details.storyline) || ""
+        color: Theme.textBody
+        font.pixelSize: 17
+        lineHeight: 1.4
+        wrapMode: Text.WordWrap
+        textFormat: Text.PlainText
+    }
+    TextLink {
+        visible: !!about.details && !!about.details.storyline
+        text: about.storyExpanded ? "Show less" : "Show more"
+        lit: about.padFocused
+        onClicked: about.storyExpanded = !about.storyExpanded
     }
 }

@@ -16,6 +16,8 @@ Item {
     property string installDir: ""
     // Which image: "grid" (the card), "hero" or "logo".
     property string slot: "grid"
+    // What it changes, in words: shown under the pointer and read out.
+    property string label: ""
 
     // What the glass blurs, and where this button's top left corner lies on
     // it. Not an item the button is inside of, which would draw itself.
@@ -37,6 +39,16 @@ Item {
         !!button.api && button.api.artSwapsRunning.indexOf(button.swapKey) >= 0
 
     property string note: ""
+
+    Accessible.role: Accessible.Button
+    Accessible.name: button.label
+    Accessible.onPressAction: button.swap()
+
+    function swap() {
+        if (button.busy || !button.api) return
+        button.note = ""
+        button.api.swapArt(button.installDir, button.slot)
+    }
 
     width: 44; height: 44
     scale: button.hovered && !button.busy ? 1.1 : 1.0
@@ -91,12 +103,13 @@ Item {
             blurEnabled: true
             blur: 0.8
             blurMax: 16
-            // The white icon has to read on white art too.
-            brightness: -0.2
+            // The white icon has to read on white art too: 3:1 at the least,
+            // hovered or not.
+            brightness: -0.52
         }
         Rectangle {
             anchors.fill: parent
-            color: Qt.rgba(1, 1, 1, button.hovered ? 0.34 : 0.2)
+            color: Qt.rgba(1, 1, 1, button.hovered ? 0.2 : 0.14)
             Behavior on color { ColorAnimation { duration: 150 } }
         }
     }
@@ -161,11 +174,11 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: button.busy ? Qt.BusyCursor : Qt.PointingHandCursor
-        onClicked: {
-            if (button.busy || !button.api) return
-            button.note = ""
-            button.api.swapArt(button.installDir, button.slot)
-        }
+        onClicked: button.swap()
+    }
+    HintLabel {
+        visible: button.hovered && !button.busy && button.note === "" && button.label !== ""
+        text: button.label
     }
 
     // Why the image did not change, for a few seconds.

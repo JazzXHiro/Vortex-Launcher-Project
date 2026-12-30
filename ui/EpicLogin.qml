@@ -313,10 +313,12 @@ Item {
                 epic.log("sign-in popup closed without signing in")
         }
 
+        Overlay.modal: Rectangle { color: Theme.scrim }
+
         background: Rectangle {
-            color: Theme.bgSurface
-            radius: 12
-            border.color: Theme.borderQuiet
+            color: Theme.bgPop
+            radius: 14
+            border.color: Theme.popBorder
             border.width: 1
         }
 
@@ -324,9 +326,9 @@ Item {
             Rectangle {
                 id: addressBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
-                height: 48
-                radius: 12
-                color: Theme.epicBg
+                height: 60
+                radius: 14
+                color: Theme.bgPop
 
                 Rectangle {
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
@@ -344,34 +346,34 @@ Item {
                 }
 
                 Text {
+                    id: heading
+                    anchors { left: epicMark.right; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                    text: "Sign in to Epic Games"
+                    color: Theme.textPrimary
+                    font.pixelSize: 18; font.weight: Font.Bold
+                }
+                Text {
                     anchors {
-                        left: epicMark.right; leftMargin: 10
+                        left: heading.right; leftMargin: 14
                         right: closeButton.left; rightMargin: 10
-                        verticalCenter: parent.verticalCenter
+                        baseline: heading.baseline
                     }
                     text: loginLoader.item
                           ? ((String(loginLoader.item.url).startsWith("https://") ? "\u{1F512} " : "")
                              + epic.hostOf(loginLoader.item.url))
                           : ""
-                    color: Theme.epicAccent
-                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                    font.pixelSize: 14
                     elide: Text.ElideRight
                 }
 
-                Text {
+                RoundButton {
                     id: closeButton
-                    anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                    text: "✕"
-                    color: closeArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                    font.pixelSize: 16
-                    MouseArea {
-                        id: closeArea
-                        anchors.fill: parent
-                        anchors.margins: -8
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: loginPopup.close()
-                    }
+                    anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    icon: "close"
+                    label: "Close"
+                    quiet: true
+                    onClicked: loginPopup.close()
                 }
             }
 
@@ -385,7 +387,7 @@ Item {
                 text: "Vortex signs in the way the Epic Games Launcher does, using the open-source "
                       + "Legendary client. It isn't made or endorsed by Epic Games."
                 color: Theme.textMuted
-                font.pixelSize: 11
+                font.pixelSize: 13
             }
 
             Loader {
@@ -471,8 +473,8 @@ Item {
                 property string reason: ""
                 anchors { left: parent.left; right: parent.right; bottom: notice.top
                           leftMargin: 10; rightMargin: 10; bottomMargin: 6 }
-                height: pasteBar.open ? pasteColumn.implicitHeight + 20 : 22
-                color: pasteBar.open ? Theme.epicBgPressed : "transparent"
+                height: pasteBar.open ? pasteColumn.implicitHeight + 28 : 26
+                color: pasteBar.open ? Theme.bgControl : "transparent"
                 radius: 8
                 z: 3
 
@@ -480,8 +482,8 @@ Item {
                     visible: !pasteBar.open
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Sign in with your browser instead"
-                    color: pasteLinkArea.containsMouse ? Theme.epicAccent : Theme.textMuted
-                    font.pixelSize: 11
+                    color: pasteLinkArea.containsMouse ? Theme.linkHover : Theme.link
+                    font.pixelSize: 15
                     font.underline: true
                     MouseArea {
                         id: pasteLinkArea
@@ -495,8 +497,8 @@ Item {
                 Column {
                     id: pasteColumn
                     visible: pasteBar.open
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
-                    spacing: 8
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                    spacing: 10
 
                     Text {
                         width: parent.width
@@ -510,7 +512,7 @@ Item {
                               + "Vortex signs in by itself -- or paste it here. The code works "
                               + "once and expires in a few minutes."
                         color: Theme.textBody
-                        font.pixelSize: 12
+                        font.pixelSize: 15
                     }
 
                     Row {
@@ -519,23 +521,35 @@ Item {
                         TextField {
                             id: pasteField
                             width: parent.width - pasteButton.width - 8
-                            height: 36
+                            height: 40
+                            leftPadding: 14; rightPadding: 14
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Theme.textPrimary
+                            font.pixelSize: 15
+                            placeholderTextColor: Theme.textGhost
+                            background: Rectangle {
+                                radius: 10
+                                color: Theme.bgInput
+                                border.width: pasteField.activeFocus ? 2 : 1
+                                border.color: pasteField.activeFocus ? Theme.focusRing : Theme.inputBorder
+                            }
                             echoMode: TextInput.Password
                             placeholderText: "Paste the code or the whole page"
                             onAccepted: epic.submitPasted(pasteField.text)
                         }
-                        Button {
+                        PillButton {
                             id: pasteButton
-                            height: 36
+                            size: 40
                             text: "Sign in"
+                            kind: "primary"
                             onClicked: epic.submitPasted(pasteField.text)
                         }
                     }
 
                     Text {
                         text: "Open the browser again"
-                        color: reopenArea.containsMouse ? Theme.epicAccent : Theme.textMuted
-                        font.pixelSize: 11
+                        color: reopenArea.containsMouse ? Theme.linkHover : Theme.link
+                        font.pixelSize: 15
                         font.underline: true
                         MouseArea {
                             id: reopenArea

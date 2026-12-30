@@ -534,6 +534,15 @@ foreach ($pair in @(
 }
 Write-Note 'copied       licenses\libchdr'
 
+# The interface font is embedded in VortexLauncher.exe; its license must travel
+# with it.
+$fontLicense = Join-Path $RepoRoot 'third_party\schibsted-grotesk\OFL.txt'
+if (-not (Test-Path $fontLicense)) { throw "third_party\schibsted-grotesk\OFL.txt is missing: the package must carry the font's license." }
+$fontLicenseDir = Join-Path $StageDir 'licenses\schibsted-grotesk'
+New-Item -ItemType Directory -Force -Path $fontLicenseDir | Out-Null
+Copy-Item $fontLicense $fontLicenseDir -Force
+Write-Note 'copied       licenses\schibsted-grotesk'
+
 $envExample = Join-Path $StageDir 'analytics\.env.example'
 if (-not (Test-Path $envExample)) {
     throw "analytics\.env.example is missing from the payload. The first-run wizard writes .env from it, so the package is unusable without it."

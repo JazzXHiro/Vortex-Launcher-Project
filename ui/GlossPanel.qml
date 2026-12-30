@@ -30,10 +30,10 @@ Rectangle {
 
     implicitHeight: body.y + body.height + padding
     radius: 14
-    color: Theme.silverLow
+    color: ClassicTheme.silverLow
     border.width: panel.padFocused ? 3 : 1
-    border.color: panel.padFocused ? Theme.focusRing
-                : (panel.hovered ? Theme.silverEdgeHover : Theme.silverEdge)
+    border.color: panel.padFocused ? ClassicTheme.focusRing
+                : (panel.hovered ? ClassicTheme.silverEdgeHover : ClassicTheme.silverEdge)
     Behavior on border.color { ColorAnimation { duration: 220 } }
 
     // The sheen sweeps on the first hover only. The details pages are
@@ -84,7 +84,7 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: -modelData.m
                 radius: panel.radius + modelData.m
-                color: Qt.alpha(Theme.silverHalo, modelData.a)
+                color: Qt.alpha(ClassicTheme.silverHalo, modelData.a)
             }
         }
     }
@@ -102,11 +102,11 @@ Rectangle {
             fillGradient: LinearGradient {
                 x1: 0; y1: 0
                 x2: panel.width; y2: panel.height
-                GradientStop { position: 0.0;  color: Theme.silverHi }
-                GradientStop { position: 0.3;  color: Theme.silverMid }
-                GradientStop { position: 0.58; color: Theme.silverLow }
-                GradientStop { position: 0.85; color: Theme.silverRise }
-                GradientStop { position: 1.0;  color: Theme.silverMid }
+                GradientStop { position: 0.0;  color: ClassicTheme.silverHi }
+                GradientStop { position: 0.3;  color: ClassicTheme.silverMid }
+                GradientStop { position: 0.58; color: ClassicTheme.silverLow }
+                GradientStop { position: 0.85; color: ClassicTheme.silverRise }
+                GradientStop { position: 1.0;  color: ClassicTheme.silverMid }
             }
             PathRectangle {
                 x: 0; y: 0
@@ -122,10 +122,10 @@ Rectangle {
             fillGradient: LinearGradient {
                 x1: 0; y1: 0
                 x2: panel.width * 0.08; y2: Math.min(panel.height, 180)
-                GradientStop { position: 0.0;  color: Qt.alpha(Theme.gloss, 0.11) }
-                GradientStop { position: 0.44; color: Qt.alpha(Theme.gloss, 0.04) }
-                GradientStop { position: 0.5;  color: Qt.alpha(Theme.gloss, 0.015) }
-                GradientStop { position: 1.0;  color: Qt.alpha(Theme.gloss, 0.0) }
+                GradientStop { position: 0.0;  color: Qt.alpha(ClassicTheme.gloss, 0.11) }
+                GradientStop { position: 0.44; color: Qt.alpha(ClassicTheme.gloss, 0.04) }
+                GradientStop { position: 0.5;  color: Qt.alpha(ClassicTheme.gloss, 0.015) }
+                GradientStop { position: 1.0;  color: Qt.alpha(ClassicTheme.gloss, 0.0) }
             }
             PathRectangle {
                 x: 0; y: 0
@@ -141,9 +141,9 @@ Rectangle {
             fillGradient: LinearGradient {
                 x1: panel.sheen * panel.width - 140; y1: 0
                 x2: panel.sheen * panel.width + 140; y2: 180
-                GradientStop { position: 0.0; color: Qt.alpha(Theme.gloss, 0.0) }
-                GradientStop { position: 0.5; color: Qt.alpha(Theme.gloss, 0.12) }
-                GradientStop { position: 1.0; color: Qt.alpha(Theme.gloss, 0.0) }
+                GradientStop { position: 0.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
+                GradientStop { position: 0.5; color: Qt.alpha(ClassicTheme.gloss, 0.12) }
+                GradientStop { position: 1.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
             }
             PathRectangle {
                 x: 0; y: 0
@@ -159,9 +159,9 @@ Rectangle {
         width: panel.width - 2 * panel.radius; height: 1
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Qt.alpha(Theme.gloss, 0.0) }
-            GradientStop { position: 0.5; color: Qt.alpha(Theme.gloss, 0.5) }
-            GradientStop { position: 1.0; color: Qt.alpha(Theme.gloss, 0.0) }
+            GradientStop { position: 0.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
+            GradientStop { position: 0.5; color: Qt.alpha(ClassicTheme.gloss, 0.5) }
+            GradientStop { position: 1.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
         }
     }
 
@@ -243,8 +243,8 @@ Rectangle {
             fillGradient: LinearGradient {
                 x1: 0; y1: 0
                 x2: tab.riseX; y2: tab.lineY
-                GradientStop { position: 0.0; color: Qt.alpha(Theme.silverTabShade, 0.70) }
-                GradientStop { position: 1.0; color: Qt.alpha(Theme.silverTabShade, 0.42) }
+                GradientStop { position: 0.0; color: Qt.alpha(ClassicTheme.silverTabShade, 0.70) }
+                GradientStop { position: 1.0; color: Qt.alpha(ClassicTheme.silverTabShade, 0.42) }
             }
             startX: 1; startY: tab.lineY
             PathLine { x: 1; y: panel.radius }
@@ -263,12 +263,12 @@ Rectangle {
         }
     }
 
-    DetailsSectionTitle {
+    ClassicDetailsSectionTitle {
         id: titleText
         visible: tab.shown
         x: panel.padding; y: panel.padding - 6
         text: panel.title
-        color: Theme.onSilverTitle
+        color: ClassicTheme.onSilverTitle
         // 1.25x the page's other section titles.
         font.pixelSize: 16; font.letterSpacing: 2.5
     }
@@ -314,7 +314,7 @@ Rectangle {
                     preferredRendererType: Shape.CurveRenderer
 
                     ShapePath {
-                        strokeColor: Qt.alpha(Theme.silverTabShadow, shadowStroke.modelData.a)
+                        strokeColor: Qt.alpha(ClassicTheme.silverTabShadow, shadowStroke.modelData.a)
                         strokeWidth: shadowStroke.modelData.w
                         fillColor: "transparent"
                         capStyle: ShapePath.FlatCap
@@ -356,7 +356,7 @@ Rectangle {
                 x2: 0; y2: 0
                 GradientStop {
                     position: 0.0
-                    color: panel.lit ? Theme.silverEdgeHover : Theme.silverTabLine
+                    color: panel.lit ? ClassicTheme.silverEdgeHover : ClassicTheme.silverTabLine
                 }
                 GradientStop { position: 1.0; color: panel.border.color }
             }

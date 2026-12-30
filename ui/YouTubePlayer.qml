@@ -145,29 +145,10 @@ Item {
                 font.pixelSize: 15
             }
 
-            Rectangle {
-                id: openButton
+            PillButton {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: openLabel.implicitWidth + 36; height: 44; radius: 8
-                color: openArea.containsMouse ? Theme.bgEmphasis : Theme.bgActive
-                border.width: openArea.containsMouse ? 2 : 0
-                border.color: Theme.focusRing
-                Behavior on color { ColorAnimation { duration: 150 } }
-
-                Text {
-                    id: openLabel
-                    anchors.centerIn: parent
-                    text: "OPEN ON YOUTUBE"
-                    color: Theme.textPrimary
-                    font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                }
-                MouseArea {
-                    id: openArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Qt.openUrlExternally(youtube.watchUrl)
-                }
+                text: "Open on YouTube"
+                onClicked: Qt.openUrlExternally(youtube.watchUrl)
             }
         }
     }

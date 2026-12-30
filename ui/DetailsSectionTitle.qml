@@ -1,8 +1,8 @@
 import QtQuick
 import Vortex
 
-// The small spaced capitals over each section of a details page.
+// The heading over each section of a details page.
 Text {
-    color: Theme.textMuted
-    font.pixelSize: 13; font.bold: true; font.letterSpacing: 2
+    color: Theme.textPrimary
+    font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.4
 }

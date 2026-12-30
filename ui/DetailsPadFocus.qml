@@ -23,9 +23,8 @@ Item {
     // pad starts can stop one the wheel left running.
     property Flickable view: null
     property var wheel: null
-    // How much of the top of the body the sticky title covers once it docks,
-    // plus a little air.
-    property real topInset: 100
+    // The air left over a stop scrolled up to.
+    property real topInset: 24
     // The page's DetailsMedia, which opens the lightboxes.
     property var media: null
 
@@ -34,11 +33,6 @@ Item {
     property Item trailers: null
     property Item screenshots: null
     property Item reviews: null
-
-    // GameDetails folds the sections away under SHOW MORE. Down off the
-    // action row asks for them to be unfolded and then steps into the first.
-    property bool sectionsShown: true
-    signal expandRequested()
 
     // Which part of the page the pad is on, and where inside it.
     property string zone: "actions"
@@ -50,16 +44,12 @@ Item {
 
     function reset() {
         scrollAnim.stop()
-        expandWait.stop()
         settle.stop()
         padFocus.zone = "actions"
         padFocus.trailerIndex = 0
         padFocus.shotIndex = 0
         padFocus.reviewIndex = 0
     }
-
-    // Folded away under the pad: back to the row it can still see.
-    onSectionsShownChanged: if (!padFocus.sectionsShown) padFocus.zone = "actions"
 
     function itemFor(z) {
         switch (z) {
@@ -147,7 +137,7 @@ Item {
             padFocus.reveal(padFocus.itemFor(padFocus.zone))
     }
 
-    // Layout still moving (SHOW MORE sliding open, a review growing): check
+    // Layout still moving (a review growing): check
     // the selection is still in view once it has finished.
     Timer {
         id: settle
@@ -186,20 +176,6 @@ Item {
         padFocus.revealCurrent()
     }
 
-    // Waits out the first frames of SHOW MORE opening, so the sections are
-    // visible (and so count as stops) before the pad steps into them.
-    Timer {
-        id: expandWait
-        interval: 60
-        onTriggered: {
-            const next = padFocus.nextZone(0, 1)
-            if (next === "")
-                return
-            padFocus.enter(next)
-            settle.restart()
-        }
-    }
-
     // True when the pad's press was used here; false leaves it to the page.
     function navigate(direction) {
         if (!padFocus.available(padFocus.zone))
@@ -213,11 +189,6 @@ Item {
             const below = padFocus.nextZone(0, 1)
             if (below !== "") {
                 padFocus.enter(below)
-                return true
-            }
-            if (!padFocus.sectionsShown) {
-                padFocus.expandRequested()
-                expandWait.restart()
                 return true
             }
             return false

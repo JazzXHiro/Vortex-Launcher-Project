@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -65,9 +66,9 @@ Popup {
             id: card
             width: parent.width
             implicitHeight: body.implicitHeight + 40
-            radius: 18
-            color: Qt.rgba(0.05, 0.05, 0.07, 0.82)
-            border.color: Qt.rgba(1, 1, 1, 0.22)
+            radius: 14
+            color: Theme.bgPop
+            border.color: Theme.popBorder
             border.width: 1
 
             ColumnLayout {
@@ -80,10 +81,10 @@ Popup {
 
                 Text {
                     text: prompt.sessions.length > 1
-                          ? "WHILE VORTEX WAS CLOSED  ·  1 OF " + prompt.sessions.length
-                          : "WHILE VORTEX WAS CLOSED"
-                    color: Qt.rgba(1, 1, 1, 0.7)
-                    font.pixelSize: 11; font.bold: true; font.letterSpacing: 2
+                          ? "While Vortex was closed (1 of " + prompt.sessions.length + ")"
+                          : "While Vortex was closed"
+                    color: Theme.textPrimary
+                    font.pixelSize: 19; font.weight: Font.Bold
                 }
 
                 Text {
@@ -92,8 +93,8 @@ Popup {
                           ? prompt.current.exe + " ran for " + prompt.current.duration
                             + " (" + prompt.current.when + "). Which game was it?"
                           : ""
-                    color: Theme.textPrimary
-                    font.pixelSize: 15
+                    color: Theme.textSecondary
+                    font.pixelSize: 16
                     wrapMode: Text.WordWrap
                 }
 
@@ -105,62 +106,18 @@ Popup {
                     Repeater {
                         model: prompt.current ? prompt.current.candidates : []
 
-                        delegate: Button {
-                            id: choice
+                        delegate: PillButton {
                             required property var modelData
-
-                            text: choice.modelData.name
-                            padding: 0
-                            implicitHeight: 34
-                            implicitWidth: Math.min(360, label.implicitWidth + 32)
-
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-
-                            background: Rectangle {
-                                radius: height / 2
-                                color: choice.hovered ? Theme.accent : Qt.rgba(1, 1, 1, 0.12)
-                                border.color: Qt.rgba(1, 1, 1, 0.3)
-                                border.width: 1
-                                Behavior on color { ColorAnimation { duration: 120 } }
-                            }
-                            contentItem: Text {
-                                id: label
-                                text: choice.text
-                                color: choice.hovered ? Theme.textInverse : Theme.textPrimary
-                                font.pixelSize: 13; font.bold: true
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                elide: Text.ElideRight
-                            }
-
-                            onClicked: if (prompt.api) prompt.api.assignSession(0, choice.modelData.key)
+                            text: modelData.name
+                            size: 40
+                            maxWidth: 380
+                            onClicked: if (prompt.api) prompt.api.assignSession(0, modelData.key)
                         }
                     }
 
-                    Button {
-                        id: noneButton
+                    PillButton {
                         text: "None of these"
-                        padding: 0
-                        implicitHeight: 34
-                        implicitWidth: noneLabel.implicitWidth + 32
-
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-
-                        background: Rectangle {
-                            radius: height / 2
-                            color: noneButton.hovered ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
-                            border.color: Qt.rgba(1, 1, 1, 0.22)
-                            border.width: 1
-                        }
-                        contentItem: Text {
-                            id: noneLabel
-                            text: noneButton.text
-                            color: Theme.textMuted
-                            font.pixelSize: 13
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-
+                        size: 40
                         onClicked: if (prompt.api) prompt.api.assignSession(0, "")
                     }
                 }

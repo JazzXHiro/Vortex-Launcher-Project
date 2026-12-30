@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import Vortex
 
-// The "Launching <game>" notice in the bottom-right corner: a translucent rounded card
+// The "Launching <game>" notice in the bottom-right corner: a rounded card
 // with the game's cover on the left, its name beside it, and the rolling cat
 // (assets/launch_cat.png) perched on top of the card above the cover.
 //
@@ -101,7 +101,7 @@ Popup {
         onTriggered: toast.dismiss()
     }
 
-    // Once the game is actually up, "NOW PLAYING" stays a moment, then goes.
+    // Once the game is actually up, "Now playing" stays a moment, then goes.
     Timer {
         id: lingerAfterStart
         interval: 2500
@@ -135,19 +135,10 @@ Popup {
         Rectangle {
             id: card
             anchors.fill: parent
-            radius: 18
-            // A dark base under the white wash keeps white text readable even
-            // over a bright cover in the grid behind it; the wash is what
-            // makes it read as translucent white glass.
-            color: Qt.rgba(0.05, 0.05, 0.07, 0.45)
-
-            Rectangle {
-                anchors.fill: parent
-                radius: parent.radius
-                color: Qt.rgba(1, 1, 1, 0.2)
-                border.color: Qt.rgba(1, 1, 1, 0.38)
-                border.width: 1
-            }
+            radius: 14
+            color: Theme.bgPop
+            border.color: Theme.popBorder
+            border.width: 1
 
             // Cover art, a 2:3 portrait like the cards.
             Rectangle {
@@ -158,9 +149,7 @@ Popup {
                 height: 76
                 width: Math.round(height * 2 / 3)
                 radius: 8
-                color: Qt.rgba(1, 1, 1, 0.12)
-                border.color: Qt.rgba(1, 1, 1, 0.25)
-                border.width: 1
+                color: Theme.bgRaised
 
                 layer.enabled: true
                 layer.smooth: true
@@ -201,11 +190,9 @@ Popup {
 
                 Text {
                     id: statusLabel
-                    text: toast.running && !toast.launching ? "NOW PLAYING" : "LAUNCHING"
-                    color: Qt.rgba(1, 1, 1, 0.82)
-                    font.pixelSize: 12
-                    font.bold: true
-                    font.letterSpacing: 2.2
+                    text: toast.running && !toast.launching ? "Now playing" : "Launching"
+                    color: Theme.textSecondary
+                    font.pixelSize: 15
 
                     // A slow breath while the game is still on its way.
                     SequentialAnimation on opacity {
@@ -228,8 +215,6 @@ Popup {
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
-                    style: Text.Raised
-                    styleColor: Qt.rgba(0, 0, 0, 0.35)
                 }
             }
 

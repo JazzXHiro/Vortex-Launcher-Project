@@ -15,6 +15,109 @@ Window {
     property string activeTab: "Library"
     property var api: vortexApi
 
+    // ── The frame ────────────────────────────────────────────────────────────
+    //
+    //   side menu | top bar
+    //             | the page: a tab, or a game, the profile or the settings over it
+    //
+    // The menu folds away to its button, which the bar then leaves room for.
+    readonly property bool menuOpen: root.api ? root.api.sideMenuOpen : true
+    readonly property int barHeight: 64
+    readonly property int menuWidth: Math.round(Math.max(236, Math.min(300, root.width * 0.21)))
+    readonly property real contentX: root.menuOpen ? root.menuWidth : 0
+    readonly property real contentWidth: root.width - root.contentX
+    readonly property real contentHeight: root.height - root.barHeight
+    readonly property rect contentRect: Qt.rect(root.contentX, root.barHeight,
+                                                root.contentWidth, root.contentHeight)
+    // From the page's edge to what is on it.
+    readonly property real sidePad: Math.round(Math.max(24, Math.min(40, root.width * 0.021)))
+
+    // Where Browse puts its own search box.
+    property alias browseSearchSlot: searchSlot
+
+    // What is open over the tab, if anything: the bar shows Back for it.
+    readonly property bool gameOpen: !root.classicPages && (detailPopup.visible || browseDetails.visible)
+    readonly property bool pageOpen: root.gameOpen || root.profileOpen || settingsWindow.visible
+    readonly property string pageTitle: settingsWindow.visible ? "Settings"
+                                        : root.gameOpen ? root.gamePage.barName
+                                        : root.profileOpen ? "Profile" : root.activeTab
+    // The game's page the bar speaks for: its logo, and its art behind it once
+    // the page's own title has scrolled away.
+    readonly property var gamePage: browseDetails.visible ? browseDetails : detailPopup
+    readonly property bool barShowsGame: root.gameOpen && !settingsWindow.visible
+
+    // ── The two game pages ───────────────────────────────────────────────────
+    //
+    // A library game's (detailPopup) and every other game's (browseDetails),
+    // each in the look picked under Settings > Appearances. Only that look's
+    // pages are loaded. The previous look opens in the middle of the window,
+    // over a launcher that sinks and blurs behind it (ImpactStage.qml).
+    readonly property bool classicPages: root.api ? root.api.classicGamePage === true : false
+    readonly property var detailPopup:
+        (root.classicPages ? classicLibraryLoader.item : libraryLoader.item) ?? noPage
+    readonly property var browseDetails:
+        (root.classicPages ? classicGameLoader.item : gameLoader.item) ?? noPage
+    // Pages open while the look changes under them go with it.
+    onClassicPagesChanged: {
+        launcherStage.release()
+        root.gamePageClosed()
+    }
+
+    // A heart or wishlist toggle on either page rebuilds the grid underneath,
+    // so as one opens is the last moment the grids' scroll positions are still
+    // intact. A grid with nothing pending simply never restores.
+    function gamePageOpened() {
+        gameGrid.restoreY = gameGrid.contentY
+        if (root.wishlistView)
+            root.wishlistView.restoreY = root.wishlistView.contentY
+    }
+    function gamePageClosed() {
+        gameGrid.restoreY = -1
+        if (root.wishlistView)
+            root.wishlistView.restoreY = -1
+    }
+
+    // Everything over the tab goes, for the side menu.
+    function closePages() {
+        settingsWindow.close()
+        browseDetails.close()
+        detailPopup.close()
+        if (root.profileOpen)
+            profileLoader.item.close()
+    }
+    function goTab(tab) {
+        root.closePages()
+        root.filterPanelOpen = false
+        root.activeTab = tab
+        // No reload here -- see cycleTab().
+        if (tab === "Recommendations")
+            root.recFocus = "library"
+    }
+    // The bar's Back: whatever is on top, one step.
+    function goBack() {
+        if (settingsWindow.visible) {
+            if (!settingsWindow.goBack())
+                settingsWindow.close()
+        } else if (browseDetails.visible) {
+            browseDetails.close()
+        } else if (detailPopup.visible) {
+            detailPopup.close()
+        } else if (root.profileOpen) {
+            profileLoader.item.close()
+        }
+    }
+    // Looks again for games on this computer, and with "Not installed" on asks
+    // the stores signed in for what else you own.
+    readonly property bool storesSignedIn: !!root.api && (root.api.steamSignedIn || root.api.epicSignedIn)
+    readonly property bool libraryRefreshing: !!root.api && (root.api.scanActive || root.api.ownedRefreshing)
+    function refreshLibrary() {
+        if (!root.api || root.libraryRefreshing)
+            return
+        if (libraryFilter.showsNotInstalled && root.storesSignedIn)
+            root.api.refreshOwnedLibraries()
+        root.api.loadGames()
+    }
+
     // The top bar's search box. One query for whichever tab is showing, and
     // cleared on every tab switch -- a filter left over from another list
     // would make this one look half empty for no visible reason.
@@ -129,6 +232,10 @@ Window {
     // `(focusedMood + step) % 4` would land on ids that are not where the user
     // sees them. Adding a mood means adding it here and nowhere else.
     readonly property var moodOrder: [3, 0, 1, 2]
+    readonly property var moodOptions: [
+        { value: 3, label: "Neutral" }, { value: 0, label: "Relaxed" },
+        { value: 1, label: "Competitive" }, { value: 2, label: "Immersive" }
+    ]
 
     // ── The Library's rows ───────────────────────────────────────────────────
     //
@@ -285,6 +392,15 @@ Window {
     // image" button (ArtSwapButton.qml). Kept by folder rather than by card,
     // so a scan rebuilding the grid does not end it.
     property string editedDir: ""
+    // With Alt held, the same button is on the card under the mouse too. Set
+    // by the card and kept until another takes it or Alt is let go, not
+    // dropped as the mouse leaves: the button takes the hover off its card.
+    property string altDir: ""
+    Connections {
+        target: root.pad
+        ignoreUnknownSignals: true
+        function onAltHeldChanged() { if (!root.pad.altHeld) root.altDir = "" }
+    }
 
     // The settings panel walks its own controls (SettingsWindow.qml's pad*
     // functions), so while it is up the pad's input goes there and nowhere
@@ -295,7 +411,7 @@ Window {
     // starts fetching details and artwork, so there IS something worth
     // steering while it runs, and blocking the pad would make the controller
     // the one input that still cannot use the app.
-    readonly property bool padBlocked: settingsWindow.visible
+    readonly property bool padBlocked: settingsWindow.visible || firstRunWizard.opened
 
     // Which recommendation section the pad is steering. The tab shows two
     // independently ranked lists, so "the grid" is ambiguous there.
@@ -327,7 +443,21 @@ Window {
                                       : (root.api ? root.api.cardScale : 0.85)
     readonly property int cardCoverWidth: Math.round(240 * root.cardScale)
     readonly property int cardCoverHeight: Math.round(root.cardCoverWidth * 1.5)
-    readonly property int cardMinCellWidth: Math.round(280 * root.cardScale)
+    // The least there is between two cards, and what follows from it: as many
+    // columns as fit, with the room left over shared out between them so the
+    // first card starts and the last one ends on the page's margins. The same
+    // for every grid, so the tabs line up.
+    readonly property int cardGap: Math.round(Math.max(20, Math.min(34, root.width * 0.017)))
+    readonly property int cardMinCellWidth: root.cardCoverWidth + root.cardGap
+    readonly property real cardsWidth: root.contentWidth - 2 * root.sidePad
+    readonly property int cardColumns:
+        Math.max(1, Math.floor((root.cardsWidth + root.cardGap) / root.cardMinCellWidth))
+    readonly property int cardCellWidth: root.cardColumns === 1 ? root.cardMinCellWidth
+        : Math.floor((root.cardsWidth - root.cardCoverWidth) / (root.cardColumns - 1))
+    // Above the first row, below the bar.
+    readonly property int pageTopMargin: 28
+    // A card is drawn this far inside its cell, for the hover to grow into.
+    readonly property int cardInset: 8
 
     // Settings > UI > Hide game names: the name and store mark under the
     // Library, Favorites and Played covers go. Library cards carry nothing else
@@ -340,10 +470,10 @@ Window {
     // these is null until then.
     readonly property var recFlick: recLoader.item ? recLoader.item.flick : null
     readonly property var wishlistView: wishlistLoader.item ? wishlistLoader.item.grid : null
-    readonly property var browseView: browseLoader.item
+    readonly property var browseView: browseLoader.item ? browseLoader.item.page : null
 
-    // The profile, over the whole window like a details page. Built the first
-    // time it is opened.
+    // The profile, over the tab like a details page. Built the first time it is
+    // opened.
     readonly property var profileView: profileLoader.item ? profileLoader.item.page : null
     readonly property bool profileOpen: profileLoader.item !== null && profileLoader.item.visible
     // Its adjust window is up: it owns the pad.
@@ -351,10 +481,10 @@ Window {
     function openProfile() {
         if (root.profileOpen)
             return
+        root.closePages()
         root.filterPanelOpen = false
         root.editedDir = ""
         profileLoader.active = true
-        launcherStage.aimAt(profileButton)
         profileLoader.item.open()
     }
 
@@ -399,10 +529,9 @@ Window {
         return gameGrid
     }
 
-    // The Recommendations sections are grids sized to their content inside
-    // one outer Flickable, so their own positionViewAtIndex has nothing to
-    // scroll: the outer page has to be moved to the card instead. A card in a
-    // section's first row brings the section's heading along with it.
+    // The Recommendations sections are rows inside one outer Flickable, so a
+    // card the pad moves to may need both: the row moved sideways to it, and
+    // the page moved to the row, heading included.
     NumberAnimation {
         id: recScroll
         property: "contentY"
@@ -413,13 +542,9 @@ Window {
         const flick = root.recFlick
         if (!flick || !grid || index < 0)
             return
-        const columns = Math.max(1, grid.columns)
-        const row = Math.floor(index / columns)
-        const firstRow = row === 0
-        // The section's column (heading included) for the first row.
-        const anchor = firstRow && grid.parent ? grid.parent : grid
-        const top = anchor.mapToItem(flick.contentItem, 0, firstRow ? 0 : row * grid.cellHeight).y
-        const bottom = grid.mapToItem(flick.contentItem, 0, (row + 1) * grid.cellHeight).y
+        grid.reveal(index)
+        const top = grid.parent.mapToItem(flick.contentItem, 0, 0).y
+        const bottom = grid.mapToItem(flick.contentItem, 0, grid.height).y
         const current = recScroll.running ? recScroll.to : flick.contentY
         const limit = Math.max(0, flick.contentHeight + flick.bottomMargin - flick.height)
         let target = current
@@ -475,7 +600,8 @@ Window {
             target += columns
             // A short final row would otherwise swallow the press. Land on the
             // last game instead of refusing to leave the row above it.
-            if (target >= grid.count && grid.currentIndex < grid.count - 1)
+            // Not from a row of one, which goes to the row below it.
+            if (target >= grid.count && grid.currentIndex < grid.count - 1 && columns < grid.count)
                 target = grid.count - 1
         }
 
@@ -492,7 +618,10 @@ Window {
                 if (!next || next.count === 0)
                     continue
                 root.recFocus = root.recSections[i]
-                const land = step > 0 ? 0 : next.count - 1
+                // The card about as far along as this one.
+                const land = Math.max(0, Math.min(next.count - 1, Math.round(
+                    (grid.currentIndex * grid.cellWidth - grid.contentX + next.contentX) / next.cellWidth)))
+                grid.currentIndex = -1
                 next.currentIndex = land
                 root.revealRecCard(next, land)
                 return
@@ -557,6 +686,11 @@ Window {
 
     function controllerAccept() {
         root.padActive = true
+        // The first-run setup covers everything.
+        if (firstRunWizard.opened) {
+            firstRunWizard.next()
+            return
+        }
         if (settingsWindow.visible) {
             settingsWindow.padAccept()
             return
@@ -602,9 +736,8 @@ Window {
         if (!game)
             return
 
-        // Whichever page opens, it opens from this card.
-        launcherStage.aimAt(grid.currentItem)
 
+        launcherStage.aimAt(grid.currentItem)
         // Browse results open their own page: they are IGDB rows, not games
         // any of the lists GameDetails resolves from would know about.
         if (root.activeTab === "Browse") {
@@ -695,6 +828,10 @@ Window {
     // B — one level back from wherever we are.
     function controllerBack() {
         root.padActive = true
+        if (firstRunWizard.opened) {
+            firstRunWizard.back()
+            return
+        }
         if (settingsWindow.visible) {
             // One level at a time: an open dropdown, then the page back to
             // the section list, and only from there the panel itself.
@@ -711,8 +848,12 @@ Window {
             root.browseView.releaseSearch()
             return
         }
-        if (root.padBlocked || moodOverlay.visible)
-            return                                   // nothing sits above the mood picker
+        if (moodOverlay.visible) {
+            moodOverlay.leave()                      // only once there is a launcher to go back to
+            return
+        }
+        if (root.padBlocked)
+            return
         if (installPicker.visibleNow) {
             installPicker.close()
             return
@@ -908,6 +1049,7 @@ Window {
         // holds the popup overlay, and a backdrop captured from that would
         // blur the menu back into itself.
         backdropItem: pageContent
+        leftEdge: root.contentX
 
         // Removing rebuilds gameList, and the grid binds to that as a plain JS
         // array -- GridView answers a new array by throwing the scroll position
@@ -985,58 +1127,71 @@ Window {
         onTriggered: gameGrid.restoreY = -1
     }
 
-    GameDetails {
-        id: detailPopup
-
-        // The launcher gives way as the page opens and comes back as it
-        // closes; the page lands on the black (ImpactStage.qml).
-        enterDelay: launcherStage.revealAt
-        onAboutToShow: launcherStage.engage()
-        onAboutToHide: launcherStage.release()
-
-        // A heart toggled on this page rebuilds the grid underneath, so this
-        // is the last moment the grids' scroll positions are still intact.
-        // Both are captured to match browseDetails below; a grid with nothing
-        // pending simply never restores.
-        onOpened: {
-            gameGrid.restoreY = gameGrid.contentY
-            if (root.wishlistView)
-                root.wishlistView.restoreY = root.wishlistView.contentY
-        }
-
-        onClosed: {
-            detailPopup.focusedAction = -1
-            gameGrid.restoreY = -1
-            if (root.wishlistView)
-                root.wishlistView.restoreY = -1
+    // Stands in for a page that is not loaded, for the moment a look changes.
+    QtObject {
+        id: noPage
+        readonly property bool visible: false
+        readonly property bool trailerFullscreen: false
+        function close() {}
+    }
+    Loader {
+        id: libraryLoader
+        anchors.fill: parent
+        active: !root.classicPages
+        sourceComponent: GameDetails {
+            id: libraryPage
+            pageRect: root.contentRect
+            onOpened: root.gamePageOpened()
+            onClosed: {
+                libraryPage.focusedAction = -1
+                root.gamePageClosed()
+            }
         }
     }
-
-    BrowseDetails {
-        id: browseDetails
-
-        onInstallRequested: (appid, name, cover) => installPicker.openFor(appid, name, cover)
-        onEpicInstallRequested: (appName, name, cover, thirdParty) =>
-                                installPicker.openForEpic(appName, name, cover, thirdParty)
-
-        // Same entrance as detailPopup above.
-        enterDelay: launcherStage.revealAt
-        onAboutToShow: launcherStage.engage()
-        onAboutToHide: launcherStage.release()
-
-        // Favorites, Wishlist and Played open this page now, and a heart or
-        // wishlist toggle on it rebuilds the grid underneath -- the same pin
-        // detailPopup takes, for the same reason.
-        onOpened: {
-            gameGrid.restoreY = gameGrid.contentY
-            if (root.wishlistView)
-                root.wishlistView.restoreY = root.wishlistView.contentY
+    Loader {
+        id: gameLoader
+        anchors.fill: parent
+        active: !root.classicPages
+        sourceComponent: BrowseDetails {
+            pageRect: root.contentRect
+            onInstallRequested: (appid, name, cover) => installPicker.openFor(appid, name, cover)
+            onEpicInstallRequested: (appName, name, cover, thirdParty) =>
+                                    installPicker.openForEpic(appName, name, cover, thirdParty)
+            onOpened: root.gamePageOpened()
+            onClosed: root.gamePageClosed()
         }
-
-        onClosed: {
-            gameGrid.restoreY = -1
-            if (root.wishlistView)
-                root.wishlistView.restoreY = -1
+    }
+    Loader {
+        id: classicLibraryLoader
+        anchors.fill: parent
+        active: root.classicPages
+        sourceComponent: ClassicGameDetails {
+            id: classicLibraryPage
+            // Unseen until the launcher behind has gone black.
+            enterDelay: launcherStage.revealAt
+            onAboutToShow: launcherStage.engage()
+            onAboutToHide: launcherStage.release()
+            onOpened: root.gamePageOpened()
+            onClosed: {
+                classicLibraryPage.focusedAction = -1
+                root.gamePageClosed()
+            }
+        }
+    }
+    Loader {
+        id: classicGameLoader
+        anchors.fill: parent
+        active: root.classicPages
+        sourceComponent: ClassicBrowseDetails {
+            // Unseen until the launcher behind has gone black.
+            enterDelay: launcherStage.revealAt
+            onAboutToShow: launcherStage.engage()
+            onAboutToHide: launcherStage.release()
+            onInstallRequested: (appid, name, cover) => installPicker.openFor(appid, name, cover)
+            onEpicInstallRequested: (appName, name, cover, thirdParty) =>
+                                    installPicker.openForEpic(appName, name, cover, thirdParty)
+            onOpened: root.gamePageOpened()
+            onClosed: root.gamePageClosed()
         }
     }
 
@@ -1048,10 +1203,7 @@ Window {
         sourceComponent: ProfileWindow {
             backgrounded: root.backgrounded
             padInControl: root.padInControl
-            // Same entrance as the details pages above.
-            enterDelay: launcherStage.revealAt
-            onAboutToShow: launcherStage.engage()
-            onAboutToHide: launcherStage.release()
+            pageRect: root.contentRect
             onOpenPlayed: (finishedOnly) => {
                 root.playedFinishedOnly = finishedOnly
                 root.activeTab = "Played"
@@ -1079,11 +1231,18 @@ Window {
         readonly property real cardScalePreview:
             settingsLoader.item ? settingsLoader.item.cardScalePreview : -1
         function open() {
+            // The previous look's page is over the whole window, this under it.
+            if (root.classicPages) {
+                browseDetails.close()
+                detailPopup.close()
+            }
             settingsRelease.stop()
             settingsLoader.active = true
             settingsLoader.item.open()
         }
         function close() { if (settingsLoader.item) settingsLoader.item.close() }
+        // Out of a console's page to the list of them; false at the top.
+        function goBack() { return settingsLoader.item ? settingsLoader.item.goBack() : false }
         // Opens Emulators on a platform (SettingsWindow's emuPlatforms) saying
         // text, building the panel if need be.
         function showEmulatorStatus(platform, text) {
@@ -1094,7 +1253,6 @@ Window {
         // What the controller hint bar reads.
         readonly property string padLevel: settingsLoader.item ? settingsLoader.item.padLevel : "sidebar"
         readonly property string activeSection: settingsLoader.item ? settingsLoader.item.activeSection : ""
-        readonly property bool padMenuOpen: settingsLoader.item ? settingsLoader.item.padMenuOpen : false
         readonly property bool padArmed: settingsLoader.item ? settingsLoader.item.padArmed : false
         readonly property bool aiListOpen: settingsLoader.item ? settingsLoader.item.aiListOpen : false
         readonly property string aiListSection: settingsLoader.item ? settingsLoader.item.aiListSection : ""
@@ -1111,10 +1269,10 @@ Window {
     }
     Loader {
         id: settingsLoader
-        // Filled, since the popup centres itself on its parent.
         anchors.fill: parent
         active: false
         sourceComponent: SettingsWindow {
+            pageRect: root.contentRect
             onRequestAddDirectory: {
                 localFolderDialog.fromSettings = true
                 localFolderDialog.open()
@@ -1289,6 +1447,8 @@ Window {
             wizardLoader.active = true
             wizardLoader.item.open()
         }
+        function next() { if (wizardLoader.item) wizardLoader.item.next() }
+        function back() { if (wizardLoader.item) wizardLoader.item.back() }
     }
     Loader {
         id: wizardLoader
@@ -1449,80 +1609,67 @@ Window {
         onRejected: localFolderDialog.fromSettings = false
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Main content: filter bar + game grid
-    // ─────────────────────────────────────────────────────────────────────────
-    // The scrolling view on the page showing, and whether it has left the top.
-    // Browse's grid is typed Item over there; it is a GridView or the
-    // horizontal rail, and the rail never leaves the top.
-    readonly property Item scrollingView:
-        root.activeTab === "Recommendations" ? root.recFlick
-        : root.activeTab === "Wishlist" ? root.wishlistView
-        : root.activeTab === "Browse" ? (root.browseView ? root.browseView.grid : null)
-        : gameGrid
-    readonly property bool contentScrolled:
-        root.scrollingView !== null && !root.scrollingView.atYBeginning
-
     // ── Controller hints ────────────────────────────────────────────────────
     // What the pad's buttons do on whatever is in front right now, for the
-    // strip along the bottom. The top bar's own buttons (LT/RT, LB+X,
-    // Y, Start) wear their hints beside them instead, so they are not here.
+    // strip along the bottom. The top bar's and the side menu's own (LT/RT, LB+X,
+    // Y, Start) are drawn beside them instead, so they are not here.
     function padHint(buttons, label) { return { buttons: buttons, label: label } }
 
     readonly property var padHints: {
         const h = root.padHint
+        if (firstRunWizard.opened)
+            return [h(["A"], "Continue"), h(["B"], "Back")]
         if (moodOverlay.visible)
-            return [h(["A"], "CHOOSE MOOD")]
+            return moodOverlay.started ? [h(["A"], "Choose mood"), h(["B"], "Back")]
+                                       : [h(["A"], "Choose mood")]
 
         if (settingsWindow.visible) {
             if (settingsWindow.aiListOpen)
-                return [h(["A"], settingsWindow.aiListSection === "Blocked" ? "UNBLOCK" : "BLOCK AGAIN"),
-                        h(["X"], "FILTER"), h(["B"], "CLOSE")]
-            if (settingsWindow.padMenuOpen)
-                return [h(["A"], "CHOOSE"), h(["B"], "CLOSE")]
+                return [h(["A"], settingsWindow.aiListSection === "Blocked" ? "Unblock" : "Block again"),
+                        h(["X"], "Filter"), h(["B"], "Back")]
             if (settingsWindow.padLevel === "platforms")
-                return [h(["A"], "SELECT"), h(["B"], "BACK")]
+                return [h(["A"], "Select"), h(["B"], "Back")]
             if (settingsWindow.padLevel !== "page")
-                return [h(["A"], "OPEN"), h(["B"], "CLOSE SETTINGS")]
+                return [h(["A"], "Open"), h(["B"], "Close settings")]
             switch (settingsWindow.activeSection) {
             case "Directories":
                 return settingsWindow.padArmed
-                    ? [h(["A"], "CONFIRM"), h(["B"], "CANCEL")]
-                    : [h(["A"], "SELECT"), h(["X"], "ADD FOLDER"), h(["B"], "BACK")]
+                    ? [h(["A"], "Confirm"), h(["B"], "Cancel")]
+                    : [h(["A"], "Select"), h(["X"], "Add folder"), h(["B"], "Back")]
             case "Removed games":
-                return [h(["A"], "RESTORE"), h(["B"], "BACK")]
+                return [h(["A"], "Restore"), h(["B"], "Back")]
             case "UI":
-                return [h(["A"], "TOGGLE"), h(["RS"], "CARD SIZE"), h(["B"], "BACK")]
+                return [h(["A"], "Toggle"), h(["RS"], "Card size"), h(["B"], "Back")]
             }
-            return [h(["A"], "SELECT"), h(["B"], "BACK")]
+            return [h(["A"], "Select"), h(["B"], "Back")]
         }
 
         if (installPicker.visibleNow)
-            return [h(["A"], "SELECT"), h(["B"], "CANCEL")]
+            return [h(["A"], "Select"), h(["B"], "Cancel")]
         if (tileMenu.visible)
-            return [h(["A"], "SELECT"), h(["B"], "CLOSE")]
+            return [h(["A"], "Select"), h(["B"], "Close")]
 
         const page = browseDetails.visible ? browseDetails
                    : detailPopup.visible ? detailPopup : null
         if (page) {
             if (page.uninstallArmed)
-                return [h(["A"], "CONFIRM"), h(["B"], "CANCEL")]
+                return [h(["A"], "Confirm"), h(["B"], "Cancel")]
             if (page.trailerOpen)
-                return [h(["A"], "PLAY / PAUSE"), h(["B"], "CLOSE")]
+                return [h(["A"], "Play / pause"), h(["B"], "Close")]
             if (page.lightboxOpen)
-                return [h(["A"], "NEXT"), h(["B"], "CLOSE")]
+                return [h(["A"], "Next"), h(["B"], "Close")]
             const items = []
             switch (page.padZone) {
-            case "actions":     items.push(h(["A"], "SELECT")); break
-            case "about":       if (page.hasStoryline) items.push(h(["A"], "STORYLINE")); break
-            case "trailers":    items.push(h(["A"], "PLAY TRAILER")); break
-            case "screenshots": items.push(h(["A"], "VIEW")); break
-            case "reviews":     items.push(h(["A"], "READ MORE")); break
+            case "actions":     items.push(h(["A"], "Select")); break
+            case "about":       if (page.hasStoryline) items.push(h(["A"], "Storyline")); break
+            case "trailers":    items.push(h(["A"], "Play trailer")); break
+            case "screenshots": items.push(h(["A"], "View")); break
+            case "reviews":     items.push(h(["A"], "Read more")); break
             }
             if (page.hasFolder)
-                items.push(h(["LB", "Y"], "OPEN FOLDER"))
-            items.push(h(["RS"], "SCROLL"))
-            items.push(h(["B"], "CLOSE"))
+                items.push(h(["LB", "Y"], "Open folder"))
+            items.push(h(["RS"], "Scroll"))
+            items.push(h(["B"], "Close"))
             return items
         }
 
@@ -1531,19 +1678,19 @@ Window {
 
         const gameTab = root.activeTab === "Library" || root.activeTab === "Favorites"
                         || root.activeTab === "Played"
-        const items = [h(["A"], "DETAILS")]
+        const items = [h(["A"], "Details")]
         if (gameTab) {
-            items.push(h(["X"], "PLAY"))
-            items.push(h(["RS"], "MENU"))
+            items.push(h(["X"], "Play"))
+            items.push(h(["RS"], "Menu"))
         }
         const editing = librarySearch.editing
                         || (root.activeTab === "Browse" && !!root.browseView && root.browseView.searchEditing)
         if (editing)
-            items.push(h(["B"], "LEAVE SEARCH"))
+            items.push(h(["B"], "Leave search"))
         else if (root.filterPanelOpen)
-            items.push(h(["B"], "CLOSE FILTERS"))
+            items.push(h(["B"], "Close filters"))
         else if (root.activeTab !== "Library")
-            items.push(h(["B"], "LIBRARY"))
+            items.push(h(["B"], "Library"))
         return items
     }
 
@@ -1560,204 +1707,234 @@ Window {
                && !(browseDetails.visible && browseDetails.trailerFullscreen)
     }
 
-    // Everything that makes up the launcher, in one item so a details page
-    // can push it in, blur it and dip it to black as it opens. The pages and
-    // the mood picker stay outside: they are what the launcher gives way to.
+    // Everything that makes up the launcher itself. What opens over a tab -- a
+    // game, the profile, the settings -- is a popup lying on the page part of
+    // it, so the menu and the bar go on working beside it. The previous game
+    // page alone lies over all of it, and pushes it back (ImpactStage.qml).
     ImpactStage {
         id: launcherStage
         anchors.fill: parent
 
         // Where the cards' hover glows are drawn (see CoverGlow.qml). Behind the
         // content and outside every grid, so a glow is never cut off by a grid's
-        // clip and sits under the neighbouring cards rather than over them.
+        // clip and sits under the neighbouring cards rather than over them. The
+        // menu and the bar are drawn over it.
         Item {
             id: glowStage
             anchors.fill: parent
         }
 
-        // ── Header backdrop ─────────────────────────────────────────────────────
-        //
-        // Window-coloured cover over the tab bar and everything above it, between
-        // the glows and the content. Clear at the top of the page, so the top
-        // row's glow rises softly behind the tabs. Once scrolled, the lit card can
-        // be half under the view's top edge with its whole glow spilling up into
-        // the header -- too strong there -- so the bar goes opaque.
-        //
-        // Down to the bar's bottom, not the scrolling view's top: covering the gap
-        // between them as well cut the glow off well short of the tabs.
+        // ── Side menu ───────────────────────────────────────────────────────
+        // Its strip of the window is the bar's colour while it slides.
         Rectangle {
-            anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: {
-                root.width; root.height; navBar.y; navBar.height   // dependencies
-                return navBar.mapToItem(null, 0, navBar.height).y
+            width: root.contentX
+            height: parent.height
+            color: Theme.bgBar
+            z: 11
+        }
+        SideMenu {
+            id: sideMenu
+            z: 12
+            height: parent.height
+            fullWidth: root.menuWidth
+            open: root.menuOpen
+            items: root.tabs
+            current: settingsWindow.visible ? "Settings"
+                     : root.profileOpen && !root.gameOpen ? "" : root.activeTab
+            mouseInControl: root.mouseInControl
+            reducedMotion: root.api ? root.api.reduceMotion : false
+            padHintsShown: root.padHintsShown
+            onToggled: if (root.api) root.api.setSideMenuOpen(!root.menuOpen)
+            onPicked: (item) => root.goTab(item)
+            onSettingsRequested: {
+                root.filterPanelOpen = false
+                if (!settingsWindow.visible)
+                    settingsWindow.open()
             }
-            color: Theme.bgWindow
-            visible: opacity > 0
-            opacity: root.contentScrolled ? 1.0 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 200 } }
-
-            // A few pixels of fade below the bar, so the glow stops in a soft
-            // edge rather than a ruled line.
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; top: parent.bottom }
-                height: 8
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.bgWindow }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
+            onHomeRequested: {
+                root.closePages()
+                root.filterPanelOpen = false
+                moodOverlay.visible = true
             }
         }
 
-        ColumnLayout {
-            id: pageContent
-            anchors.fill: parent
-            anchors.margins: 40
-            // Down to the window's edge, so cards scroll out of it rather than
-            // being cut off 40 px short. Each page's scrolling view puts the 40
-            // back as its own bottomMargin, so the last row still clears it.
-            anchors.bottomMargin: 0
-            spacing: 30
+        // ── Top bar ─────────────────────────────────────────────────────────
+        Rectangle {
+            id: topBar
+            x: root.contentX
+            z: 10
+            width: root.contentWidth
+            height: root.barHeight
+            color: Theme.bgBar
 
-            // Top navigation + library filters
-            Rectangle {
-                id: navBar
-                Layout.fillWidth: true
-                Layout.preferredHeight: 35
-                // Clear, so a top-row card's glow shows through behind the tabs
-                // instead of stopping at a hard line along the bar.
-                color: "transparent"
-                z: 10
+            // The game's banner, once its page has scrolled its title away: the
+            // bar reads as a slice of the art above, from edge to edge.
+            Item {
+                id: barBanner
+                anchors.fill: parent
+                clip: true
+                readonly property bool shown: root.barShowsGame && root.gamePage.titleDocked === true
+                opacity: shown ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                BannerGlass {
+                    source: root.barShowsGame ? root.gamePage.barArt : ""
+                    radius: 0
+                    tint: 0.15
+                }
+                // Dark behind the buttons and the logo, whatever the art, and
+                // gone by the middle of it. The last stretch eases out, or its
+                // end would show as an edge.
+                Rectangle {
+                    readonly property real solid: Math.min(parent.width * 0.6, barTitle.x + barTitle.width)
+                    width: Math.min(parent.width, solid + 360)
+                    height: parent.height
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.alpha(Theme.bgBar, 0.92) }
+                        GradientStop { position: 0.45; color: Qt.alpha(Theme.bgBar, 0.8) }
+                        GradientStop { position: 0.7; color: Qt.alpha(Theme.bgBar, 0.42) }
+                        GradientStop { position: 0.87; color: Qt.alpha(Theme.bgBar, 0.12) }
+                        GradientStop { position: 1.0; color: Qt.alpha(Theme.bgBar, 0) }
+                    }
+                }
+                // And a lighter one under the profile picture.
+                Rectangle {
+                    anchors.right: parent.right
+                    width: 200; height: parent.height
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.alpha(Theme.bgBar, 0) }
+                        GradientStop { position: 1.0; color: Qt.alpha(Theme.bgBar, 0.6) }
+                    }
+                }
+            }
 
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 15
+            // Nothing on the page behind it gets the pointer through the bar.
+            MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
 
-                Row {
-                    spacing: 10
-                    Layout.alignment: Qt.AlignLeft
+            Row {
+                id: barTitle
+                // Clear of the menu's button when that is all there is of it.
+                // Back is a bare arrow in a wider button: it pairs up with the
+                // menu's, or its tip lines up with the page's edge.
+                x: root.menuOpen ? root.sidePad - (root.pageOpen ? 18 : 0)
+                                 : root.barHeight + (root.pageOpen ? -8 : 20)
+                height: parent.height
+                spacing: 14
 
-                    Repeater {
-                        id: tabButtons
-                        model: root.tabs
-                        delegate: Rectangle {
-                            id: tabButton
-                            required property string modelData
-                            required property int index
+                RoundButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.pageOpen
+                    quiet: true
+                    size: 44
+                    iconSize: 26
+                    iconWeight: 2.2
+                    lean: root.api && root.api.reduceMotion ? 0 : -2
+                    icon: "left"
+                    label: "Back"
+                    mouseInControl: root.mouseInControl
+                    onClicked: root.goBack()
+                }
+                BarTitle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.pageTitle
+                    logoSource: root.barShowsGame ? root.gamePage.barLogo : ""
+                    room: Math.max(120, barTools.x - 24 - barTitle.x - (root.pageOpen ? 58 : 0))
+                }
 
-                            // LT and RT step through the tabs: their hints
-                            // sit either side of the row, outside the layout.
-                            PadGlyph {
-                                visible: tabButton.index === 0 && root.padHintsShown
-                                anchors { right: parent.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                                button: "LT"
-                                size: 22
-                            }
-                            PadGlyph {
-                                visible: tabButton.index === tabButtons.count - 1 && root.padHintsShown
-                                anchors { left: parent.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                                button: "RT"
-                                size: 22
-                            }
+                RoundButton {
+                    id: libraryRefresh
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Library" && !root.pageOpen
+                    icon: "refresh"
+                    label: root.libraryRefreshing ? "Refreshing" : "Refresh library"
+                    busy: root.libraryRefreshing
+                    mouseInControl: root.mouseInControl
+                    onClicked: root.refreshLibrary()
+                }
 
-                            readonly property bool active: root.activeTab === tabButton.modelData
-                            // Hover stops short of the active look, so the two stay
-                            // tellable apart when the mouse is sitting on a tab.
-                            readonly property bool hovered:
-                                tabArea.containsMouse && root.mouseInControl && !tabButton.active
+                // Ranks the picks again.
+                RoundButton {
+                    id: refreshButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Recommendations" && !root.pageOpen
+                    icon: "refresh"
+                    label: refreshButton.busy ? "Refreshing" : "Refresh recommendations"
+                    mouseInControl: root.mouseInControl
 
-                            // Derived from the label rather than a per-tab special
-                            // case, so adding a tab needs no width bookkeeping.
-                            width: tabLabel.implicitWidth + 44
-                            height: 35
-                            radius: 17
-                            color: tabButton.active ? Theme.accent : (tabButton.hovered ? Theme.bgEmphasis : Theme.bgRaised)
-                            border.color: tabButton.hovered ? Theme.borderStrong : Theme.borderControl
+                    // From the click until the run it asked for has finished.
+                    // Set on click rather than read off isRecommendationLoading:
+                    // loadRecommendations() debounces for 1.2 s before the run
+                    // starts, and a click during a run already going is queued
+                    // behind it. So the spinner stays until a run that *started*
+                    // after the click ends -- not the one that was in flight.
+                    busy: false
+                    property bool runStarted: false
 
-                            Behavior on color { ColorAnimation { duration: 150 } }
-
-                            Text {
-                                id: tabLabel
-                                anchors.centerIn: parent
-                                text: tabButton.modelData.toUpperCase()
-                                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                color: tabButton.active ? Theme.textInverse : (tabButton.hovered ? Theme.textBody : Theme.textMuted)
-                            }
-
-                            MouseArea {
-                                id: tabArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    root.activeTab = tabButton.modelData
-                                    // No reload here — see cycleTab().
-                                    if (tabButton.modelData === "Recommendations")
-                                        root.recFocus = "library"
-                                }
-                            }
+                    Connections {
+                        target: root.api
+                        enabled: refreshButton.busy
+                        function onRecommendationLoadingChanged() {
+                            if (root.api.isRecommendationLoading)
+                                refreshButton.runStarted = true
+                            else if (refreshButton.runStarted)
+                                refreshButton.busy = false
                         }
                     }
-                }
 
-                Item {
-                    Layout.fillWidth: true
-                }
-
-                // Opens and closes the filter panel (FilterPanel.qml).
-                Rectangle {
-                    id: filterPanelButton
-                    readonly property bool hovered: filterPanelArea.containsMouse && root.mouseInControl
-
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: root.activeTab === "Library"
-                    implicitWidth: 35; implicitHeight: 35; radius: 17
-                    color: filterPanelButton.hovered || root.filterPanelOpen ? Theme.bgEmphasis : Theme.bgRaised
-                    Behavior on color { ColorAnimation { duration: 150 } }
-
-                    Image {
-                        // The funnel's own weight sits high in its square.
-                        anchors { centerIn: parent; verticalCenterOffset: 1 }
-                        width: 17; height: 17
-                        source: "assets/filter.png"
-                        sourceSize: Qt.size(68, 68)
-                        mipmap: true
+                    // The click, and the pad's Y on this tab.
+                    function refresh() {
+                        if (!root.api || refreshButton.busy) return
+                        refreshButton.runStarted = false
+                        refreshButton.busy = true
+                        root.api.loadRecommendations()
                     }
-                    // Something is ticked, so the grid is not showing it all.
-                    Rectangle {
-                        anchors { right: parent.right; top: parent.top; rightMargin: 1; topMargin: 1 }
-                        width: 9; height: 9; radius: 4.5
-                        color: Theme.steamAccent
-                        border.color: Theme.bgWindow
-                        border.width: 1
-                        visible: libraryFilter.active
-                    }
+                    onClicked: refreshButton.refresh()
 
-                    MouseArea {
-                        id: filterPanelArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.filterPanelOpen = !root.filterPanelOpen
+                    PadGlyph {
+                        visible: root.padConnected
+                        anchors { left: parent.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                        button: "Y"
+                        size: 20
                     }
                 }
+
+                // LT and RT step through the tabs.
+                PadHint {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.padHintsShown && !root.gameOpen && !settingsWindow.visible
+                    leftPadding: root.activeTab === "Recommendations" ? 24 : 0
+                    buttons: ["LT", "RT"]
+                    joiner: "/"
+                    size: 22
+                }
+            }
+
+            // The search box takes what the title and the buttons leave it.
+            Item {
+                id: searchSlot
+                readonly property real room: barTools.x - 24 - barTitle.x - barTitle.width - 24
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(110, Math.min(240, searchSlot.room))
+                height: 44
+                x: barTools.x - 24 - width
+                visible: !root.pageOpen && (root.searchable || root.activeTab === "Browse")
 
                 // Search within the tab -- not on Recommendations, which is a ranked
                 // list rather than a collection to look things up in. Bound both
                 // ways through root.searchText so a tab switch clears the box.
+                // Browse puts a box of its own here, which asks IGDB.
                 SearchField {
                     id: librarySearch
-                    Layout.alignment: Qt.AlignVCenter
-                    // Gives up some width in a narrow window, before the buttons
-                    // after it are pushed off the end.
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 190
-                    Layout.preferredWidth: librarySearch.implicitWidth
-                    Layout.maximumWidth: librarySearch.implicitWidth
+                    anchors.fill: parent
+                    plain: true
+                    fontSize: 16
                     visible: root.searchable
                     padButton: "Y"
                     padShown: root.padConnected
                     placeholderText: root.activeTab === "Library"
-                                     ? "Search installed games"
+                                     ? "Search your games"
                                      : "Search " + root.activeTab.toLowerCase()
                     text: root.searchText
                     onTextChanged: {
@@ -1771,176 +1948,100 @@ Window {
                         root.searchText = librarySearch.text
                     }
                 }
+            }
+            Shortcut {
+                sequence: "Ctrl+F"
+                enabled: (root.searchable || root.activeTab === "Browse")
+                         && !root.pageOpen && !moodOverlay.visible
+                onActivated: root.activeTab === "Browse"
+                             ? (root.browseView && root.browseView.focusSearch())
+                             : librarySearch.focusField()
+            }
 
-                Shortcut {
-                    sequence: "Ctrl+F"
-                    enabled: (root.searchable || root.activeTab === "Browse")
-                             && !detailPopup.visible && !browseDetails.visible
-                             && !moodOverlay.visible && !root.profileOpen
-                    onActivated: root.activeTab === "Browse"
-                                 ? (root.browseView && root.browseView.focusSearch())
-                                 : librarySearch.focusField()
+            Row {
+                id: barTools
+                anchors { right: parent.right; rightMargin: root.sidePad }
+                height: parent.height
+                spacing: 24
+
+                SortMenu {
+                    id: sortMenu
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Library" && !root.pageOpen
+                    filter: libraryFilter
+                    mouseInControl: root.mouseInControl
                 }
 
-                // Played tab: FINISHED narrows the history to the games marked
-                // finished on their details page. A switch, like NOT INSTALLED.
-                Rectangle {
-                    id: finishedToggle
-                    readonly property bool on: root.playedFinishedOnly
-                    readonly property bool hovered:
-                        finishedArea.containsMouse && root.mouseInControl
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: root.activeTab === "Played"
-                    width: finishedRow.implicitWidth + 40
-                    height: 35; radius: 17
-                    color: finishedToggle.on
-                         ? (finishedToggle.hovered ? Qt.lighter(Theme.positive, 1.1) : Theme.positive)
-                         : (finishedToggle.hovered ? Theme.bgEmphasis : Theme.bgRaised)
-                    border.width: finishedToggle.on ? 0 : 1
-                    border.color: finishedToggle.hovered ? Theme.borderStrong : Theme.borderControl
-                    Behavior on color { ColorAnimation { duration: 150 } }
+                // Slides the filter panel (FilterPanel.qml) in and out. Blue,
+                // with a count, while the grid is not showing it all.
+                Item {
+                    id: filterPanelButton
+                    readonly property bool hovered: filterPanelArea.containsMouse && root.mouseInControl
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Library" && !root.pageOpen
+                    width: filterFace.implicitWidth
+                    height: 44
+                    Accessible.role: Accessible.Button
+                    Accessible.name: filterText.text
+                    Accessible.onPressAction: root.filterPanelOpen = !root.filterPanelOpen
 
+                    HoverFill { shown: filterPanelButton.hovered; reachX: 12; reachY: -3 }
                     Row {
-                        id: finishedRow
-                        anchors.centerIn: parent
+                        id: filterFace
+                        anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
-                        Text {
+                        LineIcon {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: String.fromCharCode(0xE73E)   // checkmark
-                            font.family: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                                         ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
-                            font.pixelSize: 11
-                            color: finishedToggle.on ? Theme.textInverse : Theme.textMuted
+                            name: "filter"
+                            size: 19
+                            color: filterText.color
                         }
                         Text {
+                            id: filterText
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "FINISHED"
-                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                            color: finishedToggle.on ? Theme.textInverse : Theme.textBody
+                            text: libraryFilter.active ? "Filter (" + libraryFilter.tickCount + ")" : "Filter"
+                            color: libraryFilter.active ? Theme.blueText : Theme.textPrimary
+                            font.pixelSize: 16; font.weight: Font.DemiBold
                         }
                     }
-
                     MouseArea {
-                        id: finishedArea
+                        id: filterPanelArea
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.playedFinishedOnly = !root.playedFinishedOnly
+                        onClicked: root.filterPanelOpen = !root.filterPanelOpen
                     }
                 }
 
-                // Sits after the search field rather than beside the tabs.
-                // Only one of these three is ever visible at once — NOT INSTALLED on
-                // Library, reset on Favorites, refresh on Recommendations — so
-                // they share the same slot on the right.
-                Row {
-                    spacing: 15
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: root.activeTab === "Library"
+                // Adds the store games you own but have not installed, after
+                // the installed ones. Not a filter, so it reads as a switch.
+                PillSwitch {
+                    id: notInstalledToggle
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Library" && !root.pageOpen
+                    text: "Not installed"
+                    on: libraryFilter.showsNotInstalled
+                    mouseInControl: root.mouseInControl
+                    onToggled: libraryFilter.setNotInstalledShown(!notInstalledToggle.on)
 
-                    // Adds the Steam games you own but have not installed,
-                    // after the installed ones. Not a filter, so it reads as a
-                    // switch.
-                    Rectangle {
-                        id: notInstalledToggle
-                        readonly property bool on: libraryFilter.showsNotInstalled
-                        readonly property bool hovered:
-                            notInstalledArea.containsMouse && root.mouseInControl
-
-                        width: notInstalledRow.implicitWidth + 40
-                        height: 35; radius: 17
-                        // On: a solid Steam-blue pill with dark Steam text and
-                        // no outline, as a card's INSTALL under the pointer.
-                        // Off: the quiet outlined chip.
-                        color: notInstalledToggle.on
-                             ? (notInstalledToggle.hovered ? Qt.lighter(Theme.steamAccent, 1.1) : Theme.steamAccent)
-                             : (notInstalledToggle.hovered ? Theme.bgEmphasis : Theme.bgRaised)
-                        border.width: notInstalledToggle.on ? 0 : 1
-                        border.color: notInstalledToggle.hovered ? Theme.borderStrong : Theme.borderControl
-                        Behavior on color { ColorAnimation { duration: 150 } }
-
-                        Row {
-                            id: notInstalledRow
-                            anchors.centerIn: parent
-                            spacing: 8
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "NOT INSTALLED"
-                                font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                                color: notInstalledToggle.on ? Theme.steamBg
-                                     : (notInstalledToggle.hovered ? Theme.textBody : Theme.textMuted)
-                            }
-                        }
-
-                        MouseArea {
-                            id: notInstalledArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: libraryFilter.setNotInstalledShown(!notInstalledToggle.on)
-                        }
-
-                        PadHint {
-                            visible: root.padHintsShown
-                            anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
-                            buttons: ["LB", "X"]
-                            size: 18
-                        }
+                    PadHint {
+                        visible: root.padHintsShown
+                        anchors { top: parent.bottom; topMargin: 14; horizontalCenter: parent.horizontalCenter }
+                        buttons: ["LB", "X"]
+                        size: 18
                     }
+                }
 
-                    // Asks Steam and Epic for the owned lists again now, so a
-                    // game just added there shows without a relaunch. Only with
-                    // NOT INSTALLED on and a store signed in (the bridge asks
-                    // only the stores signed in). Busy, its arrows give way to
-                    // a spinner.
-                    Rectangle {
-                        id: ownedRefreshButton
-                        readonly property bool busy: !!root.api && root.api.ownedRefreshing
-                        readonly property bool hovered:
-                            ownedRefreshArea.containsMouse && root.mouseInControl
-
-                        visible: !!root.api && notInstalledToggle.on
-                                 && (root.api.steamSignedIn || root.api.epicSignedIn)
-                        width: 35; height: 35; radius: 17
-                        color: (ownedRefreshButton.busy || ownedRefreshButton.hovered)
-                               ? Theme.bgEmphasis : Theme.bgRaised
-                        border.width: 1
-                        border.color: ownedRefreshButton.hovered ? Theme.borderStrong : Theme.borderControl
-                        Behavior on color { ColorAnimation { duration: 150 } }
-
-                        ToolTip.visible: ownedRefreshButton.hovered && !ownedRefreshButton.busy
-                        ToolTip.delay: 400
-                        ToolTip.text: "Refresh library"
-
-                        RefreshIcon {
-                            anchors.centerIn: parent
-                            size: 21
-                            color: ownedRefreshButton.hovered ? Theme.textBody : Theme.textMuted
-                            opacity: ownedRefreshButton.busy ? 0 : 1
-                            visible: opacity > 0
-                            Behavior on opacity { NumberAnimation { duration: 120 } }
-                        }
-
-                        Swirling {
-                            anchors.centerIn: parent
-                            width: 30; height: 30
-                            opacity: ownedRefreshButton.busy ? 1 : 0
-                            visible: opacity > 0
-                            running: visible
-                            color: Theme.textBody
-                            strokeWidth: 64
-                            Behavior on opacity { NumberAnimation { duration: 160 } }
-                        }
-
-                        MouseArea {
-                            id: ownedRefreshArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: ownedRefreshButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
-                            onClicked: if (!ownedRefreshButton.busy) root.api.refreshOwnedLibraries()
-                        }
-                    }
+                // Played tab: narrows the history to the games marked finished
+                // on their details page.
+                PillSwitch {
+                    id: finishedToggle
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.activeTab === "Played" && !root.pageOpen
+                    text: "Finished"
+                    on: root.playedFinishedOnly
+                    mouseInControl: root.mouseInControl
+                    onToggled: root.playedFinishedOnly = !root.playedFinishedOnly
                 }
 
                 // Reset likes — empties the taste profile the recommender ranks
@@ -1949,230 +2050,38 @@ Window {
                 // SettingsWindow uses. Hidden with nothing to clear.
                 Row {
                     id: resetLikesRow
-                    spacing: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 12
                     readonly property bool hasFavorites:
-                        root.api && root.api.favoriteGames && root.api.favoriteGames.length > 0
+                        !!root.api && !!root.api.favoriteGames && root.api.favoriteGames.length > 0
 
-                    visible: root.activeTab === "Favorites" && resetLikesRow.hasFavorites
+                    visible: root.activeTab === "Favorites" && resetLikesRow.hasFavorites && !root.pageOpen
                     // Covers both leaving the tab and clearing the last favourite,
                     // so the confirm step is never left armed for a later visit.
                     onVisibleChanged: if (!resetLikesRow.visible) root.resetLikesArmed = false
 
-                    Rectangle {
-                        id: resetLikesButton
-                        readonly property bool hovered: resetLikesArea.containsMouse && root.mouseInControl
-
-                        width: 150; height: 35; radius: 17
+                    PillButton {
                         visible: !root.resetLikesArmed
-                        color: resetLikesButton.hovered ? Theme.accent : Theme.bgRaised
-                        border.color: resetLikesButton.hovered ? Theme.focusRing : Theme.borderControl
-
-                        Behavior on color { ColorAnimation { duration: 150 } }
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "RESET LIKES"
-                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                            color: resetLikesButton.hovered ? Theme.textInverse : Theme.textMuted
-                        }
-
-                        MouseArea {
-                            id: resetLikesArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.resetLikesArmed = true
-                        }
+                        text: "Reset likes"
+                        mouseInControl: root.mouseInControl
+                        onClicked: root.resetLikesArmed = true
                     }
-
-                    Rectangle {
-                        id: confirmResetButton
-                        width: 170; height: 35; radius: 17
+                    PillButton {
                         visible: root.resetLikesArmed
-                        color: confirmResetArea.containsMouse ? Theme.danger : Theme.dangerRest
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "CLEAR ALL LIKES"
-                            color: Theme.textPrimary; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                        }
-
-                        MouseArea {
-                            id: confirmResetArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                root.resetLikesArmed = false
-                                if (root.api)
-                                    root.api.resetPreferences()
-                            }
-                        }
+                        text: "Cancel"
+                        mouseInControl: root.mouseInControl
+                        onClicked: root.resetLikesArmed = false
                     }
-
-                    Rectangle {
-                        id: cancelResetButton
-                        width: 100; height: 35; radius: 17
+                    PillButton {
                         visible: root.resetLikesArmed
-                        color: cancelResetArea.containsMouse ? Theme.bgEmphasis : "transparent"
-                        border.color: Theme.borderControl; border.width: 1
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "CANCEL"
-                            color: Theme.textSecondary; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
+                        kind: "danger"
+                        text: "Clear all likes"
+                        mouseInControl: root.mouseInControl
+                        onClicked: {
+                            root.resetLikesArmed = false
+                            if (root.api)
+                                root.api.resetPreferences()
                         }
-
-                        MouseArea {
-                            id: cancelResetArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.resetLikesArmed = false
-                        }
-                    }
-                }
-
-                // Settings — full directory management lives here.
-                Rectangle {
-                    id: settingsButton
-                    readonly property bool hovered: settingsArea.containsMouse && root.mouseInControl
-
-                    implicitWidth: 35; implicitHeight: 35; radius: 17
-                    // Not the accent fill on hover: the accent is white, and so is the icon.
-                    color: settingsButton.hovered ? Theme.bgEmphasis : Theme.bgRaised
-                    border.color: settingsButton.hovered ? Theme.focusRing : Theme.borderControl
-
-                    onHoveredChanged: if (hovered && !settingsIcon.running) settingsIcon.restart()
-
-                    // 180 frames at 60 fps, 56 px cells on a 15x12 sheet (2x for HiDPI).
-                    // One full roll per hover; it finishes even if the pointer leaves.
-                    AnimatedSprite {
-                        id: settingsIcon
-                        anchors.centerIn: parent
-                        width: 28; height: 28
-                        source: "assets/settings_roll.png"
-                        frameWidth: 56; frameHeight: 56
-                        frameCount: 180
-                        frameRate: 60
-                        loops: 1
-                        running: false
-                        interpolate: false
-                        smooth: true
-                    }
-
-                    MouseArea {
-                        id: settingsArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: settingsWindow.open()
-                    }
-
-                    PadGlyph {
-                        visible: root.padHintsShown
-                        anchors { top: parent.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
-                        button: "Start"
-                        size: 20
-                    }
-                }
-
-                Rectangle {
-                    id: refreshButton
-                    readonly property bool hovered: refreshRecommendationArea.containsMouse && root.mouseInControl
-
-                    // From the click until the run it asked for has finished.
-                    // Set on click rather than read off isRecommendationLoading:
-                    // loadRecommendations() debounces for 1.2 s before the run
-                    // starts, and a click during a run already going is queued
-                    // behind it. So the spinner stays until a run that *started*
-                    // after the click ends -- not the one that was in flight.
-                    property bool busy: false
-                    property bool runStarted: false
-
-                    // Busy, the capsule draws in to a circle round the spinner.
-                    // It is a direct child of the nav bar's RowLayout, which
-                    // re-lays out on every step of the width animation; the
-                    // spacer before these buttons pins them to the right edge,
-                    // so the settings button glides right with the shrinking
-                    // edge and back out again, with no animation of its own.
-                    readonly property real fullWidth: 120
-                    readonly property real circleWidth: 35
-                    implicitWidth: refreshButton.busy ? refreshButton.circleWidth : refreshButton.fullWidth
-                    implicitHeight: 35; radius: height / 2
-                    visible: root.activeTab === "Recommendations"
-                    color: (refreshButton.busy || refreshButton.hovered) ? Theme.accent : Theme.bgRaised
-                    border.color: (refreshButton.busy || refreshButton.hovered) ? Theme.focusRing : Theme.borderControl
-
-                    Behavior on implicitWidth { NumberAnimation { duration: 380; easing.type: Easing.InOutCubic } }
-                    Behavior on color { ColorAnimation { duration: 150 } }
-                    Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                    Connections {
-                        target: root.api
-                        enabled: refreshButton.busy
-                        function onRecommendationLoadingChanged() {
-                            if (root.api.isRecommendationLoading)
-                                refreshButton.runStarted = true
-                            else if (refreshButton.runStarted)
-                                refreshButton.busy = false
-                        }
-                    }
-
-                    // The label leaves at once, before the edges reach it, and
-                    // only returns once the capsule has grown back round it.
-                    // With a pad connected, Y (which presses it) leads the label,
-                    // as it marks the search box on the other tabs.
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 8
-                        opacity: !refreshButton.busy && refreshButton.width > refreshButton.fullWidth - 8 ? 1 : 0
-                        visible: opacity > 0
-                        Behavior on opacity { NumberAnimation { duration: 120 } }
-
-                        PadGlyph {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: root.padConnected
-                            button: "Y"
-                            size: 20
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "REFRESH"
-                            font.pixelSize: 12; font.bold: true; font.letterSpacing: 1
-                            color: refreshButton.hovered ? Theme.textInverse : Theme.textMuted
-                        }
-                    }
-
-                    // Fades in as the circle closes and out before it opens.
-                    // The SVG's circle spans half its box, so 30 px gives a
-                    // 15 px ring; the stroke is a touch bolder than the
-                    // original's 50 to read at that size.
-                    Swirling {
-                        anchors.centerIn: parent
-                        width: 30; height: 30
-                        opacity: refreshButton.busy && refreshButton.width < refreshButton.circleWidth + 12 ? 1 : 0
-                        visible: opacity > 0
-                        running: visible
-                        color: Theme.textInverse
-                        strokeWidth: 64
-                        Behavior on opacity { NumberAnimation { duration: 160 } }
-                    }
-
-                    MouseArea {
-                        id: refreshRecommendationArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: refreshButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
-                        onClicked: refreshButton.refresh()
-                    }
-
-                    // The click, and the pad's Y on this tab.
-                    function refresh() {
-                        if (!root.api || refreshButton.busy) return
-                        refreshButton.runStarted = false
-                        refreshButton.busy = true
-                        root.api.loadRecommendations()
                     }
                 }
 
@@ -2180,15 +2089,28 @@ Window {
                 Rectangle {
                     id: profileButton
                     readonly property bool hovered: profileArea.containsMouse && root.mouseInControl
+                    anchors.verticalCenter: parent.verticalCenter
 
-                    implicitWidth: 35; implicitHeight: 35; radius: 17.5
+                    width: 44; height: 44; radius: 22
                     color: Theme.bgActive
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Your profile"
+                    Accessible.onPressAction: root.openProfile()
 
+                    // The picture is round; what lights up behind it is not.
+                    Rectangle {
+                        z: -1
+                        anchors { fill: parent; margins: -5 }
+                        radius: Theme.hoverRadius
+                        color: profileArea.pressed ? Theme.barPressed : Theme.barHover
+                        opacity: profileButton.hovered ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
+                    }
                     Item {
                         anchors.fill: parent
                         layer.enabled: true
                         layer.smooth: true
-                        layer.effect: RoundedCorners { radius: 17.5 }
+                        layer.effect: RoundedCorners { radius: 22 }
                         ProfileSilhouette {
                             anchors { fill: parent; topMargin: 3 }
                             visible: !buttonPicture.shown
@@ -2203,10 +2125,11 @@ Window {
                     }
                     Rectangle {
                         anchors.fill: parent
-                        radius: 17.5
+                        radius: 22
                         color: "transparent"
-                        border.width: 1
-                        border.color: profileButton.hovered ? Theme.focusRing : Theme.borderControl
+                        border.width: root.profileOpen && !root.gameOpen ? 2 : 1
+                        border.color: root.profileOpen && !root.gameOpen
+                                      ? Theme.focusRing : Theme.borderControl
                     }
 
                     MouseArea {
@@ -2217,65 +2140,73 @@ Window {
                         onClicked: root.openProfile()
                     }
                 }
+            }
+        }
+
+        // ── Scan progress ───────────────────────────────────────────────────
+        // A quiet note in the page's corner that work is going on, never in
+        // the way of it: titles are published before anything is fetched, so
+        // the library is there to use all the while.
+        Rectangle {
+            id: scanStrip
+            z: 9
+            x: root.contentX + root.sidePad
+            anchors { bottom: parent.bottom; bottomMargin: 18 }
+            width: scanRow.implicitWidth + 32
+            height: 40
+            radius: 20
+            color: Theme.bgPop
+            border.width: 1
+            border.color: Theme.popBorder
+            visible: !!root.api && root.api.scanActive
+
+            readonly property int done:  root.api ? root.api.scanDone  : 0
+            readonly property int total: root.api ? root.api.scanTotal : 0
+
+            Row {
+                id: scanRow
+                anchors.centerIn: parent
+                spacing: 12
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.api ? root.api.scanPhase : ""
+                    color: Theme.textBody
+                    font.pixelSize: 14; font.weight: Font.DemiBold
                 }
-
-                // ─────────────────────────────────────────────────────────────
-                // Scan progress
-                //
-                // This replaced a full-screen 90%-opaque modal overlay. On a
-                // machine with cold caches that overlay sat there for as long as
-                // it took to resolve every title and download every cover, with an
-                // indeterminate spinner and no way to touch anything — the app
-                // looked hung. The scan now publishes titles before it starts
-                // fetching, so the only thing still needed is a quiet indication
-                // that work is ongoing.
-                //
-                // Deliberately small and out of the content: it reports, it does
-                // not interrupt. It disappears the instant scanActive goes false.
-                //
-                // Hung in the gap under the bar rather than placed in the row:
-                // as a row item its ~380 px pushed the filter and settings
-                // buttons off the right edge of the window for as long as it
-                // showed.
-                // ─────────────────────────────────────────────────────────────
-                Row {
-                    id: scanStrip
-                    anchors { top: parent.bottom; topMargin: 8; right: parent.right }
-                    spacing: 10
-                    visible: root.api ? root.api.scanActive : false
-
-                    readonly property int done:  root.api ? root.api.scanDone  : 0
-                    readonly property int total: root.api ? root.api.scanTotal : 0
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.api ? root.api.scanPhase : ""
-                        color: Theme.textMuted
-                        font.pixelSize: 11
-                        font.bold: true
-                        font.letterSpacing: 1
-                    }
-
-                    // The count beside it carries the progress; the bar only says
-                    // "still working".
-                    LoadingBar {
-                        anchors.verticalCenter: parent.verticalCenter
-                        running: scanStrip.visible
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: scanStrip.total > 0
-                        text: scanStrip.done + " / " + scanStrip.total
-                        color: Theme.textFaint
-                        font.pixelSize: 11
-                    }
+                // The count beside it carries the progress; the bar only says
+                // "still working".
+                LoadingBar {
+                    anchors.verticalCenter: parent.verticalCenter
+                    running: scanStrip.visible
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: scanStrip.total > 0
+                    text: scanStrip.done + " / " + scanStrip.total
+                    color: Theme.textSecondary
+                    font.pixelSize: 14
                 }
             }
+        }
+
+        // ── The page ────────────────────────────────────────────────────────
+        Item {
+            id: pageContent
+            x: root.contentX
+            y: root.barHeight
+            width: root.contentWidth
+            height: root.contentHeight
+            // Covered, so it takes no pointer: what is over it is not modal.
+            enabled: !root.pageOpen
 
             StackLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                id: tabStack
+                // The first card's edge lies on the page's margin, and the last
+                // cell's empty side runs over the other one.
+                x: root.sidePad - root.cardInset
+                width: Math.max(root.cardColumns * root.cardCellWidth, 1)
+                height: parent.height
                 // Library, Favorites and Played share page 0 — same cards,
                 // different model.
                 currentIndex: root.activeTab === "Recommendations" ? 1
@@ -2286,25 +2217,15 @@ Window {
                 GridView {
                     id: gameGrid
                     clip: true
-                    // Elastic gutters. A GridView fits floor(width/cellWidth)
-                    // columns and abandons the remainder at the right edge -- a
-                    // whole card's width of dead space at some sizes. Taking the
-                    // count from a minimum and dividing the width back out spends
-                    // the remainder on the gutters instead, and the card itself
-                    // never changes size.
-                    //
-                    // The minimum only decides how many columns fit. It is 280
-                    // scaled with the card (root.cardMinCellWidth), so the gutters
-                    // keep their proportion at every card size.
-                    readonly property int minCellWidth: root.cardMinCellWidth
-                    readonly property int columns:
-                        Math.max(1, Math.floor(gameGrid.width / gameGrid.minCellWidth))
-
-                    cellWidth: gameGrid.width > 0
-                               ? Math.floor(gameGrid.width / gameGrid.columns)
-                               : gameGrid.minCellWidth
+                    // Elastic gutters: root works out how many columns fit and
+                    // shares what is left over between the cards, which never
+                    // change size themselves.
+                    readonly property int columns: root.cardColumns
+                    cellWidth: root.cardCellWidth
                     cellHeight: root.cardCoverHeight + (root.coverOnlyCards ? 34 : 80)
-                    // pageContent's bottom margin, moved inside the scroll range.
+                    // Inside the scroll range, so cards scroll out under the bar
+                    // and off the window's foot.
+                    topMargin: root.pageTopMargin - root.cardInset
                     bottomMargin: 40
 
                     // Two rows built ahead of the viewport each way, and cards that
@@ -2317,7 +2238,13 @@ Window {
                     cacheBuffer: gameGrid.cellHeight * 2
                     reuseItems: true
 
-                    ScrollBar.vertical: VortexScrollBar { }
+                    // At the page's edge rather than the grid's own.
+                    ScrollBar.vertical: VortexScrollBar {
+                        parent: pageContent
+                        x: pageContent.width - width
+                        height: pageContent.height
+                        visible: gameGrid.visible && size < 1.0
+                    }
                     WheelScroller { view: gameGrid }
 
                     // The card whose clickable part is under a point of the
@@ -2340,7 +2267,9 @@ Window {
                         onPressed: (mouse) => {
                             const card = (mouse.modifiers & Qt.AltModifier)
                                          ? gameGrid.cardAt(mouse.x, mouse.y) : null
+                            // The art button itself is pressed with Alt held.
                             mouse.accepted = !!card && card.artEditable
+                                             && !card.onArtButton(gameGrid.mapToItem(card, mouse.x, mouse.y))
                             if (mouse.accepted)
                                 pressedDir = card.modelData.installDir
                         }
@@ -2367,15 +2296,15 @@ Window {
                             libraryNotes.showing
                                 ? (root.api.steamOwnedStatus || "") : ""
                         width: gameGrid.width
-                        height: status !== "" ? 64 : 0
+                        height: status !== "" ? 74 : 0
                         visible: status !== ""
 
                         Rectangle {
                             anchors.centerIn: parent
-                            width: Math.min(parent.width - 32, steamNoteRow.implicitWidth + 40)
-                            height: 46; radius: 10
-                            color: Theme.steamBg
-                            border.color: Theme.steamBgPressed
+                            width: Math.min(parent.width - 32, steamNoteRow.implicitWidth + 32)
+                            height: 54; radius: 27
+                            color: Theme.bgSurface
+                            border.color: Theme.popBorder
 
                             Row {
                                 id: steamNoteRow
@@ -2386,33 +2315,15 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: steamNote.status
                                     color: Theme.textBody
-                                    font.pixelSize: 13
+                                    font.pixelSize: 16
                                 }
 
-                                Rectangle {
-                                    id: steamSignInButton
+                                PillButton {
                                     visible: !!root.api && !root.api.steamSignedIn
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: steamSignInLabel.implicitWidth + 28
-                                    height: 30; radius: 15
-                                    color: steamSignInArea.containsMouse ? Theme.steamAccent : Theme.steamBgPressed
-                                    border.color: Theme.steamAccent
-                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                    Text {
-                                        id: steamSignInLabel
-                                        anchors.centerIn: parent
-                                        text: "SIGN IN TO STEAM"
-                                        color: steamSignInArea.containsMouse ? Theme.steamBg : Theme.steamAccent
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                    }
-                                    MouseArea {
-                                        id: steamSignInArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: steamLogin.signIn()
-                                    }
+                                    size: 38
+                                    text: "Sign in to Steam"
+                                    onClicked: steamLogin.signIn()
                                 }
                             }
                         }
@@ -2427,15 +2338,15 @@ Window {
                             libraryNotes.showing
                                 ? (root.api.epicOwnedStatus || "") : ""
                         width: gameGrid.width
-                        height: status !== "" ? 64 : 0
+                        height: status !== "" ? 74 : 0
                         visible: status !== ""
 
                         Rectangle {
                             anchors.centerIn: parent
-                            width: Math.min(parent.width - 32, epicNoteRow.implicitWidth + 40)
-                            height: 46; radius: 10
-                            color: Theme.epicBg
-                            border.color: Theme.epicBgPressed
+                            width: Math.min(parent.width - 32, epicNoteRow.implicitWidth + 32)
+                            height: 54; radius: 27
+                            color: Theme.bgSurface
+                            border.color: Theme.popBorder
 
                             Row {
                                 id: epicNoteRow
@@ -2452,32 +2363,15 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: epicNote.status
                                     color: Theme.textBody
-                                    font.pixelSize: 13
+                                    font.pixelSize: 16
                                 }
 
-                                Rectangle {
+                                PillButton {
                                     visible: !!root.api && !root.api.epicSignedIn && root.api.legendaryAvailable
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: epicSignInLabel.implicitWidth + 28
-                                    height: 30; radius: 15
-                                    color: epicSignInArea.containsMouse ? Theme.epicAccent : Theme.epicBgPressed
-                                    border.color: Theme.epicAccent
-                                    Behavior on color { ColorAnimation { duration: 120 } }
-
-                                    Text {
-                                        id: epicSignInLabel
-                                        anchors.centerIn: parent
-                                        text: "SIGN IN TO EPIC"
-                                        color: epicSignInArea.containsMouse ? Theme.epicBg : Theme.epicAccent
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                    }
-                                    MouseArea {
-                                        id: epicSignInArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: epicLogin.signIn()
-                                    }
+                                    size: 38
+                                    text: "Sign in to Epic"
+                                    onClicked: epicLogin.signIn()
                                 }
                             }
                         }
@@ -2493,15 +2387,15 @@ Window {
                              && root.api.epicSignedIn)
                                 ? (root.api.epicImportable || []).length : 0
                         width: gameGrid.width
-                        height: count > 0 ? 64 : 0
+                        height: count > 0 ? 74 : 0
                         visible: count > 0
 
                         Rectangle {
                             anchors.centerIn: parent
-                            width: Math.min(parent.width - 32, epicImportRow.implicitWidth + 40)
-                            height: 46; radius: 10
-                            color: Theme.epicBg
-                            border.color: Theme.epicBgPressed
+                            width: Math.min(parent.width - 32, epicImportRow.implicitWidth + 32)
+                            height: 54; radius: 27
+                            color: Theme.bgSurface
+                            border.color: Theme.popBorder
 
                             Row {
                                 id: epicImportRow
@@ -2514,30 +2408,15 @@ Window {
                                           ? "1 game from the Epic Games Launcher can be managed by Vortex"
                                           : epicImportNote.count + " games from the Epic Games Launcher can be managed by Vortex"
                                     color: Theme.textBody
-                                    font.pixelSize: 13
+                                    font.pixelSize: 16
                                 }
-                                Rectangle {
+                                PillButton {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: epicImportLabel.implicitWidth + 28
-                                    height: 30; radius: 15
-                                    color: epicImportArea.containsMouse ? Theme.epicAccent : Theme.epicBgPressed
-                                    border.color: Theme.epicAccent
-                                    Text {
-                                        id: epicImportLabel
-                                        anchors.centerIn: parent
-                                        text: "LET VORTEX MANAGE THEM"
-                                        color: epicImportArea.containsMouse ? Theme.epicBg : Theme.epicAccent
-                                        font.pixelSize: 11; font.bold: true; font.letterSpacing: 1
-                                    }
-                                    MouseArea {
-                                        id: epicImportArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            root.api.logEpic("EpicImport", "LET VORTEX MANAGE THEM pressed")
-                                            root.api.importEpicLauncherGames()
-                                        }
+                                    size: 38
+                                    text: "Let Vortex manage them"
+                                    onClicked: {
+                                        root.api.logEpic("EpicImport", "Let Vortex manage them pressed")
+                                        root.api.importEpicLauncherGames()
                                     }
                                 }
                             }
@@ -2545,63 +2424,36 @@ Window {
                     }
                     }
 
-                    // In the middle of what the filter panel leaves uncovered.
-                    readonly property real freeOffset:
-                        filterPanelLoader.item && root.filterPanelOpen
-                        ? (Math.max(300, filterPanelLoader.x - 40) - gameGrid.width) / 2 : 0
-
-                    Text {
-                        anchors.centerIn: parent
-                        anchors.horizontalCenterOffset: gameGrid.freeOffset
-                        visible: gameGrid.count === 0 && root.activeTab === "Library"
-                                 && root.searchText.trim() === "" && libraryFilter.active
-                                 && !!root.api && root.api.gameList.length > 0
-                        text: "NO GAMES MATCH\nTHESE FILTERS"
-                        horizontalAlignment: Text.AlignHCenter
-                        color: Theme.textGhost
-                        font.pixelSize: 16
-                        font.bold: true
-                        font.letterSpacing: 2
+                    EmptyNote {
+                        // In the middle of what the filter panel leaves uncovered.
+                        anchors.horizontalCenterOffset: root.filterPanelOpen
+                            ? (Math.max(300, filterPanelLoader.x - root.contentX - root.sidePad)
+                               - gameGrid.width) / 2 : 0
+                        shown: gameGrid.count === 0 && root.activeTab === "Library"
+                               && root.searchText.trim() === "" && libraryFilter.active
+                               && !!root.api && root.api.gameList.length > 0
+                        title: "No games match these filters"
+                        text: "Untick a few, or start over."
+                        action: "Reset filters"
+                        onActed: libraryFilter.resetFilters()
                     }
-
-                    Text {
-                        anchors.centerIn: parent
-                        anchors.horizontalCenterOffset: gameGrid.freeOffset
-                        visible: gameGrid.count === 0 && root.searchText.trim() !== ""
-                        text: "NO MATCHES FOR \u201C" + root.searchText.trim() + "\u201D"
-                        width: gameGrid.width + 2 * gameGrid.freeOffset - 80
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideMiddle
-                        color: Theme.textGhost
-                        font.pixelSize: 16
-                        font.bold: true
-                        font.letterSpacing: 2
+                    EmptyNote {
+                        shown: gameGrid.count === 0 && root.searchText.trim() !== ""
+                        title: "No matches for \u201C" + root.searchText.trim() + "\u201D"
                     }
-
-                    Text {
-                        anchors.centerIn: parent
-                        visible: gameGrid.count === 0 && root.activeTab === "Favorites"
-                                 && root.searchText.trim() === ""
-                        text: "NO FAVORITES YET\nOpen a game and tap the heart"
-                        horizontalAlignment: Text.AlignHCenter
-                        color: Theme.textGhost
-                        font.pixelSize: 16
-                        font.bold: true
-                        font.letterSpacing: 2
+                    EmptyNote {
+                        shown: gameGrid.count === 0 && root.activeTab === "Favorites"
+                               && root.searchText.trim() === ""
+                        title: "No favorites yet"
+                        text: "Open a game and press Favorite."
                     }
-
-                    Text {
-                        anchors.centerIn: parent
-                        visible: gameGrid.count === 0 && root.activeTab === "Played"
-                                 && root.searchText.trim() === ""
+                    EmptyNote {
+                        shown: gameGrid.count === 0 && root.activeTab === "Played"
+                               && root.searchText.trim() === ""
+                        title: root.playedFinishedOnly ? "Nothing finished yet" : "Nothing played yet"
                         text: root.playedFinishedOnly
-                              ? "NOTHING FINISHED YET\nMark a game finished on its details page"
-                              : "NOTHING PLAYED YET\nLaunch a game and it lands here for good"
-                        horizontalAlignment: Text.AlignHCenter
-                        color: Theme.textGhost
-                        font.pixelSize: 16
-                        font.bold: true
-                        font.letterSpacing: 2
+                              ? "Mark a game finished on its details page."
+                              : "Launch a game and it stays here for good."
                     }
 
                     // Where to put the grid back after the details page changes
@@ -2617,7 +2469,7 @@ Window {
                     // change lands -- by then the old position is already gone --
                     // and re-asserted rather than applied once, because
                     // contentHeight is not final when countChanged fires. Safe to
-                    // re-assert: the page is modal, so nothing can scroll the grid
+                    // re-assert: the page covers the grid, so nothing can scroll it
                     // while a value is pending. -1 means nothing is.
                     property real restoreY: -1
 
@@ -2690,7 +2542,7 @@ Window {
                              || playArea.containsMouse || installArea.containsMouse
                              || cancelArea.containsMouse || pauseArea.containsMouse
                              || heartArea.containsMouse
-                             || (coverSwap.item !== null && coverSwap.item.containsMouse))
+                             || coverSwap.containsMouse)
                             && root.mouseInControl
 
                         // Edit mode, for an installed game's card only.
@@ -2698,7 +2550,17 @@ Window {
                             gameDelegate.launchable && !!gameDelegate.modelData.installDir
                         readonly property bool artEditing:
                             gameDelegate.artEditable && !gameDelegate.pooled
-                            && root.editedDir === gameDelegate.modelData.installDir
+                            && (root.editedDir === gameDelegate.modelData.installDir
+                                || root.altDir === gameDelegate.modelData.installDir)
+                        readonly property bool altOver:
+                            gameDelegate.mouseOver && !!root.pad && root.pad.altHeld === true
+                        onAltOverChanged: {
+                            if (gameDelegate.altOver)
+                                root.altDir = gameDelegate.artEditable ? gameDelegate.modelData.installDir : ""
+                        }
+                        function onArtButton(p) {
+                            return coverSwap.active && coverSwap.contains(coverSwap.mapFromItem(gameDelegate, p))
+                        }
                         function takesClick(p) { return cardArea.contains(cardArea.mapFromItem(gameDelegate, p)) }
                         readonly property bool highlighted:
                             gameDelegate.mouseOver
@@ -3034,7 +2896,7 @@ Window {
                         // the cards above it.
                         transform: Translate { id: gameEnterShift }
                         function popIn() {
-                            const firstShown = Math.floor(gameGrid.contentY / gameGrid.cellHeight)
+                            const firstShown = Math.max(0, Math.floor(gameGrid.contentY / gameGrid.cellHeight))
                                                * gameGrid.columns
                             gameEnterPause.duration =
                                 Math.max(0, Math.min(gameDelegate.index - firstShown, 12)) * 40
@@ -3793,7 +3655,7 @@ Window {
                                                 layer.enabled: true
                                                 Rectangle {
                                                     anchors.fill: parent
-                                                    radius: width / 2
+                                                    radius: Theme.hoverRadius
                                                 }
                                             }
                                         }
@@ -3803,7 +3665,7 @@ Window {
                                     // cell, which the pink heart reads against.
                                     Rectangle {
                                         anchors.fill: parent
-                                        radius: width / 2
+                                        radius: Theme.hoverRadius
                                         color: heartButton.hovered ? Qt.alpha(Theme.bgPressed, 0.7) : "transparent"
                                         Behavior on color { ColorAnimation { duration: 120 } }
                                     }
@@ -3833,23 +3695,19 @@ Window {
                                 }
 
                                 // ── Change image (edit mode only) ─────────
-                                Loader {
+                                ArtSwapSpot {
                                     id: coverSwap
                                     anchors { right: parent.right; top: parent.top
                                               rightMargin: 8; topMargin: 8 }
                                     width: 36; height: 36
-                                    active: gameDelegate.artEditing
-                                    sourceComponent: ArtSwapButton {
-                                        api: root.api
-                                        installDir: gameDelegate.modelData.installDir || ""
-                                        slot: "grid"
-                                        radius: 8
-                                        backdrop: gameCover
-                                        // gameCover fills the capsule.
-                                        backdropAt: Qt.point(coverSwap.x, coverSwap.y)
-                                        mouseInControl: root.mouseInControl
-                                        noteWidth: capsuleContainer.width - 16
-                                    }
+                                    api: root.api
+                                    installDir: gameDelegate.modelData.installDir || ""
+                                    editing: gameDelegate.artEditing
+                                    label: "Change cover"
+                                    radius: 8
+                                    backdrop: gameCover       // fills the capsule
+                                    mouseInControl: root.mouseInControl
+                                    noteWidth: capsuleContainer.width - 16
                                 }
 
                                 // Held while the card's menu is open: the button
@@ -4494,21 +4352,20 @@ Window {
                         id: recommendationPage
                         property alias flick: recommendationFlick
 
+                        // The whole width of the page, not the cards' part of it, so
+                        // the rows run off its edges.
                         ColumnLayout {
-                            anchors.fill: parent
-                            spacing: 18
+                            x: -tabStack.x
+                            width: root.contentWidth
+                            height: parent.height
+                            spacing: 8
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 12
-
-                                Text {
-                                    text: "RECOMMENDATIONS"
-                                    color: Theme.textPrimary
-                                    font.pixelSize: 22
-                                    font.bold: true
-                                    font.letterSpacing: 2
-                                }
+                                Layout.topMargin: 22
+                                Layout.leftMargin: root.sidePad
+                                Layout.rightMargin: root.sidePad
+                                spacing: 16
 
                                 // The one line in this tab that is always on screen.
                                 //
@@ -4547,10 +4404,21 @@ Window {
 
                                     // Amber for a real blocker, so it reads as
                                     // something to act on rather than as status noise.
-                                    color: (blocker !== "" && !downloadingCatalog) ? Theme.caution : Theme.textMuted
-                                    font.pixelSize: 13
+                                    color: (blocker !== "" && !downloadingCatalog) ? Theme.caution : Theme.textBody
+                                    font.pixelSize: 16
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
+                                }
+
+                                // The mood the picks are ranked for, as chosen on
+                                // the start screen and in Settings.
+                                SegmentedPicker {
+                                    options: root.moodOptions
+                                    value: root.api ? root.api.currentMood : 3
+                                    mouseInControl: root.mouseInControl
+                                    onPicked: (mood) => { if (root.api) root.api.setMood(mood) }
                                 }
                             }
 
@@ -4564,7 +4432,6 @@ Window {
                                 Layout.fillHeight: true
                                 clip: true
                                 contentHeight: recommendationSections.height
-                                // pageContent's bottom margin, as on the library grid.
                                 bottomMargin: 40
                                 ScrollBar.vertical: VortexScrollBar { }
                                 WheelScroller { view: recommendationFlick }
@@ -4572,16 +4439,16 @@ Window {
                                 Column {
                                     id: recommendationSections
                                     width: parent.width
-                                    spacing: 8
+                                    spacing: 4
 
                                     Repeater {
                                         model: [
-                                            { key: "library",  title: "FROM YOUR LIBRARY" },
-                                            { key: "discover", title: "DISCOVER" },
+                                            { key: "library",  title: "From your library" },
+                                            { key: "discover", title: "Discover" },
                                             // The Settings platform picker's row. Absent
                                             // (no picks, so hidden) until a platform is
                                             // ticked and its games are downloaded.
-                                            { key: "console",  title: "OTHER THAN PC" }
+                                            { key: "console",  title: "On your other platforms" }
                                         ]
 
                                         delegate: Column {
@@ -4612,18 +4479,27 @@ Window {
                                                          && root.api
                                                          && !root.api.isRecommendationLoading)
 
-                                            Text {
-                                                text: sectionColumn.modelData.title
-                                                color: Theme.textSecondary
-                                                font.pixelSize: 14
-                                                font.bold: true
-                                                font.letterSpacing: 2
+                                            // Folded to its title by the chevron.
+                                            property bool expanded: true
+
+                                            RailHeader {
+                                                x: root.sidePad
+                                                width: parent.width - 2 * root.sidePad
+                                                title: sectionColumn.modelData.title
+                                                expanded: sectionColumn.expanded
+                                                mouseInControl: root.mouseInControl
+                                                arrows: sectionColumn.expanded && sectionGrid.contentWidth > sectionGrid.width
+                                                canBack: sectionGrid.contentX > sectionGrid.startX + 1
+                                                canForward: sectionGrid.contentX < sectionGrid.endX - 1
+                                                onFoldRequested: sectionColumn.expanded = !sectionColumn.expanded
+                                                onScrollRequested: (step) => sectionGrid.scrollPage(step)
                                             }
 
                                             // ── Discover empty / downloading state ──
                                             Item {
                                                 id: discoverEmptyState
-                                                width: parent.width
+                                                x: root.sidePad
+                                                width: parent.width - 2 * root.sidePad
                                                 height: visible ? 92 : 0
                                                 visible: sectionColumn.isDiscover
                                                          && sectionColumn.picks.length === 0
@@ -4651,7 +4527,7 @@ Window {
                                                             Text {
                                                                 text: root.api ? root.api.catalogPhase : ""
                                                                 color: Theme.textSecondary
-                                                                font.pixelSize: 13
+                                                                font.pixelSize: 16
                                                             }
                                                             Text {
                                                                 // A running count, not a
@@ -4664,8 +4540,8 @@ Window {
                                                                       ? (root.api.catalogFetched
                                                                          + " games downloaded so far")
                                                                       : "This runs once and takes a few minutes."
-                                                                color: Theme.textFaint
-                                                                font.pixelSize: 11
+                                                                color: Theme.textSecondary
+                                                                font.pixelSize: 16
                                                             }
                                                         }
                                                     }
@@ -4675,8 +4551,8 @@ Window {
                                                                  && !sectionColumn.igdbUsable
                                                         width: 620
                                                         wrapMode: Text.WordWrap
-                                                        color: Theme.textFaint
-                                                        font.pixelSize: 12
+                                                        color: Theme.textSecondary
+                                                        font.pixelSize: 16
                                                         // Says which of the two it is
                                                         // rather than guessing: keys
                                                         // absent and keys refused need
@@ -4684,8 +4560,8 @@ Window {
                                                         text: root.api && root.api.authBlocker !== ""
                                                               ? root.api.authBlocker
                                                               : ("Discover suggests games you don't own yet. "
-                                                                 + "It needs free IGDB credentials — add them in "
-                                                                 + "Settings and the catalogue downloads itself.")
+                                                                 + "It needs free IGDB credentials. Add them in "
+                                                                 + "Settings and the catalog downloads itself.")
                                                     }
 
                                                     Text {
@@ -4693,10 +4569,10 @@ Window {
                                                                  && sectionColumn.igdbUsable
                                                         width: 620
                                                         wrapMode: Text.WordWrap
-                                                        color: Theme.textFaint
-                                                        font.pixelSize: 12
+                                                        color: Theme.textSecondary
+                                                        font.pixelSize: 16
                                                         text: "Nothing to suggest yet. Play a few games so Vortex "
-                                                            + "learns what you like, or refresh the catalogue "
+                                                            + "learns what you like, or refresh the catalog "
                                                             + "from Settings."
                                                     }
                                                 }
@@ -4705,32 +4581,86 @@ Window {
                                             GridView {
                                                 id: sectionGrid
                                                 objectName: sectionColumn.modelData.key
+                                                // One row that scrolls sideways: cells filled
+                                                // downwards, with room for one.
                                                 width: parent.width
-                                                // Sized to content: the outer Flickable
-                                                // scrolls, so an inner scroll area would
-                                                // fight it.
-                                                height: Math.ceil(sectionColumn.picks.length
-                                                                  / sectionGrid.columns) * sectionGrid.cellHeight
-                                                interactive: false
-                                                // Same art size and column pitch as the
-                                                // library grid -- including its elastic
-                                                // gutters, so the two tabs line up at
-                                                // any width. The card is the art plus an 88
-                                                // caption, in a cell 128 taller than the
-                                                // art: the library's card-in-cell with the
-                                                // two extra caption lines added to both.
-                                                readonly property int minCellWidth: root.cardMinCellWidth
-                                                readonly property int columns:
-                                                    Math.max(1, Math.floor(sectionGrid.width
-                                                                           / sectionGrid.minCellWidth))
-
-                                                cellWidth: sectionGrid.width > 0
-                                                           ? Math.floor(sectionGrid.width / sectionGrid.columns)
-                                                           : sectionGrid.minCellWidth
+                                                height: sectionGrid.count > 0 ? sectionGrid.cellHeight : 0
+                                                flow: GridView.FlowTopToBottom
+                                                clip: true
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                leftMargin: root.sidePad - root.cardInset
+                                                rightMargin: root.sidePad - root.cardInset
+                                                // Every card is in the one row, which is what
+                                                // the pad steps by.
+                                                readonly property int columns: Math.max(1, sectionGrid.count)
+                                                // The library's card and pitch, so the tabs
+                                                // line up. The card is the art plus an 88
+                                                // caption, in a cell 128 taller than the art.
+                                                cellWidth: root.cardMinCellWidth
                                                 cellHeight: root.cardCoverHeight + 128
-                                                model: sectionColumn.picks
 
+                                                // Where it scrolls from and to, margins included.
+                                                readonly property real startX: sectionGrid.originX - sectionGrid.leftMargin
+                                                readonly property real endX: Math.max(sectionGrid.startX,
+                                                    sectionGrid.originX + sectionGrid.contentWidth
+                                                    + sectionGrid.rightMargin - sectionGrid.width)
+                                                // An arrow's step: a page of cards, keeping the
+                                                // last one of the old page in view.
+                                                function scrollPage(step) {
+                                                    const cards = Math.max(1, Math.floor(
+                                                        root.cardsWidth / sectionGrid.cellWidth) - 1)
+                                                    sectionScroll.stop()
+                                                    sectionScroll.to = Math.max(sectionGrid.startX, Math.min(
+                                                        sectionGrid.endX,
+                                                        sectionGrid.contentX + step * cards * sectionGrid.cellWidth))
+                                                    sectionScroll.start()
+                                                }
+                                                // Brings a card the pad moved to into view.
+                                                function reveal(index) {
+                                                    const left = sectionGrid.originX + index * sectionGrid.cellWidth
+                                                                 - sectionGrid.leftMargin
+                                                    const right = left + sectionGrid.cellWidth + sectionGrid.leftMargin
+                                                                  + sectionGrid.rightMargin - sectionGrid.width
+                                                    const now = sectionScroll.running ? sectionScroll.to
+                                                                                      : sectionGrid.contentX
+                                                    const to = left < now ? left : right > now ? right : now
+                                                    if (Math.abs(to - now) < 1)
+                                                        return
+                                                    sectionScroll.stop()
+                                                    sectionScroll.to = to
+                                                    sectionScroll.start()
+                                                }
+                                                NumberAnimation {
+                                                    id: sectionScroll
+                                                    target: sectionGrid
+                                                    property: "contentX"
+                                                    duration: 350
+                                                    easing.type: Easing.OutCubic
+                                                }
+
+                                                // Handed over by hand: the list comes again
+                                                // whenever a cover is patched into it, and the
+                                                // row must stay where it was then. Folded it is
+                                                // empty, so the pad does not stop at it.
+                                                property string shownKey: ""
+                                                function take() {
+                                                    const picks = sectionColumn.expanded ? sectionColumn.picks : []
+                                                    const key = picks.map((pick) => pick.name).join("\n")
+                                                    const at = key === sectionGrid.shownKey ? sectionGrid.contentX : NaN
+                                                    sectionScroll.stop()
+                                                    sectionGrid.shownKey = key
+                                                    sectionGrid.model = picks
+                                                    sectionGrid.forceLayout()
+                                                    sectionGrid.contentX = isNaN(at) ? sectionGrid.startX
+                                                        : Math.max(sectionGrid.startX, Math.min(sectionGrid.endX, at))
+                                                }
+                                                Connections {
+                                                    target: sectionColumn
+                                                    function onPicksChanged() { sectionGrid.take() }
+                                                    function onExpandedChanged() { sectionGrid.take() }
+                                                }
                                                 Component.onCompleted: {
+                                                    sectionGrid.take()
                                                     if (sectionColumn.modelData.key === "library")
                                                         root.libraryPickGridRef = sectionGrid
                                                     else if (sectionColumn.modelData.key === "console")
@@ -4779,12 +4709,9 @@ Window {
                                                     // rather than from its index.
                                                     transform: Translate { id: recommendationEnterShift }
                                                     function popIn() {
-                                                        const shownY = sectionColumn.y + sectionGrid.y
-                                                                       + recommendationDelegate.y
-                                                                       - recommendationFlick.contentY
-                                                        const slot = Math.floor(shownY / sectionGrid.cellHeight)
-                                                                     * sectionGrid.columns
-                                                                     + recommendationDelegate.index % sectionGrid.columns
+                                                        const slot = Math.floor(
+                                                            (recommendationDelegate.x - sectionGrid.contentX)
+                                                            / sectionGrid.cellWidth)
                                                         recommendationEnterPause.duration =
                                                             Math.max(0, Math.min(slot, 12)) * 40
                                                         recommendationEnterAnim.stop()
@@ -5160,17 +5087,6 @@ Window {
                                 }
                             }
 
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                visible: root.api && !root.api.isRecommendationLoading
-                                         && root.api.recommendationList
-                                         && root.api.recommendationList.length === 0
-                                text: "NO RECOMMENDATIONS YET"
-                                color: Theme.textGhost
-                                font.pixelSize: 18
-                                font.bold: true
-                                font.letterSpacing: 2
-                            }
                         }
                     }
 
@@ -5195,16 +5111,11 @@ Window {
                             id: wishlistGrid
                             anchors.fill: parent
                             clip: true
-                            // Elastic gutters, as on the library grid above.
-                            readonly property int minCellWidth: root.cardMinCellWidth
-                            readonly property int columns:
-                                Math.max(1, Math.floor(wishlistGrid.width / wishlistGrid.minCellWidth))
-
-                            cellWidth: wishlistGrid.width > 0
-                                       ? Math.floor(wishlistGrid.width / wishlistGrid.columns)
-                                       : wishlistGrid.minCellWidth
+                            // As on the library grid above.
+                            readonly property int columns: root.cardColumns
+                            cellWidth: root.cardCellWidth
                             cellHeight: root.cardCoverHeight + 80
-                            // pageContent's bottom margin, as on the library grid.
+                            topMargin: root.pageTopMargin - root.cardInset
                             bottomMargin: 40
                             model: {
                                 const list = root.api && root.api.wishlistGames ? root.api.wishlistGames : []
@@ -5215,7 +5126,12 @@ Window {
                                 })
                             }
 
-                            ScrollBar.vertical: VortexScrollBar { }
+                            ScrollBar.vertical: VortexScrollBar {
+                                parent: pageContent
+                                x: pageContent.width - width
+                                height: pageContent.height
+                                visible: wishlistGrid.visible && size < 1.0
+                            }
                             WheelScroller { view: wishlistGrid }
 
                             currentIndex: -1
@@ -5243,28 +5159,13 @@ Window {
                                     wishlistGrid.currentIndex = 0
                             }
 
-                            Text {
-                                anchors.centerIn: parent
-                                visible: wishlistGrid.count === 0 && root.searchText.trim() !== ""
-                                text: "NO MATCHES FOR \u201C" + root.searchText.trim() + "\u201D"
-                                width: wishlistGrid.width - 80
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideMiddle
-                                color: Theme.textGhost
-                                font.pixelSize: 16
-                                font.bold: true
-                                font.letterSpacing: 2
-                            }
-
-                            Text {
-                                anchors.centerIn: parent
-                                visible: wishlistGrid.count === 0 && root.searchText.trim() === ""
-                                text: "NOTHING WISHLISTED YET\nOpen a Discover pick and tap Add to Wishlist"
-                                horizontalAlignment: Text.AlignHCenter
-                                color: Theme.textGhost
-                                font.pixelSize: 16
-                                font.bold: true
-                                font.letterSpacing: 2
+                            EmptyNote {
+                                shown: root.activeTab === "Wishlist" && wishlistGrid.count === 0
+                                title: root.searchText.trim() !== ""
+                                       ? "No matches for \u201C" + root.searchText.trim() + "\u201D"
+                                       : "Nothing wishlisted yet"
+                                text: root.searchText.trim() !== "" ? ""
+                                      : "Open a game you do not own and press Add to wishlist."
                             }
 
                             delegate: Item {
@@ -5285,7 +5186,7 @@ Window {
                                 // The search and tab pop-in, as on the library grid above.
                                 transform: Translate { id: wishlistEnterShift }
                                 function popIn() {
-                                    const firstShown = Math.floor(wishlistGrid.contentY / wishlistGrid.cellHeight)
+                                    const firstShown = Math.max(0, Math.floor(wishlistGrid.contentY / wishlistGrid.cellHeight))
                                                        * wishlistGrid.columns
                                     wishlistEnterPause.duration =
                                         Math.max(0, Math.min(wishlistDelegate.index - firstShown, 12)) * 40
@@ -5427,8 +5328,20 @@ Window {
                     property bool visited: false
                     active: visited
                     sourceComponent: Component {
+                        // In an Item: the page itself is wider than the stack.
+                        Item {
+                        readonly property alias page: browsePage
                         BrowsePage {
                             id: browsePage
+                            // The whole width of the page, as Recommendations.
+                            x: -tabStack.x
+                            width: root.contentWidth
+                            height: parent ? parent.height : 0
+                            searchSlot: root.browseSearchSlot
+                            sidePad: root.sidePad
+                            cardColumns: root.cardColumns
+                            cardCellWidth: root.cardCellWidth
+                            cardInset: root.cardInset
                             // Lets go of its covers while another tab shows.
                             current: root.activeTab === "Browse"
                             backgrounded: root.backgrounded
@@ -5449,33 +5362,36 @@ Window {
                             onMenuRequested: (item, anchor) => root.openCardMenu(
                                 anchor, item.name || "", item.igdbId || 0)
                         }
+                        }
                     }
                 }
 
             }
         }
 
-        // ── Filter panel ────────────────────────────────────────────────────────
+        // ── Filter panel ────────────────────────────────────────────────────
         //
-        // Over the right of the grid, from the grid's top edge down. Built the
-        // first time it opens and kept: what is folded or scrolled in it stays.
+        // Over the right of the grid, under the bar. Built the first time it
+        // opens and kept: what is folded or scrolled in it stays.
         //
         // A press anywhere else sends it back. Beside it that is all the press
-        // does, so putting the panel away never opens the card under the pointer.
-        // The wheel still reaches the grid.
+        // does, so putting it away never opens the card under the pointer. The
+        // wheel still reaches the grid.
         MouseArea {
-            anchors { fill: parent; topMargin: filterPanelLoader.y }
+            anchors { fill: parent; topMargin: root.barHeight }
+            z: 13
             // Kept until the button is up, so the rest of the click stays here.
             enabled: root.filterPanelOpen || pressed
             acceptedButtons: Qt.AllButtons
             onPressed: root.filterPanelOpen = false
         }
         // The bar above keeps working: this only watches, and the press goes on
-        // to what was pressed. Not for the funnel, whose own click closes the
+        // to what was pressed. Not for the button, whose own click closes the
         // panel -- closed already, it would open again.
         Item {
-            anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: filterPanelLoader.y
+            z: 13
+            width: parent.width
+            height: root.barHeight
             enabled: root.filterPanelOpen
             PointHandler {
                 acceptedButtons: Qt.AllButtons
@@ -5492,9 +5408,10 @@ Window {
             readonly property real visibleEnd: !root.api ? root.height
                 : Math.min(root.height, root.api.usableScreenBottom(root.x, root.y) - root.y)
 
-            width: Math.min(812, launcherStage.width - 80)
-            x: launcherStage.width - 40 - width
-            y: 105
+            z: 14                       // over the catcher for presses beside it
+            width: Math.min(812, root.contentWidth - 2 * root.sidePad)
+            x: launcherStage.width - root.sidePad - width
+            y: root.barHeight + 14
             height: Math.max(200, visibleEnd - y - 14)
             active: false
 
@@ -5520,7 +5437,7 @@ Window {
             sequence: "Escape"
             enabled: root.filterPanelOpen && !librarySearch.editing
                      && !(filterPanelLoader.item && filterPanelLoader.item.editing)
-                     && !detailPopup.visible && !browseDetails.visible && !settingsWindow.visible
+                     && !root.pageOpen && !detailPopup.visible && !browseDetails.visible
                      && !tileMenu.visible && !moodOverlay.visible && !installPicker.visibleNow
             onActivated: root.filterPanelOpen = false
         }
@@ -5633,61 +5550,129 @@ Window {
         }
     }
 
+    // What a grid says when there is nothing in it, and what to do about it.
+    component EmptyNote: Column {
+        id: note
+        property bool shown: false
+        property string title
+        property alias text: noteText.text
+        property string action: ""
+        signal acted()
+
+        // In the middle of the page: the grid itself is a little off it.
+        parent: pageContent
+        anchors.centerIn: parent
+        visible: note.shown
+        width: Math.min(560, pageContent.width - 48)
+        spacing: 8
+
+        Text {
+            width: parent.width
+            text: note.title
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Theme.textPrimary
+            font.pixelSize: 24; font.weight: Font.Bold; font.letterSpacing: -0.4
+        }
+        Text {
+            id: noteText
+            width: parent.width
+            visible: text !== ""
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: Theme.textSecondary
+            font.pixelSize: 16
+        }
+        Item { width: 1; height: 8; visible: note.action !== "" }
+        PillButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: note.action !== ""
+            kind: "primary"
+            text: note.action
+            mouseInControl: root.mouseInControl
+            onClicked: note.acted()
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
-    // Mood selection overlay — shown on startup, dismissed after mood chosen
+    // Start screen — picks the mood. Shown on startup, and again from the name
+    // in the side menu.
     // ─────────────────────────────────────────────────────────────────────────
     Rectangle {
         id: moodOverlay
         anchors.fill: parent
-        color: Theme.bgWindow
+        color: Theme.bgSunken
         visible: true
         z: 10
+
+        // A mood has been picked before, so the launcher is there behind it.
+        property bool started: false
 
         // Single entry point for both the mouse and the pad — this screen is
         // the first thing shown, so the controller has to get past it too.
         function chooseMood(index) {
             moodOverlay.visible = false
             root.focusedMood = -1
+            if (moodOverlay.started) {
+                root.api.setMood(index)
+                return
+            }
+            moodOverlay.started = true
             root.api.initialize(index)
         }
-
-        // Subtle background gradient
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop { position: 0.0; color: Theme.bgSunken }
-                GradientStop { position: 1.0; color: Theme.bgWindow }
-            }
+        // Back to the launcher with the mood as it was.
+        function leave() {
+            if (!moodOverlay.started)
+                return
+            moodOverlay.visible = false
+            root.focusedMood = -1
+        }
+        Shortcut {
+            sequence: "Escape"
+            enabled: moodOverlay.visible && moodOverlay.started && !firstRunWizard.opened
+            onActivated: moodOverlay.leave()
         }
 
-        ColumnLayout {
-            anchors.centerIn: parent
-            spacing: 60
+        // Nothing under it gets the pointer.
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons
+                    onWheel: (wheel) => wheel.accepted = true }
 
-            // Title block
-            ColumnLayout {
-                Layout.alignment: Qt.AlignHCenter
-                spacing: 10
+        RoundButton {
+            x: 20; y: 13
+            visible: moodOverlay.started
+            icon: "left"
+            label: "Back"
+            mouseInControl: root.mouseInControl
+            onClicked: moodOverlay.leave()
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 48
+
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 4
 
                 Text {
-                    text: "VORTEX"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Vortex"
                     color: Theme.textPrimary
-                    font.pixelSize: 72; font.bold: true; font.letterSpacing: 8
-                    Layout.alignment: Qt.AlignHCenter
+                    font.pixelSize: 84; font.weight: Font.Black; font.letterSpacing: -4
                 }
                 Text {
-                    text: "select your mood to begin"
-                    color: Theme.textFaint
-                    font.pixelSize: 16; font.letterSpacing: 3
-                    Layout.alignment: Qt.AlignHCenter
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Select your mood to begin"
+                    color: Theme.textBody
+                    font.pixelSize: 20
                 }
             }
 
-            // Mood cards
             Row {
-                spacing: 30
-                Layout.alignment: Qt.AlignHCenter
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 20
 
                 // Neutral card — first, and the default. Applies no mood
                 // weighting at all; recommendations come purely from play
@@ -5696,8 +5681,7 @@ Window {
                     moodIndex: 3
                     label: "Neutral"
                     icon: "🎯"
-                    description: "just my history\nno mood filter"
-                    accentColor: Theme.moodNeutral
+                    description: "Just my history,\nno mood filter"
                     onSelected: function(idx) { moodOverlay.chooseMood(idx) }
                 }
 
@@ -5706,8 +5690,7 @@ Window {
                     moodIndex: 0
                     label: "Relaxed"
                     icon: "🌿"
-                    description: "casual play\nno pressure"
-                    accentColor: Theme.moodRelaxed
+                    description: "Casual play,\nno pressure"
                     onSelected: function(idx) { moodOverlay.chooseMood(idx) }
                 }
 
@@ -5716,8 +5699,7 @@ Window {
                     moodIndex: 1
                     label: "Competitive"
                     icon: "⚔️"
-                    description: "ranked matches\nhigh performance"
-                    accentColor: Theme.moodCompetitive
+                    description: "Ranked matches,\nhigh performance"
                     onSelected: function(idx) { moodOverlay.chooseMood(idx) }
                 }
 
@@ -5726,8 +5708,7 @@ Window {
                     moodIndex: 2
                     label: "Immersive"
                     icon: "🌌"
-                    description: "story & exploration\nlose yourself"
-                    accentColor: Theme.moodImmersive
+                    description: "Story and exploration,\nlose yourself"
                     onSelected: function(idx) { moodOverlay.chooseMood(idx) }
                 }
             }
@@ -5744,7 +5725,6 @@ Window {
         required property string label
         required property string icon
         required property string description
-        required property color  accentColor
 
         signal selected(int idx)
 
@@ -5752,44 +5732,40 @@ Window {
             (moodHover.containsMouse && root.mouseInControl)
             || (moodCard.moodIndex === root.focusedMood && root.padInControl)
 
-        width: 240; height: 320; radius: 16
-        color: moodCard.highlighted ? Qt.rgba(
-            Qt.color(accentColor).r,
-            Qt.color(accentColor).g,
-            Qt.color(accentColor).b, 0.12) : Theme.bgPanel
-        border.color: moodCard.highlighted ? accentColor : Theme.borderQuiet
-        border.width: moodCard.highlighted ? 2 : 1
+        width: 220; height: moodColumn.implicitHeight + 56; radius: 14
+        color: moodCard.highlighted ? Theme.bgActive : Theme.bgPanel
+        border.color: moodCard.highlighted ? Theme.focusRing : Theme.borderQuiet
+        border.width: 2
 
-        Behavior on color  { ColorAnimation { duration: 200 } }
-        Behavior on border.color { ColorAnimation { duration: 200 } }
+        Accessible.role: Accessible.Button
+        Accessible.name: moodCard.label
+        Accessible.onPressAction: moodCard.selected(moodCard.moodIndex)
 
-        scale: moodCard.highlighted ? 1.04 : 1.0
-        Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
+        Behavior on color  { ColorAnimation { duration: 120 } }
+        Behavior on border.color { ColorAnimation { duration: 120 } }
 
-        ColumnLayout {
+        Column {
+            id: moodColumn
             anchors.centerIn: parent
-            spacing: 20
+            spacing: 8
 
             Text {
+                anchors.horizontalCenter: parent.horizontalCenter
                 text: moodCard.icon
-                font.pixelSize: 52
-                Layout.alignment: Qt.AlignHCenter
+                font.pixelSize: 44
             }
-
             Text {
-                text: moodCard.label.toUpperCase()
-                color: moodCard.highlighted ? moodCard.accentColor : Theme.textPrimary
-                font.pixelSize: 22; font.bold: true; font.letterSpacing: 2
-                Layout.alignment: Qt.AlignHCenter
-                Behavior on color { ColorAnimation { duration: 200 } }
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: moodCard.label
+                color: Theme.textPrimary
+                font.pixelSize: 21; font.weight: Font.Bold
             }
-
             Text {
+                anchors.horizontalCenter: parent.horizontalCenter
                 text: moodCard.description
-                color: Theme.textFaint
-                font.pixelSize: 13
+                color: Theme.textSecondary
+                font.pixelSize: 15
                 horizontalAlignment: Text.AlignHCenter
-                Layout.alignment: Qt.AlignHCenter
             }
         }
 

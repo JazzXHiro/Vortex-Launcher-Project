@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -79,6 +80,10 @@ Item {
         signal toggled()
 
         implicitHeight: Math.max(30, checkLabel.implicitHeight + 10)
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: checkRow.label
+        Accessible.checked: checkRow.checked
+        Accessible.onPressAction: checkRow.toggled()
 
         Rectangle {
             anchors.fill: parent
@@ -165,6 +170,9 @@ Item {
             id: header
             width: box.width
             height: box.headerHeight
+            Accessible.role: Accessible.Button
+            Accessible.name: box.title + (box.collapsed ? ", unfold" : ", fold")
+            Accessible.onPressAction: box.collapsed = !box.collapsed
 
             Text {
                 anchors {
@@ -323,12 +331,13 @@ Item {
         function close() { dropMenu.close() }
 
         readonly property bool lit: dropArea.containsMouse || dropMenu.shown
+        Accessible.role: Accessible.ComboBox
+        Accessible.name: "Sort by"
+        Accessible.onPressAction: dropMenu.open()
         height: 35; radius: 17
         opacity: drop.enabled ? 1 : 0.4
         Behavior on opacity { NumberAnimation { duration: 150 } }
-        color: drop.lit ? Theme.bgEmphasis : Theme.bgRaised
-        border.width: 1
-        border.color: drop.lit ? Theme.borderStrong : Theme.borderControl
+        color: drop.lit ? Theme.pillOnBoxHover : Theme.pillOnBox
         Behavior on color { ColorAnimation { duration: 150 } }
 
         Text {
@@ -462,12 +471,13 @@ Item {
         property bool descending: false
         signal clicked()
 
-        width: 35; height: 35; radius: 17.5
+        width: 35; height: 35; radius: Theme.hoverRadius
+        Accessible.role: Accessible.Button
+        Accessible.name: direction.descending ? "Sort ascending" : "Sort descending"
+        Accessible.onPressAction: direction.clicked()
         opacity: direction.enabled ? 1 : 0.4
         Behavior on opacity { NumberAnimation { duration: 150 } }
-        color: directionArea.containsMouse ? Theme.bgEmphasis : Theme.bgRaised
-        border.width: 1
-        border.color: directionArea.containsMouse ? Theme.borderStrong : Theme.borderControl
+        color: directionArea.containsMouse ? Theme.pillOnBoxHover : Theme.pillOnBox
         Behavior on color { ColorAnimation { duration: 150 } }
 
         Shape {
@@ -910,6 +920,10 @@ Item {
         readonly property bool lit: resetButton.ready && resetArea.containsMouse
         property color ink: resetButton.lit ? Theme.textInverse : Theme.textPrimary
         Behavior on ink { ColorAnimation { duration: 150 } }
+
+        Accessible.role: Accessible.Button
+        Accessible.name: "Reset"
+        Accessible.onPressAction: panel.filter.reset()
 
         anchors { right: parent.right; bottom: parent.bottom; margins: 17 }
         width: resetRow.width + 40

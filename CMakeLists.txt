@@ -212,6 +212,7 @@ qt_policy(SET QTP0004 NEW)
 # before qt_add_qml_module sees it, or the generated qmldir declares it as an
 # ordinary type and "Theme.bgWindow" fails to resolve at load time.
 set_source_files_properties(ui/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(ui/ClassicTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(VortexLauncher
     URI Vortex
@@ -233,28 +234,56 @@ qt_add_qml_module(VortexLauncher
         ui/GameDetails.qml
         ui/FirstRunWizard.qml
         ui/SettingsWindow.qml
-        ui/AiSlopListWindow.qml
+        ui/AiBlockedPage.qml
         ui/TileMenu.qml
         ui/VortexScrollBar.qml
         ui/FilterPanel.qml
         ui/LibraryFilter.qml
+        ui/SortMenu.qml
+        ui/SideMenu.qml
+        ui/RailHeader.qml
+        ui/SegmentedPicker.qml
+        ui/LineIcon.qml
+        ui/RoundButton.qml
+        ui/PillButton.qml
+        ui/PillSwitch.qml
+        ui/SwitchTrack.qml
+        ui/TextLink.qml
+        ui/HintLabel.qml
+        ui/HoverFill.qml
+        ui/Swirling.qml
+        ui/FolderIcon.qml
         ui/SearchField.qml
         ui/BrowsePage.qml
         ui/BrowseRail.qml
         ui/BrowseDetails.qml
+        ui/ClassicGameDetails.qml
+        ui/ClassicBrowseDetails.qml
+        ui/ClassicDetailsPadFocus.qml
+        ui/ClassicReviewsSection.qml
+        ui/ClassicDetailsSectionTitle.qml
+        ui/ClassicFactsSection.qml
+        ui/ClassicAboutSection.qml
+        ui/ClassicStickyTitle.qml
         ui/FrostedHero.qml
-        ui/BannerGlass.qml
-        ui/StickyTitle.qml
+        ui/TrailerStrip.qml
         ui/FinishedToggle.qml
+        ui/GlossPanel.qml
+        ui/GlassChip.qml
+        ui/ScreenshotStrip.qml
+        ui/ClassicTheme.qml
+        ui/BannerGlass.qml
+        ui/ImpactStage.qml
+        ui/GameHero.qml
+        ui/BarTitle.qml
+        ui/ActionPill.qml
         ui/CardOverflowButton.qml
         ui/ArtSwapButton.qml
+        ui/ArtSwapSpot.qml
         ui/LoadingBar.qml
         ui/LoadingGamepad.qml
-        ui/Swirling.qml
         ui/HeartIcon.qml
         ui/HeartBoxIcon.qml
-        ui/FolderIcon.qml
-        ui/RefreshIcon.qml
         ui/ComicBurst.qml
         ui/CoverGlow.qml
         ui/CoverImage.qml
@@ -265,7 +294,6 @@ qt_add_qml_module(VortexLauncher
         ui/YouTubePlayer.qml
         ui/SteamLogin.qml
         ui/EpicLogin.qml
-        ui/ImpactStage.qml
         ui/LightSweep.qml
         ui/InstallSweep.qml
         ui/InstallPicker.qml
@@ -276,12 +304,11 @@ qt_add_qml_module(VortexLauncher
         ui/PadGlyph.qml
         ui/PadHint.qml
         ui/PadHintBar.qml
-        ui/GlossPanel.qml
-        ui/GlassChip.qml
+        ui/DetailsPanel.qml
+        ui/DetailsColumns.qml
         ui/AboutSection.qml
         ui/FactsSection.qml
-        ui/TrailerStrip.qml
-        ui/ScreenshotStrip.qml
+        ui/MediaGrid.qml
         ui/ReviewsSection.qml
         ui/ScreenshotLightbox.qml
         ui/TrailerLightbox.qml
@@ -289,7 +316,6 @@ qt_add_qml_module(VortexLauncher
         ui/SessionAssignPrompt.qml
         ui/ProfilePage.qml
         ui/ProfileWindow.qml
-        ui/ProfileButton.qml
         ui/ProfileSilhouette.qml
         ui/ActivityChart.qml
         ui/AdjustPicture.qml
@@ -327,6 +353,8 @@ qt_add_qml_module(VortexLauncher
         ui/assets/pad_y.png
         # The page YouTubePlayer.qml plays in, served by TrailerPlaylistServer.
         ui/youtube_player.html
+        # The interface font, loaded in main_ui.cpp.
+        third_party/schibsted-grotesk/SchibstedGrotesk.ttf
 )
 
 # 6. Link everything
@@ -338,9 +366,9 @@ target_link_libraries(VortexLauncher PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::QuickDialogs2
-    # MultiEffect, for the frosted details-page banner in FrostedHero.qml.
+    # MultiEffect, for the details-page banner in GameHero.qml.
     Qt6::QuickEffects
-    # RadialGradient behind each Steam review card in BrowseDetails.qml.
+    # The line icons, LineIcon.qml.
     Qt6::QuickShapes
     Qt6::QuickLayouts
     # Steam trailers on the details page (TrailerPlayer.qml).
@@ -430,7 +458,7 @@ add_dependencies(VortexLauncher sync_legendary)
 # parsing, launcher-session detection, clipboard watch and sign-in paths, run
 # against the real legendary.exe. Off by default; configure with
 # -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
-option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest, VortexArtSwapTest and VortexProfileStatsTest" OFF)
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest, VortexArtSwapTest, VortexProfileStatsTest and VortexIdleTrackerTest" OFF)
 if(VORTEX_BUILD_TESTS)
     add_executable(VortexEpicTest
         tests/epic_signin_test.cpp
@@ -506,6 +534,21 @@ if(VORTEX_BUILD_TESTS)
         if(VORTEX_DEBUG_WITH_RELEASE_QT)
             set_property(TARGET VortexProfileStatsTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
         endif()
+    endif()
+
+    # What counts as idle in a play session (tests/idle_tracker_test.cpp), on
+    # made-up clocks and a made-up controller. It includes idle_tracker.cpp.
+    add_executable(VortexIdleTrackerTest
+        tests/idle_tracker_test.cpp
+        source/secrets.cpp
+        source/vortex_log.cpp
+        source/app_paths.cpp
+        ${VORTEX_MANIFEST}
+    )
+    set_target_properties(VortexIdleTrackerTest PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    target_include_directories(VortexIdleTrackerTest PRIVATE source)
+    if(MSVC)
+        target_compile_options(VortexIdleTrackerTest PRIVATE /EHsc /utf-8)
     endif()
 
     # The "change image" button's rules (tests/art_swap_test.cpp), on made-up

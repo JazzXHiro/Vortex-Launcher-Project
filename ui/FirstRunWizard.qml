@@ -32,22 +32,33 @@ Popup {
     modal: true
     focus: true
     closePolicy: Popup.NoAutoClose
-    anchors.centerIn: Overlay.overlay
-    width: 720
-    height: 560
+    parent: Overlay.overlay
+    width: parent ? parent.width : 0
+    height: parent ? parent.height : 0
     padding: 0
 
-    background: Rectangle {
-        color: Theme.bgPanel
-        radius: 20
-        border.color: Theme.borderQuiet
-        border.width: 1
-    }
-
-    Overlay.modal: Rectangle { color: Theme.scrim }
+    background: Rectangle { color: Theme.bgSunken }
 
     function finish() {
         wizardRoot.close();
+    }
+
+    // Continue and Back, for their buttons and for the pad's A and B.
+    function next() {
+        if (wizardRoot.pane === 0) {
+            wizardRoot.statusMessage = "";
+            wizardRoot.pane = 1;
+        } else if (wizardRoot.pane === 1) {
+            wizardRoot.saveAndAdvance();
+        } else {
+            wizardRoot.finish();
+        }
+    }
+    function back() {
+        if (wizardRoot.pane === 0)
+            return;
+        wizardRoot.statusMessage = "";
+        wizardRoot.pane = wizardRoot.pane - 1;
     }
 
     function saveAndAdvance() {
@@ -135,492 +146,268 @@ Popup {
         Layout.fillWidth: true
 
         RowLayout {
-            spacing: 8
+            spacing: 10
             Text {
                 text: fieldRoot.label
-                color: Theme.textSecondary
-                font.pixelSize: 13
-                font.bold: true
+                color: Theme.textPrimary
+                font.pixelSize: 16; font.weight: Font.Bold
             }
             // A key already in .env is never echoed back into the field --
             // it is a secret and this is a plain text box. Say it is set
             // instead, so an empty field does not read as "not configured".
             Text {
                 visible: fieldRoot.alreadySet
-                text: "already set — leave blank to keep"
-                color: Theme.positive
-                font.pixelSize: 11
+                text: "Already set. Leave blank to keep it."
+                color: Theme.positiveText
+                font.pixelSize: 14
             }
         }
 
-        Rectangle {
+        TextField {
+            id: input
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            radius: 8
-            color: Theme.bgSunken
-            border.width: 1
-            border.color: input.activeFocus ? Theme.borderStrong : Theme.borderQuiet
-
-            TextField {
-                id: input
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                verticalAlignment: TextInput.AlignVCenter
-                color: Theme.textPrimary
-                font.pixelSize: 13
-                selectByMouse: true
-                background: null
-                placeholderText: fieldRoot.hint
-                placeholderTextColor: Theme.textGhost
+            Layout.preferredHeight: 44
+            leftPadding: 14; rightPadding: 14
+            verticalAlignment: TextInput.AlignVCenter
+            color: Theme.textPrimary
+            font.pixelSize: 16
+            selectByMouse: true
+            placeholderText: fieldRoot.hint
+            placeholderTextColor: Theme.textGhost
+            Accessible.name: fieldRoot.label
+            background: Rectangle {
+                radius: 8
+                color: Theme.bgInput
+                border.width: input.activeFocus ? 2 : 1
+                border.color: input.activeFocus ? Theme.focusRing : Theme.inputBorder
             }
         }
     }
 
-    // ── Link ──────────────────────────────────────────────────────────────
-    component ExternalLink: Text {
-        id: linkRoot
-        property string url: ""
-        color: linkArea.containsMouse ? Theme.linkHover : Theme.link
-        font.pixelSize: 12
-        font.underline: linkArea.containsMouse
+    component Title: Text {
+        color: Theme.textPrimary
+        font.pixelSize: 36; font.weight: Font.Black; font.letterSpacing: -0.6
+    }
+    component Prose: Text {
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        color: Theme.textBody
+        font.pixelSize: 17
+        lineHeight: 1.25
+    }
 
-        MouseArea {
-            id: linkArea
+    contentItem: Item {
+        Flickable {
             anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: Qt.openUrlExternally(linkRoot.url)
-        }
-    }
+            contentWidth: width
+            contentHeight: Math.max(height, step.implicitHeight + 96)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: VortexScrollBar { }
 
-    contentItem: ColumnLayout {
-        spacing: 0
-
-        // ── Panes ─────────────────────────────────────────────────────────
-        StackLayout {
-            currentIndex: wizardRoot.pane
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.margins: 36
-
-            // 0 — Welcome
             ColumnLayout {
+                id: step
+                width: Math.min(620, parent.width - 64)
+                anchors.centerIn: parent
                 spacing: 18
 
                 Text {
-                    text: "Welcome to Vortex"
-                    color: Theme.textPrimary
-                    font.pixelSize: 30
-                    font.bold: true
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
+                    text: "Step " + (wizardRoot.pane + 1) + " of 3"
                     color: Theme.textSecondary
-                    font.pixelSize: 14
-                    lineHeight: 1.3
-                    text: "Your Steam library, playtime tracking and recommendations "
-                        + "already work. Nothing below is required — you can close this "
-                        + "and start using Vortex right now."
+                    font.pixelSize: 16
+                    Layout.bottomMargin: -10
                 }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Theme.divider
-                }
-
-                Text {
-                    text: "Two optional, free accounts add:"
-                    color: Theme.textSecondary
-                    font.pixelSize: 13
-                    font.bold: true
-                }
-
+                // 0 — Welcome
                 ColumnLayout {
-                    spacing: 10
+                    visible: wizardRoot.pane === 0
+                    spacing: 18
+
+                    Title { text: "Welcome to Vortex" }
+                    Prose {
+                        text: "Your Steam library, playtime tracking and recommendations "
+                            + "already work. Nothing below is required, and you can close this "
+                            + "and start using Vortex right now."
+                    }
+                    Prose { text: "Two optional, free accounts add:" }
                     Repeater {
                         model: [
-                            { icon: "🖼", title: "Cover art, hero images and logos",
+                            { title: "Cover art, hero images and logos",
                               body: "SteamGridDB. Without it, games show a plain title card." },
-                            { icon: "🧭", title: "Discover — games you don't own yet",
+                            { title: "Discover: games you don't own yet",
                               body: "IGDB. Without it, recommendations cover your own library only." }
                         ]
-                        delegate: RowLayout {
+                        delegate: ColumnLayout {
                             id: benefitRow
                             required property var modelData
-                            spacing: 12
+                            spacing: 2
                             Layout.fillWidth: true
-
                             Text {
-                                text: benefitRow.modelData.icon
-                                font.pixelSize: 20
-                                Layout.alignment: Qt.AlignTop
-                            }
-                            ColumnLayout {
-                                spacing: 2
                                 Layout.fillWidth: true
-                                Text {
-                                    text: benefitRow.modelData.title
-                                    color: Theme.textPrimary
-                                    font.pixelSize: 14
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    text: benefitRow.modelData.body
-                                    color: Theme.textMuted
-                                    font.pixelSize: 12
-                                }
+                                text: benefitRow.modelData.title
+                                color: Theme.textPrimary
+                                font.pixelSize: 17; font.weight: Font.Bold
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: benefitRow.modelData.body
+                                color: Theme.textSecondary
+                                font.pixelSize: 16
                             }
                         }
                     }
+                    Prose {
+                        text: "You can do this later from Settings at any time."
+                        color: Theme.textSecondary
+                        font.pixelSize: 16
+                    }
                 }
 
-                Item { Layout.fillHeight: true }
-
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: "You can do this later from Settings at any time."
-                    color: Theme.textFaint
-                    font.pixelSize: 12
-                }
-            }
-
-            // 1 — Credentials
-            ColumnLayout {
-                spacing: 16
-
-                Text {
-                    text: "API keys"
-                    color: Theme.textPrimary
-                    font.pixelSize: 26
-                    font.bold: true
-                }
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: "Both are free. Fill in either, both, or neither."
-                    color: Theme.textSecondary
-                    font.pixelSize: 13
-                }
-
+                // 1 — Credentials
                 ColumnLayout {
-                    spacing: 6
-                    Layout.fillWidth: true
+                    visible: wizardRoot.pane === 1
+                    spacing: 16
+
+                    Title { text: "API keys" }
+                    Prose { text: "Both are free. Fill in either, both, or neither." }
 
                     RowLayout {
-                        spacing: 8
-                        Text {
-                            text: "IGDB — via Twitch"
-                            color: Theme.textMuted
-                            font.pixelSize: 12
-                            font.bold: true
-                            font.letterSpacing: 1
-                        }
-                        ExternalLink {
-                            text: "create an app ↗"
-                            url: wizardRoot.igdbUrl
-                        }
-                    }
-                    Text {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: "Set the OAuth redirect URL to http://localhost — it is not used. "
-                            + "The client secret is shown only once, at creation."
-                        color: Theme.textFaint
-                        font.pixelSize: 11
-                    }
-                }
-
-                LabelledField {
-                    id: idField
-                    label: "Client ID"
-                    hint: "paste your Twitch application client id"
-                    alreadySet: wizardRoot.api.credentialStatus().igdb
-                }
-                LabelledField {
-                    id: secretField
-                    label: "Client Secret"
-                    hint: "paste your Twitch application client secret"
-                    echoMode: TextInput.Password
-                    alreadySet: wizardRoot.api.credentialStatus().igdb
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Theme.divider
-                }
-
-                RowLayout {
-                    spacing: 8
-                    Text {
-                        text: "STEAMGRIDDB"
-                        color: Theme.textMuted
-                        font.pixelSize: 12
-                        font.bold: true
-                        font.letterSpacing: 1
-                    }
-                    ExternalLink {
-                        text: "get your key ↗"
-                        url: wizardRoot.sgdbUrl
-                    }
-                }
-
-                LabelledField {
-                    id: sgdbField
-                    label: "API Key"
-                    hint: "paste your SteamGridDB api key"
-                    echoMode: TextInput.Password
-                    alreadySet: wizardRoot.api.credentialStatus().steamgriddb
-                }
-
-                Item { Layout.fillHeight: true }
-            }
-
-            // 2 — Catalog
-            ColumnLayout {
-                spacing: 18
-
-                Text {
-                    text: "Build the Discover catalog"
-                    color: Theme.textPrimary
-                    font.pixelSize: 26
-                    font.bold: true
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    lineHeight: 1.3
-                    color: Theme.textSecondary
-                    font.pixelSize: 14
-                    text: "Vortex can download around 13,000 games to recommend titles "
-                        + "you don't already own: rated games on every platform from IGDB, "
-                        + "plus well-reviewed games popular on Steam. This takes about five "
-                        + "minutes and only needs doing once."
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    visible: !wizardRoot.api.credentialStatus().igdb
-                    text: "IGDB credentials are not set, so this step is unavailable. "
-                        + "Your own library is still recommended normally."
-                    color: Theme.warning
-                    font.pixelSize: 12
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: Theme.divider
-                }
-
-                RowLayout {
-                    spacing: 12
-                    visible: wizardRoot.api.credentialStatus().igdb
-
-                    Rectangle {
-                        Layout.preferredWidth: 190
-                        Layout.preferredHeight: 42
-                        radius: 10
-                        color: wizardRoot.api.catalogRefreshing
-                                   ? Theme.bgRaised
-                                   : (catalogArea.containsMouse ? Theme.accent : Theme.bgRaised)
-                        border.width: 1
-                        border.color: wizardRoot.api.catalogRefreshing
-                                          ? Theme.borderControl
-                                          : (catalogArea.containsMouse ? Theme.focusRing : Theme.borderControl)
-
+                        Layout.topMargin: 4
                         Text {
-                            anchors.centerIn: parent
-                            text: wizardRoot.api.catalogRefreshing
-                                      ? "Downloading…"
-                                      : "Download catalog"
-                            font.pixelSize: 14
-                            font.bold: true
-                            color: wizardRoot.api.catalogRefreshing
-                                       ? Theme.textMuted
-                                       : (catalogArea.containsMouse ? Theme.textInverse : Theme.textPrimary)
+                            Layout.fillWidth: true
+                            text: "IGDB, through Twitch"
+                            color: Theme.textPrimary
+                            font.pixelSize: 19; font.weight: Font.Bold
                         }
+                        TextLink {
+                            text: "Create an app"
+                            onClicked: Qt.openUrlExternally(wizardRoot.igdbUrl)
+                        }
+                    }
+                    Prose {
+                        Layout.topMargin: -8
+                        text: "Set the OAuth redirect URL to http://localhost. It is not used. "
+                            + "The client secret is shown only once, at creation."
+                        color: Theme.textSecondary
+                        font.pixelSize: 15
+                    }
+                    LabelledField {
+                        id: idField
+                        label: "Client ID"
+                        hint: "Paste your Twitch application's client ID"
+                        alreadySet: wizardRoot.api.credentialStatus().igdb
+                    }
+                    LabelledField {
+                        id: secretField
+                        label: "Client secret"
+                        hint: "Paste your Twitch application's client secret"
+                        echoMode: TextInput.Password
+                        alreadySet: wizardRoot.api.credentialStatus().igdb
+                    }
 
-                        MouseArea {
-                            id: catalogArea
-                            anchors.fill: parent
-                            hoverEnabled: true
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Text {
+                            Layout.fillWidth: true
+                            text: "SteamGridDB"
+                            color: Theme.textPrimary
+                            font.pixelSize: 19; font.weight: Font.Bold
+                        }
+                        TextLink {
+                            text: "Get your key"
+                            onClicked: Qt.openUrlExternally(wizardRoot.sgdbUrl)
+                        }
+                    }
+                    LabelledField {
+                        id: sgdbField
+                        label: "API key"
+                        hint: "Paste your SteamGridDB API key"
+                        echoMode: TextInput.Password
+                        alreadySet: wizardRoot.api.credentialStatus().steamgriddb
+                    }
+                }
+
+                // 2 — Catalog
+                ColumnLayout {
+                    visible: wizardRoot.pane === 2
+                    spacing: 18
+
+                    Title { text: "Build the Discover catalog" }
+                    Prose {
+                        text: "Vortex can download around 13,000 games to recommend titles "
+                            + "you don't already own: rated games on every platform from IGDB, "
+                            + "plus well-reviewed games popular on Steam. This takes about five "
+                            + "minutes and only needs doing once."
+                    }
+                    Prose {
+                        visible: !wizardRoot.api.credentialStatus().igdb
+                        text: "IGDB credentials are not set, so this step is unavailable. "
+                            + "Your own library is still recommended normally."
+                        color: Theme.caution
+                        font.pixelSize: 16
+                    }
+                    RowLayout {
+                        spacing: 12
+                        visible: wizardRoot.api.credentialStatus().igdb
+                        PillButton {
+                            text: wizardRoot.api.catalogRefreshing ? "Downloading\u2026" : "Download catalog"
                             enabled: !wizardRoot.api.catalogRefreshing
-                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: {
                                 wizardRoot.statusIsError = false;
                                 wizardRoot.statusMessage =
-                                    "Downloading. You can keep using Vortex — "
+                                    "Downloading. You can keep using Vortex while "
                                     + "this runs in the background.";
                                 wizardRoot.api.refreshCatalog();
                             }
                         }
+                        BusyIndicator {
+                            running: wizardRoot.api.catalogRefreshing
+                            visible: running
+                            implicitWidth: 28
+                            implicitHeight: 28
+                        }
                     }
-
-                    BusyIndicator {
-                        running: wizardRoot.api.catalogRefreshing
-                        visible: running
-                        implicitWidth: 28
-                        implicitHeight: 28
+                    Prose {
+                        text: "Skipping is fine. Discover stays sparse until you run this "
+                            + "from Settings later."
+                        color: Theme.textSecondary
+                        font.pixelSize: 16
                     }
                 }
 
                 Text {
                     Layout.fillWidth: true
+                    visible: wizardRoot.statusMessage !== ""
+                    text: wizardRoot.statusMessage
                     wrapMode: Text.WordWrap
-                    text: "Skipping is fine — Discover stays sparse until you run this "
-                        + "from Settings later."
-                    color: Theme.textFaint
-                    font.pixelSize: 12
+                    color: wizardRoot.statusIsError ? Theme.dangerText : Theme.positiveText
+                    font.pixelSize: 16
                 }
 
-                Item { Layout.fillHeight: true }
-            }
-        }
-
-        // ── Status line ───────────────────────────────────────────────────
-        Text {
-            Layout.fillWidth: true
-            Layout.leftMargin: 36
-            Layout.rightMargin: 36
-            Layout.bottomMargin: 8
-            visible: wizardRoot.statusMessage !== ""
-            text: wizardRoot.statusMessage
-            wrapMode: Text.WordWrap
-            color: wizardRoot.statusIsError ? Theme.danger : Theme.positive
-            font.pixelSize: 12
-        }
-
-        // ── Footer ────────────────────────────────────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 72
-            color: Theme.bgSunken
-            radius: 20
-
-            // The radius above rounds all four corners; cover the top two so
-            // the footer reads as joined to the pane rather than floating.
-            Rectangle {
-                anchors.top: parent.top
-                width: parent.width
-                height: 20
-                color: Theme.bgSunken
-            }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 36
-                anchors.rightMargin: 36
-                spacing: 12
-
-                // Step dots
-                Row {
-                    spacing: 6
-                    Repeater {
-                        model: 3
-                        delegate: Rectangle {
-                            id: stepDot
-                            required property int index
-                            width: 7
-                            height: 7
-                            radius: 4
-                            color: stepDot.index === wizardRoot.pane ? Theme.accent : Theme.bgInert
-                        }
-                    }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                // Skip — a peer of Continue, not fine print. The whole wizard
-                // is optional and the UI should not pretend otherwise.
-                Rectangle {
-                    Layout.preferredWidth: 96
-                    Layout.preferredHeight: 40
-                    radius: 10
-                    color: skipArea.containsMouse ? Theme.bgActive : "transparent"
-                    border.width: 1
-                    border.color: Theme.borderControl
-
-                    Text {
-                        anchors.centerIn: parent
+                // Skip is a peer of Continue, not fine print. The whole setup is
+                // optional and the UI should not pretend otherwise.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 10
+                    spacing: 10
+                    PillButton {
                         text: wizardRoot.pane === 2 ? "Skip" : "Skip all"
-                        color: Theme.textSecondary
-                        font.pixelSize: 13
-                    }
-                    MouseArea {
-                        id: skipArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
                         onClicked: wizardRoot.finish()
                     }
-                }
-
-                Rectangle {
-                    visible: wizardRoot.pane > 0
-                    Layout.preferredWidth: 88
-                    Layout.preferredHeight: 40
-                    radius: 10
-                    color: backArea.containsMouse ? Theme.bgActive : "transparent"
-                    border.width: 1
-                    border.color: Theme.borderControl
-
-                    Text {
-                        anchors.centerIn: parent
+                    Item { Layout.fillWidth: true }
+                    PillButton {
+                        visible: wizardRoot.pane > 0
                         text: "Back"
-                        color: Theme.textSecondary
-                        font.pixelSize: 13
+                        onClicked: wizardRoot.back()
                     }
-                    MouseArea {
-                        id: backArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            wizardRoot.statusMessage = "";
-                            wizardRoot.pane = wizardRoot.pane - 1;
-                        }
-                    }
-                }
-
-                Rectangle {
-                    Layout.preferredWidth: 130
-                    Layout.preferredHeight: 40
-                    radius: 10
-                    color: nextArea.containsMouse ? Theme.accent : Theme.bgRaised
-                    border.width: 1
-                    border.color: nextArea.containsMouse ? Theme.focusRing : Theme.borderControl
-
-                    Text {
-                        anchors.centerIn: parent
+                    PillButton {
                         text: wizardRoot.pane === 2 ? "Finish" : "Continue"
-                        color: nextArea.containsMouse ? Theme.textInverse : Theme.textPrimary
-                        font.pixelSize: 14
-                        font.bold: true
-                    }
-                    MouseArea {
-                        id: nextArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (wizardRoot.pane === 0) {
-                                wizardRoot.statusMessage = "";
-                                wizardRoot.pane = 1;
-                            } else if (wizardRoot.pane === 1) {
-                                wizardRoot.saveAndAdvance();
-                            } else {
-                                wizardRoot.finish();
-                            }
-                        }
+                        kind: "primary"
+                        onClicked: wizardRoot.next()
                     }
                 }
             }

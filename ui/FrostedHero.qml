@@ -112,7 +112,7 @@ Rectangle {
             hero.redecode(img)
     }
 
-    color: Theme.bgRaised
+    color: ClassicTheme.bgRaised
     radius: 20
     // Layer + clip keeps the images inside the window's curved edges.
     layer.enabled: true
@@ -411,14 +411,14 @@ Rectangle {
             GradientStop { position: hero.frac(hero.shadeTop); color: "transparent" }
             GradientStop {
                 position: hero.frac(hero.shadeTop + (hero.shadeEnd - hero.shadeTop) * 0.35)
-                color: Qt.alpha(Theme.bgPanel, 0.06)
+                color: Qt.alpha(ClassicTheme.bgPanel, 0.06)
             }
             GradientStop {
                 position: hero.frac(hero.shadeTop + (hero.shadeEnd - hero.shadeTop) * 0.7)
-                color: Qt.alpha(Theme.bgPanel, 0.25)
+                color: Qt.alpha(ClassicTheme.bgPanel, 0.25)
             }
-            GradientStop { position: hero.frac(hero.shadeEnd); color: Qt.alpha(Theme.bgPanel, 0.5) }
-            GradientStop { position: 1.0; color: Theme.bgPanel }
+            GradientStop { position: hero.frac(hero.shadeEnd); color: Qt.alpha(ClassicTheme.bgPanel, 0.5) }
+            GradientStop { position: 1.0; color: ClassicTheme.bgPanel }
         }
     }
 

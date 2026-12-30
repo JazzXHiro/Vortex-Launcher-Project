@@ -27,7 +27,7 @@ Item {
         preferredRendererType: Shape.CurveRenderer
 
         ShapePath {
-            fillColor: Theme.glassChipLedge
+            fillColor: ClassicTheme.glassChipLedge
             strokeWidth: -1
 
             startX: 0; startY: chip.r
@@ -63,10 +63,10 @@ Item {
         height: chip.faceHeight
         radius: chip.r
         border.width: 1
-        border.color: Theme.glassChipRim
+        border.color: ClassicTheme.glassChipRim
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.glassChipTop }
-            GradientStop { position: 1.0; color: Theme.glassChipBottom }
+            GradientStop { position: 0.0; color: ClassicTheme.glassChipTop }
+            GradientStop { position: 1.0; color: ClassicTheme.glassChipBottom }
         }
 
         // The light catching the top edge, fading out before the round ends.
@@ -75,9 +75,9 @@ Item {
             width: parent.width - chip.faceHeight; height: 1
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.alpha(Theme.gloss, 0.0) }
-                GradientStop { position: 0.5; color: Qt.alpha(Theme.gloss, 0.55) }
-                GradientStop { position: 1.0; color: Qt.alpha(Theme.gloss, 0.0) }
+                GradientStop { position: 0.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
+                GradientStop { position: 0.5; color: Qt.alpha(ClassicTheme.gloss, 0.55) }
+                GradientStop { position: 1.0; color: Qt.alpha(ClassicTheme.gloss, 0.0) }
             }
         }
 
@@ -85,7 +85,7 @@ Item {
             id: chipText
             anchors.centerIn: parent
             text: chip.label
-            color: Theme.textPrimary
+            color: ClassicTheme.textPrimary
             font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 0.4

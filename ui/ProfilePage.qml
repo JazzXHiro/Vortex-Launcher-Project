@@ -13,15 +13,11 @@ Item {
 
     property var api: vortexApi
     property bool current: false           // it is the page showing
-    // Its entrance is over. The close button comes up under the button that
-    // opens the page, so a double click there would shut it again.
-    property bool landed: true
     property bool backgrounded: false
     property bool padInControl: false
 
     signal openPlayed(bool finishedOnly)
     signal openWishlist()
-    signal closeRequested()
 
     property alias flick: flick
 
@@ -30,12 +26,9 @@ Item {
     readonly property bool ready: page.stats.ready === true
     readonly property bool empty: page.ready && page.stats.played === 0
 
-    // Drawn for a 1920 px window, and in proportion in any other.
-    readonly property real unit: Math.max(0.6, Math.min(1.5, page.width / 1920))
-
-    // How much of the page's grey lies over the banner's colour where it runs
-    // on behind the totals: enough for the labels to read on a white banner.
-    readonly property real totalsShade: 0.82
+    // The graph and the panels, in proportion to the page.
+    readonly property real unit: Math.max(0.75, Math.min(1, page.width / 1500))
+    readonly property real sidePad: Math.max(24, Math.min(56, Math.round(page.width * 0.038)))
 
     onCurrentChanged: {
         if (page.api)
@@ -63,7 +56,6 @@ Item {
     function showView(name) {
         page.view = name
         page.back = 0
-        viewMenu.open = false
     }
     function goBack() { if (page.activity.hasEarlier) page.back += 1 }
     function goForward() { if (page.back > 0) page.back -= 1 }
@@ -114,8 +106,7 @@ Item {
             rows.push({ label: "Adjust banner image", act: () => page.readjust("banner") })
         return rows
     }
-    readonly property var viewRows: ["Hourly", "Weekly", "Monthly"].map(
-        (name) => ({ label: name, on: name === page.view, act: () => page.showView(name) }))
+    readonly property var views: ["Hourly", "Weekly", "Monthly"]
 
     FileDialog {
         id: pictureDialog
@@ -142,7 +133,6 @@ Item {
 
     function closeMenus() {
         settingsMenu.open = false
-        viewMenu.open = false
     }
 
     // ── Controller ──────────────────────────────────────────────────────────
@@ -153,11 +143,11 @@ Item {
     readonly property bool editingName: nameInput.editing
     // Something handleBack() closes before the page itself.
     readonly property bool layered: page.modal || page.editingName || settingsMenu.open
-                                    || viewMenu.open || chart.listing
+                                    || chart.listing
     readonly property var sections: {
         const list = [["name", "settings"], ["played", "finished", "wishlisted"]]
         if (page.ready && !page.empty) {
-            list.push(["earlier", "later", "by"], ["chart"])
+            list.push(["Hourly", "Weekly", "Monthly", "earlier", "later"], ["chart"])
             if (genreToggle.visible)
                 list.push(["genres"])
         }
@@ -171,10 +161,10 @@ Item {
     }
     // Whether the pad's highlight is on this one.
     function onSpot(name) {
-        return page.padInControl && page.padSpot === name && !settingsMenu.open && !viewMenu.open
+        return page.padInControl && page.padSpot === name && !settingsMenu.open
     }
 
-    function openMenu() { return settingsMenu.open ? settingsMenu : viewMenu.open ? viewMenu : null }
+    function openMenu() { return settingsMenu.open ? settingsMenu : null }
 
     function navigate(direction) {
         if (page.modal) {
@@ -209,7 +199,7 @@ Item {
         page.padItem = Math.max(0, Math.min(count - 1, page.padItem + (direction === "right" ? 1 : -1)))
     }
     function reveal() {
-        const item = { name: header, played: statsRow, earlier: graphHead, chart: chart,
+        const item = { name: header, played: statsRow, Hourly: graphHead, chart: chart,
                        genres: genreToggle }[page.sections[page.padSection][0]]
         if (!item)
             return
@@ -243,7 +233,9 @@ Item {
         case "wishlisted": page.openWishlist(); break
         case "earlier":    page.goBack(); break
         case "later":      page.goForward(); break
-        case "by":         viewMenu.show(); break
+        case "Hourly":
+        case "Weekly":
+        case "Monthly":    page.showView(page.padSpot); break
         case "chart":      chart.toggleListing(); break
         case "genres":     page.allGenres = !page.allGenres; break
         }
@@ -274,15 +266,15 @@ Item {
     // [buttons, label] pairs for the strip along the bottom of the window.
     readonly property var padHints: {
         if (page.modal)
-            return [[["LS"], "MOVE"], [["RS"], "ZOOM"], [["X"], "RESET"], [["A"], "SAVE"], [["B"], "CANCEL"]]
-        if (settingsMenu.open || viewMenu.open)
-            return [[["A"], "CHOOSE"], [["B"], "CLOSE"]]
+            return [[["LS"], "Move"], [["RS"], "Zoom"], [["X"], "Reset"], [["A"], "Save"], [["B"], "Cancel"]]
+        if (settingsMenu.open)
+            return [[["A"], "Choose"], [["B"], "Close"]]
         if (nameInput.editing)
-            return [[["A"], "SAVE"], [["B"], "CANCEL"]]
-        const label = { name: "EDIT NAME", chart: chart.listing ? "CLOSE" : "SHOW GAMES",
-                        earlier: "EARLIER", later: "LATER", genres: page.allGenres ? "SHOW FEWER" : "SHOW ALL" }
-        return [[["A"], label[page.padSpot] || "OPEN"], [["RS"], "SCROLL"],
-                [["B"], "CLOSE"]]
+            return [[["A"], "Save"], [["B"], "Cancel"]]
+        const label = { name: "Edit name", chart: chart.listing ? "Close" : "Show games",
+                        Hourly: "Show", Weekly: "Show", Monthly: "Show", earlier: "Earlier", later: "Later", genres: page.allGenres ? "Show fewer" : "Show all" }
+        return [[["A"], label[page.padSpot] || "Open"], [["RS"], "Scroll"],
+                [["B"], "Close"]]
     }
 
     NumberAnimation {
@@ -305,23 +297,14 @@ Item {
         border.width: 2
     }
 
-    // The arrow beside a figure that leads somewhere, and in the period's buttons.
-    component Glyph: Text {
-        font.family: page.iconFont
-        font.pixelSize: 16 * page.unit
-        color: Theme.textPrimary
-    }
-
-    // One of the page's sections, a step lighter than the page.
+    // One of the page's sections.
     component Panel: Rectangle {
-        color: Theme.bgRaised
-        radius: 20 * page.unit
+        color: Theme.bgPanel
+        radius: 12
     }
     component PanelTitle: Text {
-        color: Theme.textSecondary
-        font.pixelSize: Math.max(14, 20 * page.unit)
-        height: 28 * page.unit
-        verticalAlignment: Text.AlignVCenter
+        color: Theme.textPrimary
+        font.pixelSize: 21; font.weight: Font.Bold; font.letterSpacing: -0.4
     }
 
     // A list of choices under its button. rows: [{ label, on, act }].
@@ -332,9 +315,9 @@ Item {
         property int at: 0
         visible: open
         height: list.height + 12
-        radius: 14
-        color: Theme.bgActive
-        border.color: Theme.borderControl
+        radius: 8
+        color: Theme.bgPop
+        border.color: Theme.popBorder
 
         function show() {
             page.closeMenus()
@@ -371,25 +354,18 @@ Item {
                     required property int index
                     readonly property bool on: choice.modelData.on === true
                     width: list.width
-                    height: Math.max(34, 46 * page.unit)
-                    radius: 8
+                    height: 44
+                    radius: 4
                     color: choiceArea.containsMouse || (page.padInControl && choices.at === choice.index)
-                           ? Theme.bgInert
-                           : choice.on && !page.padInControl ? Theme.bgEmphasis : "transparent"
+                           ? Theme.popHover
+                           : "transparent"
                     Text {
                         anchors { left: parent.left; leftMargin: 12; right: parent.right
                                   rightMargin: 12; verticalCenter: parent.verticalCenter }
                         elide: Text.ElideRight
                         text: choice.modelData.label
                         color: choice.on ? Theme.textPrimary : Theme.textBody
-                        font.pixelSize: Math.max(14, 18 * page.unit)
-                    }
-                    // With the pad, the fill is where it is; this is what is set.
-                    Glyph {
-                        visible: choice.on && page.padInControl
-                        anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                        text: String.fromCharCode(0xE73E)   // checkmark
-                        color: Theme.steamAccent
+                        font.pixelSize: 16
                     }
                     MouseArea {
                         id: choiceArea
@@ -413,57 +389,41 @@ Item {
         property string note
         property string spot
         property bool link: true
+        readonly property bool lit: figureArea.containsMouse && !page.padInControl
         signal clicked()
-        height: 168 * page.unit
+        height: figureColumn.height
 
-        Rectangle {
-            anchors.fill: parent
-            visible: figureArea.containsMouse
-            color: Theme.glassChipBottom
-        }
+        Accessible.role: figure.link ? Accessible.Button : Accessible.StaticText
+        Accessible.name: figure.value + " " + figure.label
+        Accessible.onPressAction: figure.clicked()
+
+        HoverFill { shown: figure.lit; reachY: 10; radius: 12 }
         Column {
             id: figureColumn
-            x: 48 * page.unit
-            y: 26 * page.unit
-            spacing: 2 * page.unit
-            Row {
-                spacing: 8 * page.unit
-                Text {
-                    text: figure.label
-                    color: figureArea.containsMouse ? Theme.textPrimary : Theme.textSecondary
-                    font.pixelSize: Math.max(13, 20 * page.unit)
-                }
-                Glyph {
-                    visible: figure.link
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: String.fromCharCode(0xE76C)
-                    font.pixelSize: Math.max(9, 12 * page.unit)
-                    color: figureArea.containsMouse ? Theme.textPrimary : Theme.textSecondary
-                }
+            width: parent.width
+            Text {
+                text: figure.value
+                color: Theme.textPrimary
+                font { pixelSize: 46; weight: Font.Black; letterSpacing: -1.6 }
+                lineHeight: 0.95
             }
-            Row {
-                spacing: 16 * page.unit
-                Text {
-                    id: figureValue
-                    text: figure.value
-                    color: Theme.textPrimary
-                    font { pixelSize: 68 * page.unit; weight: Font.DemiBold; letterSpacing: -1 }
-                    lineHeight: 0.9
-                }
-                Text {
-                    anchors.baseline: figureValue.baseline
-                    visible: figure.note !== ""
-                    text: figure.note
-                    color: Theme.textSecondary
-                    font.pixelSize: Math.max(12, 18 * page.unit)
-                }
+            Text {
+                width: parent.width
+                text: figure.label
+                color: figure.lit ? Theme.textPrimary : Theme.textSecondary
+                font.pixelSize: 17
+                elide: Text.ElideRight
+            }
+            Text {
+                width: parent.width
+                visible: figure.note !== ""
+                text: figure.note
+                color: Theme.textMuted
+                font.pixelSize: 14
+                elide: Text.ElideRight
             }
         }
-        Item {
-            anchors { fill: parent; leftMargin: 24 * page.unit; rightMargin: 24 * page.unit
-                      topMargin: 14 * page.unit; bottomMargin: 14 * page.unit }
-            FocusRing { spot: figure.spot; radius: 14 }
-        }
+        FocusRing { spot: figure.spot; anchors.margins: -10; radius: 12 }
         MouseArea {
             id: figureArea
             anchors.fill: parent
@@ -473,32 +433,6 @@ Item {
             onClicked: figure.clicked()
         }
     }
-
-    component ArrowButton: Rectangle {
-        id: arrow
-        property string glyph
-        property string spot
-        property bool usable: true
-        signal clicked()
-        width: 48 * page.unit; height: width; radius: 12 * page.unit
-        color: arrowArea.containsMouse && arrow.usable ? Theme.bgInert : "transparent"
-        Glyph {
-            anchors.centerIn: parent
-            text: arrow.glyph
-            color: arrow.usable ? Theme.textPrimary : Theme.textFaint
-        }
-        FocusRing { spot: arrow.spot; anchors.margins: 0; radius: arrow.radius }
-        MouseArea {
-            id: arrowArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: arrow.usable ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: arrow.clicked()
-        }
-    }
-
-    readonly property string iconFont: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
-                                       ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
 
     // ── The page ────────────────────────────────────────────────────────────
     Flickable {
@@ -517,25 +451,17 @@ Item {
             width: flick.width
             height: Math.max(flick.height, sheet.height)
             z: 20
-            visible: settingsMenu.open || viewMenu.open
+            visible: settingsMenu.open
             onPressed: page.closeMenus()
         }
-        // Both menus lie over the sheet rather than in it, above that.
+        // Lies over the sheet rather than in it, above that.
         Choices {
             id: settingsMenu
-            x: flick.width - width - closeButton.anchors.margins
-            y: settingsButton.y + settingsButton.height + 8
+            x: picturesButton.x + picturesButton.width - width
+            y: picturesButton.y + picturesButton.height + 8
             z: 30
-            width: Math.max(230, 280 * page.unit)
+            width: 250
             rows: page.menuRows
-        }
-        Choices {
-            id: viewMenu
-            x: graphPanel.x + graphHead.x + graphHead.width - width
-            y: graphPanel.y + graphHead.y + viewButton.height + 8
-            z: 30
-            width: viewButton.width
-            rows: page.viewRows
         }
 
         Column {
@@ -546,390 +472,296 @@ Item {
             Item {
                 id: header
                 width: sheet.width
-                height: 340 * page.unit
+                height: 306
 
                 Rectangle {
-                    id: avatar
-                    width: 420 * page.unit
-                    height: parent.height
-                    color: Theme.bgActive
-                    ProfileSilhouette {
+                    id: banner
+                    width: parent.width
+                    height: 240
+                    color: Theme.bgRaised
+
+                    // Until a banner is chosen, the most played game's artwork.
+                    Image {
                         anchors.fill: parent
-                        visible: !avatarPicture.shown
+                        visible: !bannerPicture.shown && status === Image.Ready
+                        source: page.current && !page.backgrounded && !page.profile.banner
+                                ? (page.stats.topArt || "") : ""
+                        sourceSize.width: 1920
+                        fillMode: Image.PreserveAspectCrop
+                        clip: true
+                        asynchronous: true
                     }
                     FittedPicture {
-                        id: avatarPicture
+                        id: bannerPicture
                         anchors.fill: parent
-                        picture: page.profile.avatar || null
+                        picture: page.profile.banner || null
                         wanted: page.current && !page.backgrounded
                     }
+                    // Down to the page, which the name stands on.
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.alpha(Theme.bgWindow, 0.1) }
+                            GradientStop { position: 0.3; color: Qt.alpha(Theme.bgWindow, 0.1) }
+                            GradientStop { position: 1.0; color: Theme.bgWindow }
+                        }
+                    }
                 }
 
-                Item {
-                    id: banner
-                    anchors { left: avatar.right; right: parent.right }
-                    height: parent.height
-
-                    // What the light behind the totals is taken from.
+                // A ring of the page round the picture, off the banner.
+                Rectangle {
+                    x: page.sidePad; y: 168
+                    width: 136; height: 136; radius: 68
+                    color: Theme.bgWindow
                     Rectangle {
-                        id: bannerArt
-                        anchors.fill: parent
-                        color: Theme.steamBg
-
-                        // Until a banner is chosen, the most played game's artwork.
-                        Image {
+                        id: avatar
+                        anchors.centerIn: parent
+                        width: 128; height: 128
+                        color: Theme.bgActive
+                        layer.enabled: true
+                        layer.smooth: true
+                        layer.effect: RoundedCorners { radius: 64 }
+                        ProfileSilhouette {
                             anchors.fill: parent
-                            visible: !bannerPicture.shown && status === Image.Ready
-                            source: page.current && !page.backgrounded && !page.profile.banner
-                                    ? (page.stats.topArt || "") : ""
-                            sourceSize.width: 1920
-                            fillMode: Image.PreserveAspectCrop
-                            clip: true
-                            asynchronous: true
+                            visible: !avatarPicture.shown
                         }
                         FittedPicture {
-                            id: bannerPicture
+                            id: avatarPicture
                             anchors.fill: parent
-                            picture: page.profile.banner || null
+                            picture: page.profile.avatar || null
                             wanted: page.current && !page.backgrounded
                         }
-                        // Keeps the name readable on any picture.
-                        Rectangle {
-                            width: parent.width * 0.62
-                            height: parent.height
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: Qt.alpha(Theme.artScrim, 0.7) }
-                                GradientStop { position: 0.55; color: Qt.alpha(Theme.artScrim, 0.35) }
-                                GradientStop { position: 1.0; color: Qt.alpha(Theme.artScrim, 0) }
-                            }
-                        }
                     }
-                    // Down to the shade the totals start from.
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 130 * page.unit
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.alpha(Theme.bgPanel, 0) }
-                            GradientStop { position: 1.0; color: Qt.alpha(Theme.bgPanel, page.totalsShade) }
-                        }
-                    }
+                }
 
-                    // ── Name ────────────────────────────────────────────────
-                    Item {
-                        id: nameBox
-                        x: 48 * page.unit
-                        anchors { bottom: parent.bottom; bottomMargin: 24 * page.unit }
-                        width: Math.min(nameInput.editing ? nameLimit : nameText.implicitWidth + 60 * page.unit,
-                                        nameLimit)
-                        height: 108 * page.unit
-                        readonly property real nameLimit: banner.width - 96 * page.unit
-
-                        Text {
-                            id: nameText
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(implicitWidth, nameBox.nameLimit - 60 * page.unit)
-                            visible: !nameInput.editing
-                            elide: Text.ElideRight
-                            text: page.profile.name || ""
-                            color: Theme.textPrimary
-                            font { pixelSize: 88 * page.unit; bold: true; letterSpacing: -1 }
-                        }
-                        Glyph {
-                            anchors { left: nameText.right; leftMargin: 20 * page.unit
-                                      verticalCenter: parent.verticalCenter }
-                            visible: !nameInput.editing && (nameArea.containsMouse || page.onSpot("name"))
-                            text: String.fromCharCode(0xE70F)   // pencil
-                            font.pixelSize: 26 * page.unit
-                            color: Theme.textBody
-                        }
-                        MouseArea {
-                            id: nameArea
-                            anchors.fill: parent
-                            visible: !nameInput.editing
-                            hoverEnabled: true
-                            cursorShape: Qt.IBeamCursor
-                            onClicked: nameInput.begin()
-                        }
-                        FocusRing {
-                            spot: "name"
-                            visible: page.onSpot("name") && !nameInput.editing
-                            anchors.leftMargin: -12
-                            radius: 12
-                        }
-
-                        Rectangle {
-                            anchors { fill: parent; leftMargin: -12 }
-                            visible: nameInput.editing
-                            color: Theme.overlayButton
-                            radius: 12
-                            border.color: Theme.focusRing
-                        }
-                        TextInput {
-                            id: nameInput
-                            property bool editing: false
-                            // The caret and the letters stay where the name stood.
-                            anchors { fill: parent; rightMargin: 12 }
-                            visible: nameInput.editing
-                            verticalAlignment: TextInput.AlignVCenter
-                            clip: true
-                            maximumLength: 32
-                            color: Theme.textPrimary
-                            selectionColor: Theme.steamAccent
-                            selectedTextColor: Theme.textInverse
-                            selectByMouse: true
-                            font: nameText.font
-
-                            function begin() {
-                                page.closeMenus()
-                                nameInput.text = nameText.text
-                                nameInput.editing = true
-                                nameInput.forceActiveFocus()
-                                nameInput.selectAll()
-                            }
-                            function leave(keep) {
-                                if (!nameInput.editing)
-                                    return
-                                nameInput.editing = false
-                                if (keep)
-                                    page.api.setProfileName(nameInput.text)
-                                nameInput.focus = false
-                            }
-                            onAccepted: nameInput.leave(true)
-                            onActiveFocusChanged: if (!activeFocus) nameInput.leave(true)
-                            Keys.onEscapePressed: nameInput.leave(false)
-                        }
-                    }
+                // ── Name ────────────────────────────────────────────────────
+                Item {
+                    id: nameBox
+                    x: page.sidePad + 136 + 24
+                    y: 204
+                    width: nameInput.editing ? Math.min(460, nameLimit)
+                                             : Math.min(nameText.implicitWidth + 54, nameLimit)
+                    height: 64
+                    readonly property real nameLimit: picturesButton.x - x - 24
 
                     Text {
-                        anchors { left: parent.left; leftMargin: 48 * page.unit
-                                  top: parent.top; topMargin: 32 }
-                        visible: page.pictureError !== ""
-                        text: page.pictureError
-                        color: Theme.dangerText
-                        font.pixelSize: 18
-                        // Readable over any banner.
-                        Rectangle {
-                            z: -1
-                            anchors { fill: parent; margins: -8 }
-                            radius: 8
-                            color: Theme.scrim
-                        }
+                        id: nameText
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, nameBox.nameLimit - 54)
+                        visible: !nameInput.editing
+                        elide: Text.ElideRight
+                        text: page.profile.name || ""
+                        color: Theme.textPrimary
+                        font { pixelSize: 40; weight: Font.Black; letterSpacing: -1.4 }
+                    }
+                    RoundButton {
+                        id: renameButton
+                        anchors { left: nameText.right; leftMargin: 14; verticalCenter: parent.verticalCenter }
+                        visible: !nameInput.editing
+                        icon: "pen"; label: "Edit name"; quiet: true; iconSize: 18
+                        mouseInControl: !page.padInControl
+                        onClicked: nameInput.begin()
+                    }
+                    MouseArea {
+                        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                        width: nameText.width
+                        visible: !nameInput.editing
+                        cursorShape: Qt.IBeamCursor
+                        onClicked: nameInput.begin()
+                    }
+                    FocusRing {
+                        spot: "name"
+                        visible: page.onSpot("name") && !nameInput.editing
+                        anchors.leftMargin: -12
+                        radius: 12
                     }
 
-                    // ── Settings ────────────────────────────────────────────
                     Rectangle {
-                        id: settingsButton
-                        // Beside the close button, and its twin.
-                        anchors { right: parent.right; rightMargin: 20 + closeButton.width + 10
-                                  top: parent.top; topMargin: 20 }
-                        width: closeButton.width; height: width; radius: closeButton.radius
-                        color: settingsArea.containsMouse || settingsMenu.open ? Theme.bgEmphasis
-                                                                              : Theme.overlayButton
-                        border.color: Theme.filterBoxEdge
-                        Glyph {
-                            anchors.centerIn: parent
-                            text: String.fromCharCode(0xE713)   // gear
-                            font.pixelSize: 22
+                        anchors { fill: parent; leftMargin: -12 }
+                        visible: nameInput.editing
+                        color: Theme.bgInput
+                        radius: 8
+                        border.width: 2
+                        border.color: Theme.focusRing
+                    }
+                    TextInput {
+                        id: nameInput
+                        property bool editing: false
+                        // The caret and the letters stay where the name stood.
+                        anchors { fill: parent; rightMargin: 12 }
+                        visible: nameInput.editing
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        maximumLength: 32
+                        color: Theme.textPrimary
+                        selectionColor: Theme.blue
+                        selectedTextColor: Theme.inkOnBlue
+                        selectByMouse: true
+                        font: nameText.font
+
+                        function begin() {
+                            page.closeMenus()
+                            nameInput.text = nameText.text
+                            nameInput.editing = true
+                            nameInput.forceActiveFocus()
+                            nameInput.selectAll()
                         }
-                        FocusRing { spot: "settings"; radius: 14 }
-                        MouseArea {
-                            id: settingsArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: settingsMenu.open ? page.closeMenus() : settingsMenu.show()
+                        function leave(keep) {
+                            if (!nameInput.editing)
+                                return
+                            nameInput.editing = false
+                            if (keep)
+                                page.api.setProfileName(nameInput.text)
+                            nameInput.focus = false
                         }
+                        onAccepted: nameInput.leave(true)
+                        onActiveFocusChanged: if (!activeFocus) nameInput.leave(true)
+                        Keys.onEscapePressed: nameInput.leave(false)
                     }
                 }
+
+                Text {
+                    anchors { left: parent.left; leftMargin: page.sidePad; top: parent.top; topMargin: 24 }
+                    visible: page.pictureError !== ""
+                    text: page.pictureError
+                    color: Theme.dangerText
+                    font.pixelSize: 16
+                    // Readable over any banner.
+                    Rectangle {
+                        z: -1
+                        anchors { fill: parent; margins: -10 }
+                        radius: 8
+                        color: Theme.overlayStrong
+                    }
+                }
+
+                PillButton {
+                    id: picturesButton
+                    x: parent.width - page.sidePad - width
+                    y: 214
+                    text: "Edit pictures"
+                    focused: page.onSpot("settings")
+                    mouseInControl: !page.padInControl
+                    onClicked: settingsMenu.open ? page.closeMenus() : settingsMenu.show()
+                }
             }
+
+            Item { width: 1; height: 34 }
 
             // ── Totals ──────────────────────────────────────────────────────
-            Item {
+            Row {
                 id: statsRow
-                width: sheet.width
-                height: 168 * page.unit
-
-                // The foot of the banner turned over and blurred, so its colour
-                // runs on down behind the figures; on the left, turned over
-                // sideways as well, to carry on under the profile picture.
-                Item {
-                    anchors.fill: parent
-                    layer.enabled: true
-                    layer.smooth: true
-                    layer.textureSize: Qt.size(Math.max(1, Math.ceil(width / 8)),
-                                               Math.max(1, Math.ceil(height / 8)))
-                    layer.effect: MultiEffect {
-                        blurEnabled: true
-                        blur: 1.0
-                        blurMax: 48
-                        autoPaddingEnabled: false
-                    }
-                    ShaderEffectSource {
-                        id: bannerFoot
-                        x: avatar.width
-                        width: banner.width; height: parent.height
-                        sourceItem: bannerArt
-                        sourceRect: Qt.rect(0, banner.height - height, width, height)
-                        textureSize: Qt.size(Math.max(1, Math.ceil(width / 4)),
-                                             Math.max(1, Math.ceil(height / 4)))
-                        transform: Scale { origin.y: bannerFoot.height / 2; yScale: -1 }
-                    }
-                    ShaderEffectSource {
-                        id: bannerFootLeft
-                        width: avatar.width; height: parent.height
-                        sourceItem: bannerArt
-                        sourceRect: Qt.rect(0, banner.height - height, width, height)
-                        textureSize: Qt.size(Math.max(1, Math.ceil(width / 4)),
-                                             Math.max(1, Math.ceil(height / 4)))
-                        transform: Scale { origin.x: bannerFootLeft.width / 2; origin.y: bannerFootLeft.height / 2
-                                           xScale: -1; yScale: -1 }
-                    }
+                x: page.sidePad
+                readonly property real slot: (sheet.width - 2 * page.sidePad) / 4
+                Figure {
+                    width: statsRow.slot - 16
+                    label: "Played"
+                    value: page.ready ? page.whole(page.stats.played) : "–"
+                    note: page.stats.overAnHour > 0 ? page.whole(page.stats.overAnHour) + " over 1 hour" : ""
+                    spot: "played"
+                    onClicked: page.openPlayed(false)
                 }
-                Rectangle {
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.alpha(Theme.bgPanel, page.totalsShade) }
-                        GradientStop { position: 1.0; color: Theme.bgPanel }
-                    }
+                spacing: 16
+                Figure {
+                    width: statsRow.slot - 16
+                    label: "Hours played"
+                    value: page.ready ? page.hours(page.stats.seconds) : "–"
+                    link: false
                 }
-
-                Row {
-                    Figure {
-                        width: avatar.width
-                        label: "Played"
-                        value: page.ready ? page.whole(page.stats.played) : "–"
-                        note: page.stats.overAnHour > 0 ? page.whole(page.stats.overAnHour) + " over 1 hour" : ""
-                        spot: "played"
-                        onClicked: page.openPlayed(false)
-                    }
-                    Figure {
-                        width: banner.width / 3
-                        label: "Hours played"
-                        value: page.ready ? page.hours(page.stats.seconds) : "–"
-                        link: false
-                    }
-                    Figure {
-                        width: banner.width / 3
-                        label: "Finished games"
-                        value: page.ready ? page.whole(page.stats.finished) : "–"
-                        spot: "finished"
-                        onClicked: page.openPlayed(true)
-                    }
-                    Figure {
-                        width: banner.width / 3
-                        label: "Wishlisted games"
-                        value: page.whole(page.api ? page.api.wishlistGames.length : 0)
-                        spot: "wishlisted"
-                        onClicked: page.openWishlist()
-                    }
+                Figure {
+                    width: statsRow.slot - 16
+                    label: "Finished games"
+                    value: page.ready ? page.whole(page.stats.finished) : "–"
+                    spot: "finished"
+                    onClicked: page.openPlayed(true)
+                }
+                Figure {
+                    width: statsRow.slot - 16
+                    label: "Wishlisted games"
+                    value: page.whole(page.api ? page.api.wishlistGames.length : 0)
+                    spot: "wishlisted"
+                    onClicked: page.openWishlist()
                 }
             }
 
-            Text {
+            Column {
                 visible: page.empty
                 width: sheet.width
                 topPadding: 100
-                horizontalAlignment: Text.AlignHCenter
-                text: "NOTHING PLAYED YET\nLaunch a game and your hours and genres show up here"
-                color: Theme.textSecondary
-                font { pixelSize: 16; bold: true; letterSpacing: 2 }
+                spacing: 8
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Nothing played yet"
+                    color: Theme.textPrimary
+                    font.pixelSize: 24; font.weight: Font.Bold
+                }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Launch a game and your hours and genres show up here."
+                    color: Theme.textSecondary
+                    font.pixelSize: 16
+                }
             }
 
-            Item { width: 1; height: 16 * page.unit }
+            Item { width: 1; height: 40 }
 
             // ── Playing time ────────────────────────────────────────────────
             Panel {
                 id: graphPanel
                 visible: page.ready && !page.empty
-                x: 24 * page.unit
+                x: page.sidePad
                 width: sheet.width - 2 * x
-                height: chart.y + chart.height + 24 * page.unit
+                height: chart.y + chart.height + 24
 
                 Item {
                     id: graphHead
-                    x: 24 * page.unit
-                    y: 28 * page.unit
+                    x: 24
+                    y: 24
                     width: parent.width - 2 * x
-                    height: 96 * page.unit
+                    height: 72
 
                     PanelTitle { text: "Playing time" }
-                    Text {
-                        y: 28 * page.unit
-                        text: chart.duration(page.activity.seconds || 0)
-                        color: Theme.textPrimary
-                        font { pixelSize: 48 * page.unit; weight: Font.DemiBold; letterSpacing: -0.5 }
+                    Row {
+                        y: 32
+                        spacing: 0
+                        Text {
+                            text: chart.duration(page.activity.seconds || 0)
+                            color: Theme.textPrimary
+                            font { pixelSize: 17; weight: Font.Bold }
+                        }
+                        Text {
+                            text: page.activity.label ? ", " + page.activity.label : ""
+                            color: Theme.textBody
+                            font.pixelSize: 17
+                        }
                     }
 
                     Row {
                         anchors.right: parent.right
-                        spacing: 24 * page.unit
-
-                        Rectangle {
-                            width: period.width
-                            height: 48 * page.unit
-                            radius: 12 * page.unit
-                            color: Theme.bgControl
-                            Row {
-                                id: period
-                                ArrowButton {
-                                    glyph: String.fromCharCode(0xE76B)
-                                    spot: "earlier"
-                                    usable: page.activity.hasEarlier === true
-                                    onClicked: page.goBack()
-                                }
-                                Text {
-                                    width: Math.max(implicitWidth, 220 * page.unit)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: page.activity.label || ""
-                                    color: Theme.textBody
-                                    font.pixelSize: Math.max(13, 18 * page.unit)
-                                }
-                                ArrowButton {
-                                    glyph: String.fromCharCode(0xE76C)
-                                    spot: "later"
-                                    usable: page.back > 0
-                                    onClicked: page.goForward()
-                                }
-                            }
+                        spacing: 8
+                        SegmentedPicker {
+                            anchors.verticalCenter: parent.verticalCenter
+                            options: page.views.map((name) => ({ value: name, label: name }))
+                            value: page.view
+                            mouseInControl: !page.padInControl
+                            focusedIndex: page.padInControl ? page.views.indexOf(page.padSpot) : -1
+                            onPicked: (name) => page.showView(name)
                         }
-                        Row {
-                            spacing: 12 * page.unit
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "By"
-                                color: Theme.textSecondary
-                                font.pixelSize: Math.max(13, 18 * page.unit)
-                            }
-                            Rectangle {
-                                id: viewButton
-                                width: Math.max(130, 170 * page.unit)
-                                height: 48 * page.unit
-                                radius: 12 * page.unit
-                                color: viewArea.containsMouse || viewMenu.open ? Theme.bgInert : Theme.bgControl
-                                Text {
-                                    anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
-                                    text: page.view
-                                    color: Theme.textPrimary
-                                    font.pixelSize: Math.max(13, 18 * page.unit)
-                                }
-                                Glyph {
-                                    anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                                    text: String.fromCharCode(0xE70D)   // chevron down
-                                    font.pixelSize: 12
-                                    color: Theme.textSecondary
-                                }
-                                FocusRing { spot: "by"; anchors.margins: 0; radius: viewButton.radius }
-                                MouseArea {
-                                    id: viewArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: viewMenu.open ? page.closeMenus() : viewMenu.show()
-                                }
-                            }
+                        RoundButton {
+                            size: 44; icon: "left"; label: "Earlier"; quiet: true
+                            enabled: page.activity.hasEarlier === true
+                            mouseInControl: !page.padInControl
+                            onClicked: page.goBack()
+                            FocusRing { spot: "earlier"; anchors.margins: 0; radius: Theme.hoverRadius }
+                        }
+                        RoundButton {
+                            size: 44; icon: "right"; label: "Later"; quiet: true
+                            enabled: page.back > 0
+                            mouseInControl: !page.padInControl
+                            onClicked: page.goForward()
+                            FocusRing { spot: "later"; anchors.margins: 0; radius: Theme.hoverRadius }
                         }
                     }
                 }
@@ -938,9 +770,7 @@ Item {
                     x: graphHead.x
                     y: graphHead.y + graphHead.height
                     width: graphHead.width
-                    // So that the panel ends where the window does.
-                    height: Math.max(300 * page.unit,
-                                     Math.min(560 * page.unit, page.height - 696 * page.unit))
+                    height: Math.max(280, Math.min(460, page.height - 420))
                     unit: page.unit
                     activity: page.activity
                     atPresent: page.back === 0
@@ -955,24 +785,24 @@ Item {
                 }
             }
 
-            Item { width: 1; height: 24 * page.unit }
+            Item { width: 1; height: 24 }
 
             // ── Genres ──────────────────────────────────────────────────────
             Row {
                 id: genreRow
                 visible: graphPanel.visible
                 x: graphPanel.x
-                spacing: 24 * page.unit
+                spacing: 24
                 readonly property bool ranked: page.genresByGames.length > 0
-                readonly property real tall: Math.max(584 * page.unit, hoursColumn.height + 56 * page.unit)
+                readonly property real tall: Math.max(hoursColumn.height, rankColumn.height) + 48
 
                 Panel {
                     width: genreRow.ranked ? (graphPanel.width - genreRow.spacing) * 0.615 : graphPanel.width
                     height: genreRow.tall
                     Column {
                         id: hoursColumn
-                        x: 24 * page.unit
-                        y: 28 * page.unit
+                        x: 24
+                        y: 24
                         width: parent.width - 2 * x
                         PanelTitle { text: "Hours by genre" }
                         Item { width: 1; height: 20 * page.unit }
@@ -1005,7 +835,7 @@ Item {
                                                                 / page.mostGenreSeconds)
                                         height: parent.height
                                         radius: track.radius
-                                        color: hoursRow.modelData.known ? Theme.steamAccent : Theme.bgSwitchHandle
+                                        color: hoursRow.modelData.known ? Theme.blue : Theme.bgSwitchHandle
                                     }
                                 }
                                 Text {
@@ -1027,7 +857,7 @@ Item {
                             id: genreToggle
                             visible: graphPanel.visible && page.genres.length > page.genreLimit
                             text: page.allGenres ? "Show fewer" : "Show all " + page.genres.length + " genres"
-                            color: genreToggleArea.containsMouse ? Theme.linkHover : Theme.steamAccent
+                            color: genreToggleArea.containsMouse ? Theme.linkHover : Theme.blue
                             font.pixelSize: Math.max(14, 18 * page.unit)
                             FocusRing { spot: "genres"; anchors.margins: -8; radius: 8 }
                             MouseArea {
@@ -1051,8 +881,8 @@ Item {
 
                     Column {
                         id: rankColumn
-                        x: 24 * page.unit
-                        y: 28 * page.unit
+                        x: 24
+                        y: 24
                         width: parent.width - 2 * x
                         PanelTitle { text: "Most played genres" }
                         Item { width: 1; height: 20 * page.unit }
@@ -1071,7 +901,7 @@ Item {
                         Text {
                             height: 56 * page.unit
                             text: rankPanel.games(rankPanel.first.games)
-                            color: Theme.steamAccent
+                            color: Theme.blue
                             font.pixelSize: Math.max(14, 22 * page.unit)
                         }
                         Repeater {
@@ -1113,39 +943,6 @@ Item {
                     }
                 }
             }
-        }
-    }
-
-    // ── Close ───────────────────────────────────────────────────────────────
-    // Outside the Flickable, so it stays put while the page scrolls. For the
-    // mouse; the pad has Back.
-    Rectangle {
-        id: closeButton
-        readonly property bool hovered: closeArea.containsMouse && !page.padInControl
-        anchors { top: parent.top; right: parent.right; margins: 20 }
-        width: 44; height: 44; radius: 10
-        color: closeButton.hovered ? Theme.bgEmphasis : Theme.overlayButton
-        border.width: closeButton.hovered ? 2 : 1
-        border.color: closeButton.hovered ? Theme.focusRing : Theme.filterBoxEdge
-        scale: closeButton.hovered ? 1.1 : 1.0
-        Behavior on color { ColorAnimation { duration: 150 } }
-        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutQuart } }
-
-        Image {
-            anchors.centerIn: parent
-            width: 20; height: 20
-            source: "assets/close.png"
-            sourceSize { width: 40; height: 40 }
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-        }
-        MouseArea {
-            id: closeArea
-            anchors.fill: parent
-            enabled: page.landed
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: page.closeRequested()
         }
     }
 }

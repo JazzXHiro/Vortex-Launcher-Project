@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import Vortex
 
-// The profile page, over the whole window. It opens and closes the way the
-// details pages do (GameDetails.qml, ImpactStage.qml); only its size differs.
+// The profile page, under the bar and beside the side menu, as the details pages
+// are (GameDetails.qml).
 Popup {
     id: profileWindow
 
@@ -14,51 +14,37 @@ Popup {
     signal openPlayed(bool finishedOnly)
     signal openWishlist()
 
-    width: parent ? parent.width : 0
-    height: parent ? parent.height : 0
+    // The room main.qml leaves the pages.
+    property rect pageRect: Qt.rect(0, 0, parent ? parent.width : 0, parent ? parent.height : 0)
+    x: profileWindow.pageRect.x
+    y: profileWindow.pageRect.y
+    width: profileWindow.pageRect.width
+    height: profileWindow.pageRect.height
     padding: 0
-    modal: true; focus: true
-    // The launcher shades itself behind the page (ImpactStage.qml).
-    dim: false
+    modal: false; focus: true
+    closePolicy: Popup.NoAutoClose
     // An open menu or list is the first thing Escape closes; the name being
     // edited takes the key itself.
-    closePolicy: page.layered ? Popup.NoAutoClose : Popup.CloseOnEscape
     Shortcut {
         sequence: "Escape"
-        enabled: profileWindow.visible && page.layered && !page.modal && !page.editingName
-        onActivated: page.handleBack()
+        enabled: profileWindow.visible && !page.modal && !page.editingName
+        onActivated: if (!page.handleBack()) profileWindow.close()
     }
 
-    background: Rectangle { color: Theme.bgPanel }
-
-    // How long the page waits, unseen, for the launcher to go black.
-    property int enterDelay: 0
+    background: Rectangle { color: Theme.bgWindow }
 
     enter: Transition {
-        SequentialAnimation {
-            PropertyAction { property: "opacity"; value: 0.0 }
-            PropertyAction { property: "scale"; value: 1.06 }
-            PauseAnimation { duration: profileWindow.enterDelay }
-            ParallelAnimation {
-                NumberAnimation { property: "opacity"; to: 1.0; duration: 260; easing.type: Easing.OutCubic }
-                NumberAnimation { property: "scale"; to: 1.0; duration: 420; easing.type: Easing.OutQuint }
-            }
-        }
+        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; to: 0.0; duration: 180; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; to: 0.97; duration: 180; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; to: 0.0; duration: 110; easing.type: Easing.InCubic }
     }
 
     contentItem: ProfilePage {
         id: page
         current: profileWindow.visible
-        landed: profileWindow.opened
         backgrounded: profileWindow.backgrounded
         padInControl: profileWindow.padInControl
-        onCloseRequested: profileWindow.close()
         onOpenPlayed: (finishedOnly) => {
             profileWindow.openPlayed(finishedOnly)
             profileWindow.close()

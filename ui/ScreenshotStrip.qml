@@ -25,7 +25,7 @@ Column {
 
     spacing: 14
 
-    DetailsSectionTitle { text: "SCREENSHOTS" }
+    ClassicDetailsSectionTitle { text: "SCREENSHOTS" }
 
     ListView {
         id: shotList
@@ -58,7 +58,7 @@ Column {
             Rectangle {
                 anchors.centerIn: parent
                 width: 320; height: 180; radius: 10
-                color: Theme.bgRaised
+                color: ClassicTheme.bgRaised
                 clip: true
                 // See RoundedCorners.qml, and TrailerStrip's trailerRing for
                 // why the ring is its own child.
@@ -89,7 +89,7 @@ Column {
                     radius: parent.radius
                     color: "transparent"
                     border.width: 2
-                    border.color: shot.hovered ? Theme.focusRing : Theme.borderMuted
+                    border.color: shot.hovered ? ClassicTheme.focusRing : ClassicTheme.borderMuted
                 }
 
                 MouseArea {

@@ -397,10 +397,12 @@ Item {
         padding: 0
         closePolicy: Popup.CloseOnEscape
 
+        Overlay.modal: Rectangle { color: Theme.scrim }
+
         background: Rectangle {
-            color: Theme.bgSurface
-            radius: 12
-            border.color: Theme.borderQuiet
+            color: Theme.bgPop
+            radius: 14
+            border.color: Theme.popBorder
             border.width: 1
         }
 
@@ -410,9 +412,9 @@ Item {
             Rectangle {
                 id: addressBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
-                height: 48
-                radius: 12
-                color: Theme.steamBg
+                height: 60
+                radius: 14
+                color: Theme.bgPop
 
                 // Squares off the bottom corners against the page.
                 Rectangle {
@@ -431,34 +433,34 @@ Item {
                 }
 
                 Text {
+                    id: heading
+                    anchors { left: steamMark.right; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                    text: "Sign in to Steam"
+                    color: Theme.textPrimary
+                    font.pixelSize: 18; font.weight: Font.Bold
+                }
+                Text {
                     anchors {
-                        left: steamMark.right; leftMargin: 10
+                        left: heading.right; leftMargin: 14
                         right: closeButton.left; rightMargin: 10
-                        verticalCenter: parent.verticalCenter
+                        baseline: heading.baseline
                     }
                     text: loginLoader.item
                           ? ((String(loginLoader.item.url).startsWith("https://") ? "\u{1F512} " : "")
                              + steam.hostOf(loginLoader.item.url))
                           : ""
-                    color: Theme.steamAccent
-                    font.pixelSize: 13
+                    color: Theme.textSecondary
+                    font.pixelSize: 14
                     elide: Text.ElideRight
                 }
 
-                Text {
+                RoundButton {
                     id: closeButton
-                    anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                    text: "✕"
-                    color: closeArea.containsMouse ? Theme.textPrimary : Theme.textMuted
-                    font.pixelSize: 16
-                    MouseArea {
-                        id: closeArea
-                        anchors.fill: parent
-                        anchors.margins: -8
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: loginPopup.close()
-                    }
+                    anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    icon: "close"
+                    label: "Close"
+                    quiet: true
+                    onClicked: loginPopup.close()
                 }
             }
 

@@ -101,8 +101,9 @@ Popup {
 
     Overlay.modal: Rectangle { color: Theme.scrim }
     background: Rectangle {
-        color: Theme.bgPanel
-        border.color: Theme.borderStrong
+        color: Theme.bgPop
+        radius: 14
+        border.color: Theme.popBorder
         border.width: 1
     }
 
@@ -136,12 +137,12 @@ Popup {
             Text {
                 text: adjust.slot === "banner" ? "Adjust banner image" : "Adjust profile picture"
                 color: Theme.textPrimary
-                font.pixelSize: 32; font.weight: Font.DemiBold
+                font.pixelSize: 28; font.weight: Font.Bold; font.letterSpacing: -0.6
             }
             Text {
                 text: "Drag the picture to move it. Scroll or use the slider to zoom."
                 color: Theme.textSecondary
-                font.pixelSize: 20
+                font.pixelSize: 16
             }
         }
 
@@ -193,7 +194,7 @@ Popup {
                     visible: !adjust.loaded
                     text: image.status === Image.Error ? "The picture could not be shown." : "Opening the picture…"
                     color: Theme.textSecondary
-                    font.pixelSize: 18
+                    font.pixelSize: 16
                 }
 
                 MouseArea {
@@ -214,6 +215,16 @@ Popup {
                     }
                 }
             }
+            // What the round picture keeps of the square one.
+            Rectangle {
+                anchors.fill: frame
+                visible: adjust.slot !== "banner"
+                radius: width / 2
+                color: "transparent"
+                border.color: Theme.focusRing
+                border.width: 1
+                opacity: 0.6
+            }
             Rectangle {
                 anchors { fill: frame; margins: -2 }
                 color: "transparent"
@@ -230,7 +241,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Zoom"
                 color: Theme.textBody
-                font.pixelSize: 20
+                font.pixelSize: 16
             }
             Slider {
                 id: slider
@@ -257,7 +268,7 @@ Popup {
                     Rectangle {
                         width: slider.handle.x + slider.handle.width / 2
                         height: parent.height; radius: 3
-                        color: Theme.steamAccent
+                        color: Theme.blue
                     }
                 }
                 handle: Rectangle {
@@ -273,28 +284,28 @@ Popup {
                 horizontalAlignment: Text.AlignRight
                 text: Math.round(adjust.zoom * 100) + "%"
                 color: Theme.textBody
-                font.pixelSize: 20
+                font.pixelSize: 16
             }
         }
 
         Item {
             width: content.maxWidth
-            height: 48
-            ProfileButton {
-                label: "Reset"
+            height: 44
+            PillButton {
+                text: "Reset"
                 onClicked: adjust.reset()
             }
             Row {
                 anchors.right: parent.right
                 spacing: 12
-                ProfileButton {
-                    label: "Cancel"
+                PillButton {
+                    text: "Cancel"
                     onClicked: adjust.close()
                 }
-                ProfileButton {
-                    label: "Save"
-                    primary: true
-                    opacity: adjust.loaded ? 1 : 0.4
+                PillButton {
+                    text: "Save"
+                    kind: "primary"
+                    enabled: adjust.loaded
                     onClicked: adjust.save()
                 }
             }

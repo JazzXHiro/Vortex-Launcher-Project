@@ -3,10 +3,10 @@ import QtQuick
 import Vortex
 import "DetailsFormat.js" as Format
 
-// DETAILS: the facts list. IGDB's answer first; the game's own row (library
+// Details: the facts list. IGDB's answer first; the game's own row (library
 // or recommendation) answers wherever IGDB has nothing, so a game IGDB never
-// resolved still shows what the launcher knows about it. On a silver panel.
-GlossPanel {
+// resolved still shows what the launcher knows about it.
+DetailsPanel {
     id: factsSection
 
     property var details: ({})
@@ -48,55 +48,29 @@ GlossPanel {
         ].filter(function (fact) { return fact[1] !== "" })
     }
 
-    title: "DETAILS"
+    title: "Details"
 
-    Column {
-        width: parent.width
-        spacing: 14
-
-        Flow {
-            id: factsFlow
-            width: parent.width
-            spacing: 0
-
-            // One column of facts, or two side by side once there is room.
-            readonly property int columns: width >= 900 ? 2 : 1
-            // The gap between the two columns, taken off each row's right.
-            readonly property int gutter: columns > 1 ? 32 : 0
-
-            Repeater {
-                model: factsSection.facts
-                delegate: Item {
-                    id: factRow
-                    required property var modelData
-                    required property int index
-                    width: Math.floor(factsFlow.width / factsFlow.columns)
-                    height: Math.max(factValue.implicitHeight, 20) + 20
-
-                    // A hairline over every row but the first in its column,
-                    // so the list reads as a spec sheet rather than loose text.
-                    Rectangle {
-                        visible: factRow.index >= factsFlow.columns
-                        width: factRow.width - factsFlow.gutter; height: 1
-                        color: Theme.onSilverRule
-                    }
-                    Text {
-                        y: 10
-                        width: 140
-                        text: factRow.modelData[0]
-                        color: Theme.onSilverLabel
-                        font.pixelSize: 14
-                    }
-                    Text {
-                        id: factValue
-                        x: 156; y: 10
-                        width: factRow.width - 156 - factsFlow.gutter
-                        text: factRow.modelData[1]
-                        color: Theme.textBody
-                        font.pixelSize: 14
-                        wrapMode: Text.WordWrap
-                    }
-                }
+    Repeater {
+        model: factsSection.facts
+        delegate: Item {
+            id: factRow
+            required property var modelData
+            width: parent ? parent.width : 0
+            height: Math.max(factValue.implicitHeight, 20)
+            Text {
+                width: 116
+                text: factRow.modelData[0]
+                color: Theme.textMuted
+                font.pixelSize: 15
+            }
+            Text {
+                id: factValue
+                x: 128
+                width: factRow.width - 128
+                text: factRow.modelData[1]
+                color: Theme.textPrimary
+                font.pixelSize: 15
+                wrapMode: Text.WordWrap
             }
         }
     }

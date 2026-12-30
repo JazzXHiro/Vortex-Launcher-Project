@@ -20,6 +20,30 @@
 #include <string>
 #include <thread>
 
+// Adds up the stretches without input that crossed the threshold, grace period
+// included, from readings of how long there has been none.
+//
+// A stretch is measured from where it began to the input that ended it, not
+// taken from the last reading before that input. The two differ by one sample
+// interval, except across a sleep: nothing is sampled while the PC is
+// suspended, and waking it with a key or the mouse resets the system's idle
+// clock, so the last reading there is from before the whole sleep.
+class IdleStretches {
+public:
+    // At nowMs, the last input was idleMs ago. nowMs has to come off a clock
+    // that runs on through a sleep.
+    void sample(unsigned long long nowMs, unsigned long long idleMs);
+
+    // Every stretch so far, one still open included.
+    long long seconds() const;
+
+private:
+    bool               m_sampled = false;
+    unsigned long long m_atMs    = 0;   // the last sample
+    unsigned long long m_openMs  = 0;   // no input for this long at m_atMs
+    long long          m_closed  = 0;   // seconds in stretches that have ended
+};
+
 class IdleTracker {
 public:
     IdleTracker() = default;
@@ -55,14 +79,12 @@ public:
 
 private:
     void run();
-    void accumulate(unsigned long idleMs);
 
     std::thread             m_thread;
     mutable std::mutex      m_mutex;
     std::condition_variable m_wake;
-    bool                    m_stopping    = false;
-    long long               m_idleSeconds = 0;
-    unsigned long           m_prevIdleMs  = 0;
+    bool                    m_stopping = false;
+    IdleStretches           m_stretches;
 
     // Diagnostics only; nothing here feeds the idle figure.
     long long     m_samples          = 0;
