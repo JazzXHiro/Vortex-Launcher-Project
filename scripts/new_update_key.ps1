@@ -23,11 +23,14 @@
 [CmdletBinding()]
 param(
     [string] $KeyPath    = (Join-Path $env:USERPROFILE '.vortex\update-signing.key'),
-    [string] $HeaderPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'ui\update_key.h')
+    [string] $HeaderPath
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Core
+
+# Not a default above: Windows PowerShell leaves $PSScriptRoot empty there.
+if (-not $HeaderPath) { $HeaderPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'ui\update_key.h' }
 
 $header  = [System.IO.File]::ReadAllText($HeaderPath)
 $pattern = '(#define VORTEX_UPDATE_PUBLIC_KEY )"([0-9a-f]*)"'
@@ -42,7 +45,9 @@ if ($isNew) {
     }
     $parameters = New-Object System.Security.Cryptography.CngKeyCreationParameters
     $parameters.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
-    $key  = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $parameters)
+    # [NullString]: a plain $null arrives as '', which keeps the key in Windows' own
+    # store under no name, and fails the next time.
+    $key  = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, [NullString]::Value, $parameters)
     $blob = $key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
 
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $KeyPath) | Out-Null
