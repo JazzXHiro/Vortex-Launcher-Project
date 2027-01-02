@@ -188,8 +188,11 @@ Popup {
     // The library row for the card that was opened: the title alone finds the
     // first copy of a game installed in two folders. See GameDetails.findOwned().
     function findOwned() {
-        const list = browseRoot.api.gameList
         const dir = browseRoot.gameDir
+        // Asked for by folder first: reading gameList copies the whole library.
+        const row = dir !== "" ? browseRoot.api.gameDetailsForInstallDir(dir) : null
+        if (row && row.name === browseRoot.gameName) return row
+        const list = browseRoot.api.gameList
         for (let i = 0; dir !== "" && i < list.length; i++) {
             if (list[i].installDir === dir && list[i].name === browseRoot.gameName) return list[i]
         }
@@ -355,6 +358,9 @@ Popup {
         !!browseRoot.api && browseRoot.gameName !== "" && browseRoot.api.launchingGames.indexOf(browseRoot.gameName) >= 0
     readonly property bool gameRunning:
         !!browseRoot.api && browseRoot.gameName !== "" && browseRoot.api.runningGames.indexOf(browseRoot.gameName) >= 0
+    // Asked to quit and not gone yet.
+    readonly property bool gameQuitting:
+        browseRoot.gameRunning && !browseRoot.gameLaunching && browseRoot.api.quittingGames.indexOf(browseRoot.gameName) >= 0
 
     // Play does nothing while a launch is under way, and quits once it is up.
     function play() {
@@ -670,20 +676,26 @@ Popup {
                             visible: browseRoot.actions.indexOf("play") >= 0
                             big: true
                             // Play, then Launching on green until the game is up, then Quit,
-                            // which turns red on hover with the icon and label flipped to white.
-                            readonly property bool quitHot: browseRoot.gameRunning && emphasized
-                            iconSource: browseRoot.gameLaunching ? ""
+                            // which turns red on hover with the icon and label flipped to white,
+                            // then Quitting on red until it has gone.
+                            readonly property bool quitHot: browseRoot.gameRunning && !busy && emphasized
+                            busy: browseRoot.gameLaunching || browseRoot.gameQuitting
+                            instant: true
+                            iconSource: busy ? ""
                                       : quitHot ? "assets/quit_hover.png"
                                       : browseRoot.gameRunning ? "assets/quit.png" : "assets/play.png"
                             iconSize: 15
-                            label: browseRoot.gameLaunching ? "Launching" : browseRoot.gameRunning ? "Quit" : "Play"
-                            restColor: browseRoot.gameLaunching ? Theme.positive : Theme.accent
+                            label: browseRoot.gameLaunching ? "Launching" : browseRoot.gameQuitting ? "Quitting"
+                                 : browseRoot.gameRunning ? "Quit" : "Play"
+                            restColor: browseRoot.gameLaunching ? Theme.positive
+                                     : browseRoot.gameQuitting ? Theme.dangerRest : Theme.accent
                             hoverColor: browseRoot.gameLaunching ? Theme.positive
+                                      : browseRoot.gameQuitting ? Theme.dangerRest
                                       : browseRoot.gameRunning ? Theme.danger : Theme.bgPressed
                             // White round a white button would not show.
                             ringColor: browseRoot.gameRunning || browseRoot.gameLaunching
                                        ? Theme.focusRing : Theme.blue
-                            labelColor: browseRoot.gameLaunching || quitHot ? Theme.textPrimary : Theme.textInverse
+                            labelColor: busy || quitHot ? Theme.textPrimary : Theme.textInverse
                             focused: browseRoot.focusedKey === "play"
                             onTriggered: browseRoot.play()
                         }

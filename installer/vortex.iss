@@ -1,7 +1,7 @@
 ; Inno Setup script for Vortex.
 ;
 ; Build with:  scripts\package_release.ps1   (which stages the payload first)
-; or directly: ISCC.exe /DPayloadDir=..\dist\payload /DAppVersion=1.6.1 installer\vortex.iss
+; or directly: ISCC.exe /DPayloadDir=..\dist\payload /DAppVersion=1.6.2 installer\vortex.iss
 ;
 ; AppVersion has no default. It is project() in CMakeLists.txt, which the
 ; packaging script reads from the build's CMakeCache.txt and passes in, so the
@@ -32,19 +32,40 @@
   #error AppVersion is not defined -- build with scripts\package_release.ps1, or pass /DAppVersion=<version from CMakeLists.txt>
 #endif
 
-#define AppName        "Vortex"
+; The app-only update (VortexUpdate.exe): Vortex's own files without Qt, Python
+; and the other runtimes, for an install that already has the same ones.
+; package_release.ps1 stages it and passes /DAppOnly=<runtime fingerprint>.
+#ifdef AppOnly
+  #define OutputName "VortexUpdate"
+#else
+  #define OutputName "VortexSetup"
+#endif
+
+; A test installer (/DTestName=...) must never touch a real install: it gets a
+; name, an AppId, mutexes and folders of its own. See docs/RELEASING.md.
+#ifdef TestName
+  #define AppName      "Vortex " + TestName
+  #define AppIdValue   "{{5D0C1B7E-93A4-4C0F-8E57-6A1F2B9D7C30}-" + TestName
+  #define NameSuffix   "." + TestName
+  #define LocalFolder  "VortexLauncher" + NameSuffix
+#else
+  #define AppName      "Vortex"
+; Keep this GUID stable forever -- it is how Windows recognises an upgrade of
+; an existing install rather than a second, parallel one.
+  #define AppIdValue   "{{8F3A5C21-7D4E-4B96-9E15-2C7A0D6B8E43}"
+  #define NameSuffix   ""
+  #define LocalFolder  "VortexLauncher"
+#endif
 #define AppPublisher   "Vortex"
 #define AppExeName     "VortexLauncher.exe"
 
 [Setup]
-; Keep this GUID stable forever -- it is how Windows recognises an upgrade of
-; an existing install rather than a second, parallel one.
-AppId={{8F3A5C21-7D4E-4B96-9E15-2C7A0D6B8E43}
+AppId={#AppIdValue}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={localappdata}\Programs\Vortex
+DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=no
@@ -57,8 +78,12 @@ PrivilegesRequiredOverridesAllowed=dialog
 
 ; The launcher, and VortexTray.exe, the background tracker it hands over to
 ; when closed with tray tracking on (source/tray_main.cpp). Setup asks for both
-; to be closed before it replaces their files.
-AppMutex=Local\Vortex.Launcher,Local\Vortex.Tray
+; to be closed before it replaces their files. VortexUpdater.exe has waited for
+; both to go before it runs Setup silently.
+AppMutex=Local\Vortex.Launcher{#NameSuffix},Local\Vortex.Tray{#NameSuffix}
+; Held while Setup runs: one Setup at a time, and a launcher or tray started
+; half way through waits rather than locking the files being replaced.
+SetupMutex=Local\Vortex.Setup{#NameSuffix}
 
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -70,7 +95,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=..\dist
-OutputBaseFilename=VortexSetup
+OutputBaseFilename={#OutputName}
 WizardStyle=modern
 
 [Languages]
@@ -92,20 +117,34 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ;
 ; The staging script guarantees this tree contains no .env, no database and no
 ; personal data -- it refuses to produce a payload otherwise.
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\local_game_dirs.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; The list of folders the user added games from. Shipped as a blank template,
+; so it goes in on a first install only: every upgrade used to replace the
+; user's own list with it. Uninstalling leaves it to DeleteUserData below.
+#ifndef AppOnly
+Source: "{#PayloadDir}\local_game_dirs.txt"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
+#endif
 
 [UninstallDelete]
 ; The YouTube trailer player's WebView2 profile -- see [Files].
-Type: filesandordirs; Name: "{localappdata}\VortexLauncher\WebView2"
+Type: filesandordirs; Name: "{localappdata}\{#LocalFolder}\WebView2"
+; Downloaded updates (ui/update_manager.cpp).
+Type: filesandordirs; Name: "{localappdata}\{#LocalFolder}\Updates"
 
+#ifndef TestName
 [Registry]
 ; "Start with Windows" (Settings > General) writes this value from the app.
 ; Nothing is written here; the entry only takes it out again on uninstall.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "VortexTray"; Flags: uninsdeletevalue
+; An update that was cut short waits here for the next sign-in
+; (source/updater_main.cpp).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\RunOnce"; ValueType: none; ValueName: "VortexUpdate"; Flags: uninsdeletevalue
 
 [UninstallRun]
 ; The tray holds its own exe open, so it has to go before its files can.
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM VortexTray.exe"; Flags: runhidden; RunOnceId: "StopVortexTray"
+#endif
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
@@ -116,6 +155,61 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+{ ------------------------------------------------------------------------- }
+{ Updates: VortexUpdater.exe runs this installer silently and draws the      }
+{ progress itself, so it passes its window as /UPDATERWND and is posted each }
+{ step, in thousandths. Without the parameter nothing here does anything.    }
+{ ------------------------------------------------------------------------- }
+
+var
+  UpdaterWnd: Longint;
+  UpdaterMsg: Longint;
+  LastProgress: Integer;
+
+function InitializeSetup(): Boolean;
+#ifdef AppOnly
+var
+  Installed: AnsiString;
+  Dir: String;
+#endif
+begin
+  Result := True;
+  LastProgress := -1;
+  UpdaterWnd := StrToIntDef(ExpandConstant('{param:UPDATERWND|0}'), 0);
+  if UpdaterWnd <> 0 then
+    UpdaterMsg := RegisterWindowMessage('Vortex.Updater.Progress');
+
+#ifdef AppOnly
+  { This one carries no Qt and no Python, so it is only good on top of an
+    install whose runtimes are the ones it was built against. }
+  Dir := ExpandConstant('{param:DIR|}');
+  Installed := '';
+  if (Dir = '') or not LoadStringFromFile(AddBackslash(Dir) + 'runtime.id', Installed)
+     or (Trim(String(Installed)) <> '{#AppOnly}') then
+  begin
+    SuppressibleMsgBox('This update is applied by Vortex itself and cannot be run on its own.' + #13#10 + #13#10 +
+                       'Download VortexSetup.exe to install or repair Vortex.',
+                       mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
+#endif
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+var
+  Now: Integer;
+begin
+  if (UpdaterWnd = 0) or (MaxProgress <= 0) then
+    exit;
+  { Divided first: the byte count times a thousand overflows an Integer. }
+  Now := CurProgress div ((MaxProgress div 1000) + 1);
+  if Now <> LastProgress then
+  begin
+    LastProgress := Now;
+    PostMessage(UpdaterWnd, UpdaterMsg, Now, 0);
+  end;
+end;
+
 { ------------------------------------------------------------------------- }
 { Uninstall: the data Vortex generated is NOT ours to delete silently.       }
 {                                                                           }

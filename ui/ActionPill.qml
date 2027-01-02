@@ -30,8 +30,14 @@ Item {
     property color ringColor: Theme.focusRing
     property color labelColor: action.filled ? Theme.inkOnBlue : Theme.textPrimary
     property color activeColor: Theme.blue
+    // Shows a new state's colours at once and fades only for the pointer. For
+    // Play: the library is redrawn as a game closes, and a fade begun just then
+    // would hang on its first frame, a red button that already says Play.
+    property bool instant: false
     property string iconSource: ""
     property int iconSize: 18
+    // The launcher's spinner, in the icon's place while something is under way.
+    property bool busy: false
     // Runs the game card's download sweep across the button.
     property bool sweeping: false
     // Keeps the ring drawn, focused or not.
@@ -61,11 +67,15 @@ Item {
         width: row.implicitWidth + (action.big ? 64 : 44)
         height: action.big ? 52 : 44
         radius: Theme.hoverRadius
+        // How far the pointer's fade has come.
+        property real hoverAmount: action.emphasized ? 1 : 0
+        Behavior on hoverAmount { NumberAnimation { duration: 120 } }
         color: action.filled ? action.activeColor
+             : action.instant ? Theme.blend(action.restColor, action.hoverColor, pill.hoverAmount)
              : action.emphasized ? action.hoverColor : action.restColor
         border.width: pill.ringed ? 3 : 0
         border.color: action.ringColor
-        Behavior on color { ColorAnimation { duration: 120 } }
+        Behavior on color { enabled: !action.instant; ColorAnimation { duration: 120 } }
 
         // Inside the ring and under the label, so neither is crossed out by
         // the line, and masked to the button's round corners, which a clip alone
@@ -89,6 +99,21 @@ Item {
             anchors.centerIn: parent
             spacing: 10
 
+            Loader {
+                anchors.verticalCenter: parent.verticalCenter
+                active: action.busy
+                visible: action.busy
+                width: action.iconSize + 2; height: width
+                sourceComponent: Item {
+                    // Swirling's ring fills 450 of its 800 units.
+                    Swirling {
+                        anchors.centerIn: parent
+                        width: parent.width * 800 / 450; height: width
+                        strokeWidth: 64
+                        color: action.labelColor
+                    }
+                }
+            }
             // Degrades to a text-only button if the asset is missing, rather
             // than leaving a blank gap.
             Image {
@@ -150,7 +175,8 @@ Item {
             id: area
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: action.available ? Qt.PointingHandCursor : Qt.ArrowCursor
+            cursorShape: action.busy ? Qt.BusyCursor
+                       : action.available ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: if (action.available) action.triggered()
         }
     }

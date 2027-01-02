@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Vortex VERSION 1.6.1 LANGUAGES C CXX)
+project(Vortex VERSION 1.6.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,21 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Q
 include_directories(source)
 
 option(VORTEX_DEPLOY_QT "Run windeployqt after building VortexLauncher" ON)
+
+# A build to test updating with: its own mutexes, windows and folders
+# (source/instance_names.h), so it runs beside the real Vortex, and an update
+# feed and key taken from the environment (ui/update_manager.cpp). Never set for
+# a release: package_release.ps1 refuses one.
+set(VORTEX_TEST_NAME "" CACHE STRING "Name of an isolated test build; empty for the real one")
+# What that build calls itself, so one source tree gives an old and a new one.
+set(VORTEX_TEST_VERSION "" CACHE STRING "Version an isolated test build reports")
+set(VORTEX_APP_VERSION "${PROJECT_VERSION}")
+if(VORTEX_TEST_NAME)
+    add_compile_definitions(VORTEX_TEST_NAME="${VORTEX_TEST_NAME}")
+    if(VORTEX_TEST_VERSION)
+        set(VORTEX_APP_VERSION "${VORTEX_TEST_VERSION}")
+    endif()
+endif()
 
 # 2b. libchdr (third_party/libchdr): reads .chd disc images, and its miniz the
 # raw-deflate blocks of a .cso, so a compressed PSP image's PARAM.SFO can be
@@ -164,6 +179,12 @@ qt_add_executable(VortexLauncher
     ui/vortex_bridge_profile.cpp
     ui/profile_stats.cpp
     ui/profile_stats.h
+    # Updates to Vortex itself: what a release says, and fetching one.
+    ui/update_feed.cpp
+    ui/update_feed.h
+    ui/update_key.h
+    ui/update_manager.cpp
+    ui/update_manager.h
     # Times games started outside Vortex while the launcher is open.
     source/library_watch.cpp
     source/library_watch.h
@@ -202,6 +223,27 @@ set_target_properties(VortexTray PROPERTIES
 target_include_directories(VortexTray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets")
 # Building the launcher builds the tray it starts.
 add_dependencies(VortexLauncher VortexTray)
+
+# 3d. What installs an update once the launcher has closed: runs the installer
+# and draws its progress. No Qt, which is among the files it replaces, and the
+# C runtime linked in, since it runs from a folder of its own where the DLLs
+# beside the launcher are not found; see source/updater_main.cpp.
+add_executable(VortexUpdater WIN32
+    source/updater_main.cpp
+    source/updater.rc
+    source/app_paths.cpp
+    ${VORTEX_MANIFEST}
+)
+set_target_properties(VortexUpdater PROPERTIES
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)
+target_include_directories(VortexUpdater PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/schibsted-grotesk")
+add_dependencies(VortexLauncher VortexUpdater)
 
 # 4. Silence policy warnings and set the modern prefix behavior
 qt_policy(SET QTP0001 NEW)
@@ -265,6 +307,17 @@ qt_add_qml_module(VortexLauncher
         ui/ClassicFactsSection.qml
         ui/ClassicAboutSection.qml
         ui/ClassicStickyTitle.qml
+        ui/ClassicActionButton.qml
+        ui/ClassicActionRow.qml
+        ui/ClassicPlayButton.qml
+        ui/ClassicStat.qml
+        ui/ClassicStats.qml
+        ui/ClassicIconButton.qml
+        ui/ClassicInfoRow.qml
+        ui/ClassicChoiceChip.qml
+        ui/ClassicTextLink.qml
+        ui/ClassicCloseButton.qml
+        ui/ClassicDock.qml
         ui/FrostedHero.qml
         ui/TrailerStrip.qml
         ui/FinishedToggle.qml
@@ -313,6 +366,9 @@ qt_add_qml_module(VortexLauncher
         ui/ScreenshotLightbox.qml
         ui/TrailerLightbox.qml
         ui/LaunchToast.qml
+        ui/UpdateToast.qml
+        ui/UpdatePrompt.qml
+        ui/UpdateBar.qml
         ui/SessionAssignPrompt.qml
         ui/ProfilePage.qml
         ui/ProfileWindow.qml
@@ -394,7 +450,7 @@ endif()
 # The settings panel shows this as Qt.application.version (see main_ui.cpp).
 # Taken from project() so there is one number to bump in this file; the
 # installer reads the same value (scripts/package_release.ps1).
-target_compile_definitions(VortexLauncher PRIVATE VORTEX_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(VortexLauncher PRIVATE VORTEX_VERSION="${VORTEX_APP_VERSION}")
 
 if(MSVC)
     # /utf-8 makes MSVC read these sources as UTF-8 instead of the system code
@@ -407,6 +463,7 @@ if(MSVC)
     target_compile_options(VortexLauncher PRIVATE /EHsc /utf-8 /bigobj)
     target_compile_options(VortexCLI PRIVATE /EHsc /utf-8)
     target_compile_options(VortexTray PRIVATE /EHsc /utf-8)
+    target_compile_options(VortexUpdater PRIVATE /EHsc /utf-8)
 
     # The release runtime to match release Qt (see VORTEX_DEBUG_WITH_RELEASE_QT).
     if(VORTEX_DEBUG_WITH_RELEASE_QT)
@@ -458,7 +515,7 @@ add_dependencies(VortexLauncher sync_legendary)
 # parsing, launcher-session detection, clipboard watch and sign-in paths, run
 # against the real legendary.exe. Off by default; configure with
 # -DVORTEX_BUILD_TESTS=ON and run VortexEpicTest.exe from the build folder.
-option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest, VortexArtSwapTest, VortexProfileStatsTest and VortexIdleTrackerTest" OFF)
+option(VORTEX_BUILD_TESTS "Build VortexEpicTest, VortexRomUninstallTest, VortexLibraryQueryTest, VortexArtSwapTest, VortexProfileStatsTest, VortexIdleTrackerTest and VortexUpdateTest" OFF)
 if(VORTEX_BUILD_TESTS)
     add_executable(VortexEpicTest
         tests/epic_signin_test.cpp
@@ -571,10 +628,36 @@ if(VORTEX_BUILD_TESTS)
             set_property(TARGET VortexArtSwapTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
         endif()
     endif()
+
+    # Checking for, fetching and verifying an update (tests/update_test.cpp),
+    # against a server in the test that can be made to fail every way one does.
+    add_executable(VortexUpdateTest
+        tests/update_test.cpp
+        ui/update_feed.cpp
+        ui/update_feed.h
+        ui/update_manager.cpp
+        ui/update_manager.h
+        source/vortex_log.cpp
+        source/secrets.cpp
+        source/app_paths.cpp
+        ${VORTEX_MANIFEST}
+    )
+    target_include_directories(VortexUpdateTest PRIVATE ui source)
+    target_link_libraries(VortexUpdateTest PRIVATE Qt6::Core Qt6::Network)
+    if(WIN32)
+        target_link_libraries(VortexUpdateTest PRIVATE bcrypt)
+    endif()
+    if(MSVC)
+        target_compile_options(VortexUpdateTest PRIVATE /EHsc /utf-8)
+        if(VORTEX_DEBUG_WITH_RELEASE_QT)
+            set_property(TARGET VortexUpdateTest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+        endif()
+    endif()
 endif()
 
 if(WIN32)
-    target_link_libraries(VortexLauncher PRIVATE winhttp)
+    target_link_libraries(VortexLauncher PRIVATE winhttp bcrypt)
+    target_link_libraries(VortexUpdater PRIVATE bcrypt comctl32 d2d1 dwmapi dwrite ole32 shell32 user32 advapi32)
     target_link_libraries(VortexCLI PRIVATE winhttp)
     # The engine sources reach the network, the tray never does: delay-loaded,
     # winhttp.dll is never mapped into it.

@@ -1,7 +1,9 @@
 #include "background_trim.h"
 #include "cover_http_cache.h"
 #include "cover_thumb_provider.h"
+#include "instance_names.h"
 #include "steam_client_internal.h"
+#include "update_manager.h"
 #include "vortex_bridge.h"
 #include "vortex_log.h"
 #include <QCoreApplication>
@@ -13,6 +15,7 @@
 #include <QProcess>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSessionManager>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QtWebView/qtwebviewfunctions.h>
 
@@ -28,7 +31,40 @@ using namespace Qt::StringLiterals;
 // "controller" context property. A no-op when no XInput pad is present.
 void installControllerSupport(QQmlApplicationEngine &engine);
 
+#ifdef _WIN32
+// True when Vortex's files are being replaced right now, by VortexUpdater.exe
+// or by Setup run by hand: a launcher that carried on would run half old and
+// half new, and hold files open that Setup has yet to replace.
+static bool updateInProgress() {
+  const auto held = [](const wchar_t *name) {
+    HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, name);
+    if (mutex)
+      CloseHandle(mutex);
+    return mutex != nullptr;
+  };
+  // Setup's own "Launch Vortex" starts this a moment before Setup is gone.
+  for (int i = 0; i < 25 && !held(VORTEX_UPDATER_MUTEX) && held(VORTEX_SETUP_MUTEX); ++i)
+    Sleep(200);
+  if (!held(VORTEX_UPDATER_MUTEX) && !held(VORTEX_SETUP_MUTEX))
+    return false;
+  if (const HWND updater = FindWindowW(VORTEX_UPDATER_CLASS, nullptr)) {
+    if (IsIconic(updater))
+      ShowWindow(updater, SW_RESTORE);
+    SetForegroundWindow(updater);
+  } else {
+    MessageBoxW(nullptr, L"Vortex is being updated. Open it again in a minute.", L"Vortex",
+                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+  }
+  return true;
+}
+#endif
+
 int main(int argc, char *argv[]) {
+#ifdef _WIN32
+  if (updateInProgress())
+    return 0;
+#endif
+
   // Has to come before the application object (SteamLogin.qml). Cheap:
   // Chromium itself starts only when the first WebEngineView is created.
   QtWebEngineQuick::initialize();
@@ -51,7 +87,7 @@ int main(int argc, char *argv[]) {
   // Tells VortexTray.exe the launcher is up: it hands what it is timing to
   // LibraryWatch and exits. Held for the life of the process, so a crash
   // releases it too.
-  HANDLE launcherMutex = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.Launcher");
+  HANDLE launcherMutex = CreateMutexW(nullptr, FALSE, VORTEX_LAUNCHER_MUTEX);
 #endif
 
   // VORTEX_VERSION comes from project() in CMakeLists.txt. QML reads it back as
@@ -109,6 +145,20 @@ int main(int argc, char *argv[]) {
   // round, vortexApi turns null while the QML tree is still alive and every
   // binding on it throws during shutdown.
   VortexBridge bridge;
+  // Before the engine for the same reason: QML has it as `updates`.
+  UpdateManager::Config updateConfig = UpdateManager::launcherConfig();
+  updateConfig.autoCheck = bridge.checkForUpdates();
+  updateConfig.skippedVersion = bridge.skippedUpdate();
+  updateConfig.saveAutoCheck = [&bridge](bool on) { bridge.setCheckForUpdates(on); };
+  updateConfig.saveSkipped = [&bridge](const QString &version) { bridge.setSkippedUpdate(version); };
+  UpdateManager updates(std::move(updateConfig));
+  QObject::connect(&updates, &UpdateManager::quitRequested, &app, [&bridge]() {
+    bridge.setRestartingForUpdate(true);
+    QCoreApplication::exit(0);
+  }, Qt::QueuedConnection);
+  QObject::connect(&app, &QGuiApplication::commitDataRequest, &updates,
+                   [&updates](QSessionManager &) { updates.setSessionEnding(); },
+                   Qt::DirectConnection);
   // Also before the engine: it hands the factory to its loader threads and
   // must not find it gone while it shuts them down.
   CoverHttpCacheFactory coverCache;
@@ -119,6 +169,7 @@ int main(int argc, char *argv[]) {
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty("vortexApi", &bridge);
   engine.rootContext()->setContextProperty("backgroundTrim", &backgroundTrim);
+  engine.rootContext()->setContextProperty("updates", &updates);
   // Remote covers off disk rather than the CDN once fetched. See
   // cover_http_cache.h. Before load(), so the first image already uses it.
   engine.setNetworkAccessManagerFactory(&coverCache);
@@ -158,7 +209,17 @@ int main(int argc, char *argv[]) {
   // bridge has already checkpointed and let go of its sessions (aboutToQuit).
   if (launcherMutex)
     CloseHandle(launcherMutex);
-  if (code == 0 && bridge.runInTray()) {
+  // An update going in takes the tray's place: VortexUpdater.exe replaces the
+  // tray's exe too, and starts it, or the launcher, when it is done. Should it
+  // not start, Vortex closes as it always does.
+  const bool updating = code == 0 && updates.shouldInstall()
+                        && updates.startUpdater(bridge.runInTray());
+  if (code == 0 && !updating && updates.restarting()) {
+    // Closed to be updated and it came to nothing: back up, where the update is
+    // offered again.
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), {},
+                            QCoreApplication::applicationDirPath());
+  } else if (code == 0 && !updating && bridge.runInTray()) {
     const QString tray = QCoreApplication::applicationDirPath() + "/VortexTray.exe";
     if (QFile::exists(tray)) {
       const bool started = QProcess::startDetached(

@@ -14,10 +14,14 @@ Item {
     // How far the ledge shows below the face.
     property int rise: 2
 
-    readonly property int faceHeight: 28
+    // What lies under the glass: enough dark for the words to hold on bright
+    // art, or a colour for a pill that says something about the game.
+    property color tint: Qt.alpha(ClassicTheme.bgPanel, 0.4)
+
+    readonly property int faceHeight: 30
     readonly property real r: faceHeight / 2
 
-    implicitWidth: Math.ceil(chipText.implicitWidth) + 28
+    implicitWidth: Math.ceil(chipText.implicitWidth) + 30
     implicitHeight: faceHeight + rise
 
     // The ledge: only the sliver between the face's lower edge and the same
@@ -56,6 +60,13 @@ Item {
         }
     }
 
+    Rectangle {
+        width: chip.width
+        height: chip.faceHeight
+        radius: chip.r
+        color: chip.tint
+    }
+
     // The face: fog that thins toward the bottom.
     Rectangle {
         id: face
@@ -86,9 +97,9 @@ Item {
             anchors.centerIn: parent
             text: chip.label
             color: ClassicTheme.textPrimary
-            font.pixelSize: 12
+            font.pixelSize: 14
             font.weight: Font.DemiBold
-            font.letterSpacing: 0.4
+            font.letterSpacing: 0.2
         }
     }
 }

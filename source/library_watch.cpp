@@ -1,6 +1,7 @@
 #include "library_watch.h"
 
 #include "app_paths.h"
+#include "instance_names.h"
 #include "vortex_log.h"
 
 #include <algorithm>
@@ -25,8 +26,8 @@ constexpr auto kHandOverPatience = std::chrono::seconds(15);
 // The tray does a last sweep and leaves when it gets this, rather than finding
 // the launcher up to ten seconds later. False when no tray is running.
 bool ask_tray_to_hand_over() {
-  static const UINT message = RegisterWindowMessageW(L"Vortex.Tray.HandOver");
-  const HWND tray = FindWindowW(L"VortexTrayWindow", L"Vortex Tray");
+  static const UINT message = RegisterWindowMessageW(VORTEX_HAND_OVER_MESSAGE);
+  const HWND tray = FindWindowW(VORTEX_TRAY_CLASS, VORTEX_TRAY_TITLE);
   if (!tray || !message)
     return false;
   PostMessageW(tray, message, 0, 0);
@@ -71,7 +72,7 @@ void LibraryWatch::stop(bool handOver) {
 
 void LibraryWatch::run() {
 #ifdef _WIN32
-  HANDLE ownership = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.Watcher");
+  HANDLE ownership = CreateMutexW(nullptr, FALSE, VORTEX_WATCHER_MUTEX);
   if (!ownership) {
     vlog::line("Watch", "cannot watch for launches outside Vortex: Windows refused the watcher "
                         "lock (error " + std::to_string(GetLastError()) + ")");

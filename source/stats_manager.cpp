@@ -1,6 +1,7 @@
 // Persistent per-game playtime totals and a human-readable session log.
 
 #include "stats_manager.h"
+#include "instance_names.h"
 #include "app_paths.h"
 
 #include <algorithm>
@@ -38,7 +39,7 @@ class StatsFileLock {
 public:
     StatsFileLock() {
 #ifdef _WIN32
-        m_mutex = CreateMutexW(nullptr, FALSE, L"Local\\Vortex.StatsFile");
+        m_mutex = CreateMutexW(nullptr, FALSE, VORTEX_STATS_MUTEX);
         if (m_mutex) {
             // Abandoned counts as acquired: the dead holder's write either
             // landed or did not, and waiting longer changes neither.

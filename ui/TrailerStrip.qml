@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Shapes
 import Vortex
 
-// TRAILERS: a row of thumbnails with a play badge. Clicking one emits
+// Trailers: a row of thumbnails with a play badge, each over its name. Clicking one emits
 // picked(index); the page opens TrailerLightbox on it through DetailsMedia.
 Column {
     id: strip
@@ -24,21 +24,21 @@ Column {
             trailerList.positionViewAtIndex(strip.focusedIndex, ListView.Contain)
     }
 
-    spacing: 14
+    spacing: 12 - trailerList.popRoom
 
-    ClassicDetailsSectionTitle { text: "TRAILERS" }
+    ClassicDetailsSectionTitle { text: trailerList.count === 1 ? "Trailer" : "Trailers" }
 
     ListView {
         id: trailerList
-        // Same padding as the screenshot row, for the same hover growth.
+        // Room on every side for the ring around a card.
         readonly property int popRoom: 10
         x: -popRoom
         width: strip.width + 2 * popRoom
-        height: 180 + 2 * popRoom
+        height: 180 + 28 + 2 * popRoom
         leftMargin: popRoom
         rightMargin: popRoom
         orientation: ListView.Horizontal
-        spacing: 14
+        spacing: 16
         clip: true
         model: strip.trailers
         boundsBehavior: Flickable.StopAtBounds
@@ -55,25 +55,19 @@ Column {
             z: trailerCard.hovered ? 1 : 0
 
             Rectangle {
-                anchors.centerIn: parent
-                width: 320; height: 180; radius: 10
+                y: trailerList.popRoom
+                width: 320; height: 180; radius: 8
                 color: ClassicTheme.bgRaised
                 clip: true
-                // See RoundedCorners.qml. The ring is drawn last, by
-                // trailerRing, since a Rectangle's own border sits under its
-                // children and the thumbnail's corners would cover its curve.
+                // See RoundedCorners.qml.
                 layer.enabled: true
                 layer.smooth: true
-                layer.effect: RoundedCorners { radius: 10 }
-
-                scale: trailerCard.hovered ? 1.05 : 1.0
-                Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
+                layer.effect: RoundedCorners { radius: 8 }
 
                 // Steam's thumbnails are 293x165 and YouTube's hqdefault a
                 // 480x360 letterbox whose bars the crop takes off exactly.
                 Image {
                     anchors.fill: parent
-                    anchors.margins: 2
                     asynchronous: true
                     fillMode: Image.PreserveAspectCrop
                     source: trailerCard.modelData.thumb
@@ -81,33 +75,11 @@ Column {
                     Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 }
 
-                // The name, over a fade so it reads on any frame.
-                Rectangle {
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 2 }
-                    height: 54
-                    visible: trailerCard.modelData.name !== ""
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 1.0; color: ClassicTheme.overlayStrong }
-                    }
-                    Text {
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
-                                  leftMargin: 12; rightMargin: 12; bottomMargin: 9 }
-                        text: trailerCard.modelData.name
-                        color: ClassicTheme.textPrimary
-                        font.pixelSize: 12; font.bold: true
-                        elide: Text.ElideRight
-                    }
-                }
-
                 // Play badge.
                 Rectangle {
                     anchors.centerIn: parent
                     width: 56; height: 56; radius: 28
-                    color: trailerCard.hovered ? ClassicTheme.bgEmphasis : ClassicTheme.overlayButton
-                    border.width: 2
-                    border.color: trailerCard.hovered ? ClassicTheme.focusRing : ClassicTheme.borderControl
-                    Behavior on color { ColorAnimation { duration: 150 } }
+                    color: Qt.alpha(ClassicTheme.bgPanel, 0.82)
 
                     Shape {
                         anchors.centerIn: parent
@@ -126,15 +98,6 @@ Column {
                     }
                 }
 
-                Rectangle {
-                    id: trailerRing
-                    anchors.fill: parent
-                    radius: parent.radius
-                    color: "transparent"
-                    border.width: 2
-                    border.color: trailerCard.hovered ? ClassicTheme.focusRing : ClassicTheme.borderMuted
-                }
-
                 MouseArea {
                     id: trailerArea
                     anchors.fill: parent
@@ -143,6 +106,30 @@ Column {
                     onClicked: strip.picked(trailerCard.index)
                 }
             }
+
+            Text {
+                y: trailerList.popRoom + 180 + 8
+                width: 320
+                text: trailerCard.modelData.name || ""
+                textFormat: Text.PlainText
+                color: trailerCard.hovered ? ClassicTheme.textPrimary : ClassicTheme.textOnArt
+                font.pixelSize: 15
+                elide: Text.ElideRight
+            }
+
+            CardRing { shown: trailerCard.hovered }
         }
+    }
+
+    // White, just outside the picture, so nothing of it is covered.
+    component CardRing: Rectangle {
+        property bool shown: false
+        x: -3; y: trailerList.popRoom - 3
+        width: 326; height: 186
+        radius: 11
+        visible: shown
+        color: "transparent"
+        border.width: 3
+        border.color: ClassicTheme.focusRing
     }
 }

@@ -1,0 +1,4 @@
+// VortexUpdater.exe's icon, and the interface font its window is drawn with:
+// Qt and its resources are among what it replaces.
+1 ICON "vortex.ico"
+2 RCDATA "SchibstedGrotesk.ttf"

@@ -20,8 +20,9 @@ Window {
     //   side menu | top bar
     //             | the page: a tab, or a game, the profile or the settings over it
     //
-    // The menu folds away to its button, which the bar then leaves room for.
-    readonly property bool menuOpen: root.api ? root.api.sideMenuOpen : true
+    // The menu is folded away to its button, which the bar then leaves room for,
+    // except while the pointer is on it.
+    property bool menuOpen: false
     readonly property int barHeight: 64
     readonly property int menuWidth: Math.round(Math.max(236, Math.min(300, root.width * 0.21)))
     readonly property real contentX: root.menuOpen ? root.menuWidth : 0
@@ -59,6 +60,7 @@ Window {
         (root.classicPages ? classicGameLoader.item : gameLoader.item) ?? noPage
     // Pages open while the look changes under them go with it.
     onClassicPagesChanged: {
+        root.pageBeforeProfile = null
         launcherStage.release()
         root.gamePageClosed()
     }
@@ -412,6 +414,7 @@ Window {
     // steering while it runs, and blocking the pad would make the controller
     // the one input that still cannot use the app.
     readonly property bool padBlocked: settingsWindow.visible || firstRunWizard.opened
+                                       || updatePrompt.visible
 
     // Which recommendation section the pad is steering. The tab shows two
     // independently ranked lists, so "the grid" is ambiguous there.
@@ -478,14 +481,40 @@ Window {
     readonly property bool profileOpen: profileLoader.item !== null && profileLoader.item.visible
     // Its adjust window is up: it owns the pad.
     readonly property bool profileModal: root.profileOpen && root.profileView.modal
+    // Nothing over it: it is the page being looked at.
+    readonly property bool profileShowing: root.profileOpen && !root.gameOpen && !settingsWindow.visible
+    // What was over the tab when the profile came up, for its button to go back
+    // to: the game's page, and the Settings section, "" for neither.
+    property var pageBeforeProfile: null
+    property string settingsBeforeProfile: ""
     function openProfile() {
-        if (root.profileOpen)
+        if (root.profileShowing)
             return
-        root.closePages()
+        root.pageBeforeProfile = root.gameOpen ? root.gamePage : null
+        root.settingsBeforeProfile = settingsWindow.visible ? settingsWindow.activeSection : ""
+        settingsWindow.close()
+        browseDetails.close()
+        detailPopup.close()
         root.filterPanelOpen = false
         root.editedDir = ""
         profileLoader.active = true
         profileLoader.item.open()
+    }
+    // The picture in the bar: to the profile, and from it back to the page
+    // before. The pages keep their game while closed, so opening is enough.
+    function toggleProfile() {
+        if (!root.profileShowing) {
+            root.openProfile()
+            return
+        }
+        profileLoader.item.close()
+        if (root.pageBeforeProfile)
+            root.pageBeforeProfile.open()
+        if (root.settingsBeforeProfile !== "") {
+            settingsWindow.open()
+            // Settings may have been let go since, and built again on its first.
+            settingsLoader.item.activeSection = root.settingsBeforeProfile
+        }
     }
 
     // Builds the page behind a tab if it has not been built yet. Synchronous,
@@ -639,6 +668,10 @@ Window {
 
     function controllerNavigate(direction) {
         root.padActive = true
+        if (updatePrompt.visible) {                  // over everything, settings included
+            updatePrompt.navigate(direction)
+            return
+        }
         if (settingsWindow.visible) {
             settingsWindow.padNavigate(direction)
             return
@@ -686,6 +719,10 @@ Window {
 
     function controllerAccept() {
         root.padActive = true
+        if (updatePrompt.visible) {
+            updatePrompt.accept()
+            return
+        }
         // The first-run setup covers everything.
         if (firstRunWizard.opened) {
             firstRunWizard.next()
@@ -783,6 +820,8 @@ Window {
     // both. Guarded like the others: whatever is open on top owns the input.
     function controllerPlay() {
         root.padActive = true
+        if (updatePrompt.visible)
+            return
         // X in Settings is its own shortcut (add a folder on Directories).
         if (settingsWindow.visible) {
             settingsWindow.padX()
@@ -808,6 +847,8 @@ Window {
     // Discover and Browse cards have one; Wishlist cards do not.
     function controllerOptions() {
         root.padActive = true
+        if (updatePrompt.visible)
+            return
         if (root.padBlocked || moodOverlay.visible || detailPopup.visible
             || browseDetails.visible || installPicker.visibleNow || root.profileOpen)
             return
@@ -828,6 +869,10 @@ Window {
     // B — one level back from wherever we are.
     function controllerBack() {
         root.padActive = true
+        if (updatePrompt.visible) {
+            updatePrompt.back()
+            return
+        }
         if (firstRunWizard.opened) {
             firstRunWizard.back()
             return
@@ -978,6 +1023,8 @@ Window {
     // Start — the settings panel, or shut it again.
     function controllerSettings() {
         root.padActive = true
+        if (updatePrompt.visible)
+            return
         if (settingsWindow.visible) {
             settingsWindow.close()
             return
@@ -994,6 +1041,11 @@ Window {
     // Right stick — the settings sliders, or scrolling a details page.
     function controllerAdjust(direction) {
         root.padActive = true
+        if (updatePrompt.visible) {
+            if (direction === "up" || direction === "down")
+                updatePrompt.navigate(direction)
+            return
+        }
         if (settingsWindow.visible) {
             settingsWindow.padAdjust(direction)
             return
@@ -1281,6 +1333,8 @@ Window {
             onRequestSteamSignOut: steamLogin.signOut()
             onRequestEpicSignIn: epicLogin.signIn()
             onRequestEpicSignOut: epicLogin.signOut()
+            updates: root.updater
+            onUpdateRequested: root.showUpdate()
             onClosed: settingsRelease.restart()
         }
     }
@@ -1523,6 +1577,39 @@ Window {
                     || (root.api ? root.api.isLoading : true)
     }
 
+    // Updates to Vortex itself (ui/update_manager.cpp): the notice, bottom right
+    // like the launch notice and out of its way, and what it opens. The first
+    // check waits for the library, as the session question above does.
+    readonly property bool settled: !firstRunWizard.opened && !moodOverlay.visible
+                                    && !!root.api && !root.api.isLoading
+    // From then on a rescan does not take a download's progress away.
+    property bool settledOnce: false
+    onSettledChanged: if (root.settled) {
+        root.settledOnce = true
+        updates.start()
+    }
+    UpdateToast {
+        updates: root.updater
+        api: root.api
+        reducedMotion: root.api ? root.api.reduceMotion : false
+        suppressed: !root.settledOnce || moodOverlay.visible || launchToast.visible || updatePrompt.visible
+                    || (detailPopup.visible && detailPopup.trailerFullscreen)
+                    || (browseDetails.visible && browseDetails.trailerFullscreen)
+        onPromptRequested: root.showUpdate()
+        onNotesRequested: updatePrompt.show(true)
+    }
+    UpdatePrompt {
+        id: updatePrompt
+        updates: root.updater
+        mouseInControl: root.mouseInControl
+        padInControl: root.padInControl
+    }
+    readonly property var updater: updates
+    function showUpdate() {
+        if (root.updater.phase === "available")
+            updatePrompt.show(false)
+    }
+
     // Announces each launch as it begins, whichever control started it: a
     // name new to launchingGames is a launch that just started.
     Connections {
@@ -1617,6 +1704,8 @@ Window {
 
     readonly property var padHints: {
         const h = root.padHint
+        if (updatePrompt.visible)
+            return [h(["A"], "Select"), h(["B"], updatePrompt.afterwards ? "Close" : "Ignore")]
         if (firstRunWizard.opened)
             return [h(["A"], "Continue"), h(["B"], "Back")]
         if (moodOverlay.visible)
@@ -1661,7 +1750,14 @@ Window {
             const items = []
             switch (page.padZone) {
             case "actions":     items.push(h(["A"], "Select")); break
-            case "about":       if (page.hasStoryline) items.push(h(["A"], "Storyline")); break
+            case "about": {
+                // The previous look's page names its own next step.
+                const step = page.aboutStep !== undefined ? page.aboutStep
+                           : page.hasStoryline ? "Storyline" : ""
+                if (step !== "")
+                    items.push(h(["A"], step))
+                break
+            }
             case "trailers":    items.push(h(["A"], "Play trailer")); break
             case "screenshots": items.push(h(["A"], "View")); break
             case "reviews":     items.push(h(["A"], "Read more")); break
@@ -1744,7 +1840,7 @@ Window {
             mouseInControl: root.mouseInControl
             reducedMotion: root.api ? root.api.reduceMotion : false
             padHintsShown: root.padHintsShown
-            onToggled: if (root.api) root.api.setSideMenuOpen(!root.menuOpen)
+            onToggled: root.menuOpen = !root.menuOpen
             onPicked: (item) => root.goTab(item)
             onSettingsRequested: {
                 root.filterPanelOpen = false
@@ -2095,7 +2191,7 @@ Window {
                     color: Theme.bgActive
                     Accessible.role: Accessible.Button
                     Accessible.name: "Your profile"
-                    Accessible.onPressAction: root.openProfile()
+                    Accessible.onPressAction: root.toggleProfile()
 
                     // The picture is round; what lights up behind it is not.
                     Rectangle {
@@ -2127,8 +2223,8 @@ Window {
                         anchors.fill: parent
                         radius: 22
                         color: "transparent"
-                        border.width: root.profileOpen && !root.gameOpen ? 2 : 1
-                        border.color: root.profileOpen && !root.gameOpen
+                        border.width: root.profileShowing ? 2 : 1
+                        border.color: root.profileShowing
                                       ? Theme.focusRing : Theme.borderControl
                     }
 
@@ -2137,7 +2233,7 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openProfile()
+                        onClicked: root.toggleProfile()
                     }
                 }
             }
@@ -3273,20 +3369,29 @@ Window {
                                         readonly property bool hovered:
                                             playArea.containsMouse && root.mouseInControl
                                         // PLAY, then LAUNCHING on white until the game
-                                        // is up, then QUIT on red -- the same states
-                                        // the details pages' button walks through.
+                                        // is up, then QUIT on red, then QUITTING until
+                                        // it has gone -- the same states the details
+                                        // pages' button walks through.
                                         readonly property bool launching:
                                             !!root.api && root.api.launchingGames.indexOf(gameDelegate.liveName) >= 0
                                         readonly property bool running:
                                             !!root.api && root.api.runningGames.indexOf(gameDelegate.liveName) >= 0
+                                        readonly property bool quitting:
+                                            playButton.running && !playButton.launching
+                                            && root.api.quittingGames.indexOf(gameDelegate.liveName) >= 0
+                                        readonly property bool busy: playButton.launching || playButton.quitting
+                                        // On the smaller cards the spinner and LAUNCHING
+                                        // would run into the overflow button, so there
+                                        // they sit closer together.
+                                        readonly property bool tight: playButton.busy && root.cardCoverWidth < 204
 
                                         anchors.left: parent.left
                                         anchors.bottom: parent.bottom
                                         anchors.leftMargin: 10
                                         anchors.bottomMargin: 10
-                                        // Grows to fit LAUNCHING, which is wider than
-                                        // the pill PLAY and QUIT sit in.
-                                        width: Math.max(96, playRow.implicitWidth + 32)
+                                        // Grows to fit LAUNCHING and QUITTING, which are
+                                        // wider than the pill PLAY and QUIT sit in.
+                                        width: Math.max(96, playRow.implicitWidth + (playButton.tight ? 16 : 32))
                                         height: 38; radius: 19
                                         Behavior on width { NumberAnimation { duration: 120 } }
 
@@ -3295,20 +3400,43 @@ Window {
                                         // without it.
                                         visible: gameDelegate.launchable
 
+                                        // Only the pointer fades; a new state shows at
+                                        // once (see ActionPill's `instant`).
+                                        property real hoverAmount: playButton.hovered && !playButton.busy ? 1 : 0
+                                        Behavior on hoverAmount { NumberAnimation { duration: 120 } }
                                         color: playButton.launching ? Theme.accent
-                                             : playButton.running ? (playButton.hovered ? Theme.danger : Theme.dangerRest)
-                                             : playButton.hovered ? Theme.playHover : Theme.accent
-                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                             : playButton.quitting ? Theme.dangerRest
+                                             : playButton.running
+                                               ? Theme.blend(Theme.dangerRest, Theme.danger, playButton.hoverAmount)
+                                             : Theme.blend(Theme.accent, Theme.playHover, playButton.hoverAmount)
 
                                         Row {
                                             id: playRow
                                             anchors.centerIn: parent
-                                            spacing: 8
+                                            spacing: playButton.tight ? 5 : 8
 
+                                            // The launcher's spinner, while the game is on
+                                            // its way up or down. Loaded only then, so
+                                            // the grid's other cards carry none.
+                                            Loader {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                active: playButton.busy
+                                                visible: playButton.busy
+                                                width: 12; height: 12
+                                                sourceComponent: Item {
+                                                    // Swirling's ring fills 450 of its 800 units.
+                                                    Swirling {
+                                                        anchors.centerIn: parent
+                                                        width: parent.width * 800 / 450; height: width
+                                                        strokeWidth: 64
+                                                        color: playLabel.color
+                                                    }
+                                                }
+                                            }
                                             // Same assets as the details pages' button.
                                             // Decoded at twice the drawn size so they
-                                            // stay sharp on a scaled display. None
-                                            // while launching: the label says it all.
+                                            // stay sharp on a scaled display. The
+                                            // spinner stands in while one is showing.
                                             // X starts the game from the pad, so
                                             // with one connected its button takes
                                             // the triangle's place on PLAY.
@@ -3331,7 +3459,7 @@ Window {
                                             }
                                             Image {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                visible: !playButton.launching
+                                                visible: !playButton.busy
                                                          && (playButton.running || !root.padConnected)
                                                 source: playButton.running ? "assets/quit_hover.png"
                                                       : playButton.hovered ? "assets/play_hover.png" : "assets/play.png"
@@ -3346,12 +3474,13 @@ Window {
                                                 id: playLabel
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: playButton.launching ? "LAUNCHING"
+                                                    : playButton.quitting ? "QUITTING"
                                                     : playButton.running ? "QUIT" : "PLAY"
                                                 color: !playButton.launching && (playButton.running || playButton.hovered)
                                                        ? Theme.textPrimary : Theme.textInverse
                                                 font.pixelSize: 12
                                                 font.bold: true
-                                                font.letterSpacing: 1.5
+                                                font.letterSpacing: playButton.tight ? 0.5 : 1.5
                                             }
                                         }
 
@@ -3359,10 +3488,11 @@ Window {
                                             id: playArea
                                             anchors.fill: parent
                                             hoverEnabled: true
-                                            cursorShape: playButton.launching ? Qt.BusyCursor : Qt.PointingHandCursor
-                                            // Nothing while a launch is under way;
-                                            // quits once the game is up.
+                                            cursorShape: playButton.busy ? Qt.BusyCursor : Qt.PointingHandCursor
+                                            // Nothing while a launch or a quit is under
+                                            // way; quits once the game is up.
                                             onClicked: {
+                                                if (playButton.quitting) return
                                                 if (playButton.running)
                                                     root.api.quitGame(gameDelegate.liveName)
                                                 else if (!playButton.launching)

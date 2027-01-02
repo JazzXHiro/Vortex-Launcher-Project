@@ -56,6 +56,9 @@ ipch/
 .env
 analytics/.env
 analytics/.igdb_token.json
+# The key updates are signed with (scripts/new_update_key.ps1). It is kept outside
+# the repository; this is in case a copy ends up here.
+*.key
 
 # =========================
 # Python

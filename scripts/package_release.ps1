@@ -21,6 +21,10 @@
       4. build the embeddable Python tree with the analytics dependencies
       5. refuse to continue if anything sensitive survived
       6. compile the installer
+      7. compile VortexUpdate.exe, Vortex's own files alone, for copies that
+         already have the same Qt and Python
+      8. describe and sign both in update.json, which is what an installed
+         Vortex checks for (docs\RELEASING.md)
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1
@@ -40,7 +44,19 @@ param(
     [switch] $ReusePython,
     # Package a Debug build anyway. The result will not start on a machine
     # without Visual Studio -- see the ucrtbased.dll check below.
-    [switch] $AllowDebugBuild
+    [switch] $AllowDebugBuild,
+    # Package with CMakeLists.txt changed but not committed. For trying things
+    # out: a release made this way has a tag that does not say its version.
+    [switch] $AllowUncommitted,
+    # Only the installer. Installed copies will not be offered this release.
+    [switch] $NoUpdateFiles,
+    # The private key updates are signed with; see new_update_key.ps1.
+    [string] $KeyPath = (Join-Path $env:USERPROFILE '.vortex\update-signing.key'),
+    # A rehearsal: a build configured with -DVORTEX_TEST_NAME, packaged as an
+    # app of its own that installs beside the real one. -PublicKey is then the
+    # throwaway key's, in place of the one in ui\update_key.h.
+    [string] $TestName,
+    [string] $PublicKey
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,7 +166,75 @@ if (-not $versionLine) {
     throw "No CMAKE_PROJECT_VERSION in $CMakeCache -- reconfigure the build so the installer has a version."
 }
 $AppVersion = $versionLine.Matches[0].Groups[1].Value.Trim()
+
+# A test build looks for its updates wherever it is told to and answers to names
+# of its own. It must never reach anyone.
+function Get-CacheValue($name) {
+    $line = Select-String -Path $CMakeCache -Pattern "^${name}:[A-Z]+=(.*)$" | Select-Object -First 1
+    if ($line) { $line.Matches[0].Groups[1].Value.Trim() } else { '' }
+}
+$buildTestName = Get-CacheValue 'VORTEX_TEST_NAME'
+if ($buildTestName -ne "$TestName") {
+    throw "$BuildDir is configured with VORTEX_TEST_NAME='$buildTestName', but this is packaging '$TestName'.`nReconfigure with -DVORTEX_TEST_NAME= for a release."
+}
+if ($TestName) {
+    $testVersion = Get-CacheValue 'VORTEX_TEST_VERSION'
+    if ($testVersion) { $AppVersion = $testVersion }
+    if ($OutDir -eq (Join-Path $RepoRoot 'dist')) { throw 'Give a rehearsal an -OutDir of its own.' }
+}
+
+# The tag on GitHub, the installer and the launcher all have to say one version:
+# a release that disagrees with itself is refused by every copy it is offered to.
+$source = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $RepoRoot 'CMakeLists.txt')),
+                         'project\([^)]*?VERSION\s+([0-9.]+)')
+if (-not $source.Success) { throw 'No version in project() in CMakeLists.txt.' }
+if (-not $TestName -and $source.Groups[1].Value -ne $AppVersion) {
+    throw "CMakeLists.txt says $($source.Groups[1].Value), but $BuildDir was built as $AppVersion. Rebuild Release first."
+}
+if (-not $TestName -and -not $AllowUncommitted) {
+    $changed = & git -C $RepoRoot status --porcelain -- CMakeLists.txt
+    if ($LASTEXITCODE -ne 0) { throw 'git could not say whether CMakeLists.txt is committed.' }
+    if ($changed) {
+        throw "CMakeLists.txt has changes that are not committed, so the commit you tag would not say version $AppVersion.`nCommit them first, or pass -AllowUncommitted to try things out."
+    }
+}
 Write-Note "Version $AppVersion (from CMakeLists.txt)"
+
+# What installs an update on the recipient's PC.
+$UpdaterExe = Join-Path $BuildDir 'VortexUpdater.exe'
+if (-not (Test-Path $UpdaterExe)) {
+    throw "VortexUpdater.exe not found in $BuildDir -- build the VortexUpdater target (building VortexLauncher builds it)."
+}
+
+# Signing is checked now, not after ten minutes of packaging: the key is there,
+# it is the one in ui\update_key.h, and that is the one built into the launcher.
+if (-not $NoUpdateFiles -and -not $SkipInstaller) {
+    if (-not $TestName) {
+        $PublicKey = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $RepoRoot 'ui\update_key.h')),
+                                    'VORTEX_UPDATE_PUBLIC_KEY "([0-9a-f]*)"').Groups[1].Value
+        if (-not $PublicKey) {
+            throw "ui\update_key.h has no key, so copies installed from this could never update themselves.`nRun scripts\new_update_key.ps1 once, commit the header and rebuild, or pass -NoUpdateFiles."
+        }
+        $launcherText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($LauncherExe))
+        if (-not $launcherText.Contains($PublicKey)) {
+            throw "$LauncherExe was built before ui\update_key.h got its key. Rebuild Release."
+        }
+        Remove-Variable launcherText
+    }
+    if (-not (Test-Path $KeyPath)) {
+        throw "The update signing key is not at $KeyPath. Restore it from your backup (see scripts\new_update_key.ps1), or pass -NoUpdateFiles."
+    }
+    Add-Type -AssemblyName System.Core
+    $signingKey = [System.Security.Cryptography.CngKey]::Import(
+        [Convert]::FromBase64String([System.IO.File]::ReadAllText($KeyPath).Trim()),
+        [System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+    $signingPublic = ($signingKey.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)[8..71] |
+        ForEach-Object { $_.ToString('x2') }) -join ''
+    if ($signingPublic -ne $PublicKey) {
+        throw "$KeyPath is not the key installed copies trust. Nothing signed with it would be accepted."
+    }
+    Write-Note 'The update signing key matches'
+}
 
 
 # ---------------------------------------------------------------------------
@@ -190,8 +274,10 @@ Write-Note ("Legendary: " + ((Get-FileHash -Algorithm SHA256 $stageLegendary).Ha
 $ArtifactDirs = @(
     'CMakeFiles', '.cmake', '.qt', '.rcc', 'meta_types', 'qmltypes',
     'Testing', 'VortexLauncher_autogen', 'VortexCLI_autogen', 'VortexTray_autogen',
-    'vortex_chd_autogen', 'qmltooling'
+    'VortexUpdater_autogen', 'vortex_chd_autogen', 'qmltooling'
 )
+# The tests', when the build has them.
+$ArtifactDirs += @(Get-ChildItem $BuildDir -Directory -Filter 'Vortex*Test_autogen' | ForEach-Object { $_.Name })
 $ArtifactFiles = @(
     '*.pdb', '*.ilk', '*.exp', '*.lib', '*.obj', '*.lnk',
     'CMakeCache.txt', '.ninja_deps', '.ninja_log', 'build.ninja',
@@ -200,7 +286,9 @@ $ArtifactFiles = @(
     # windeployqt --compiler-runtime drops the redistributable installer beside
     # the exe as well as the DLLs. It needs administrator rights, so a per-user
     # install can never run it -- section 4 deploys the DLLs app-local instead.
-    'vc_redist.x64.exe'
+    'vc_redist.x64.exe',
+    # The tests, when the build has them.
+    'Vortex*Test.exe'
 )
 
 # The developer's own runtime state. Every one of these is written by the
@@ -613,7 +701,39 @@ Write-Note 'clean'
 
 
 # ---------------------------------------------------------------------------
-# 8. Report and compile the installer
+# 8. What the runtimes are
+# ---------------------------------------------------------------------------
+# Qt, Python and the rest are nine tenths of the download and rarely change.
+# runtime.id is a fingerprint of all of them; an installed copy whose own is the
+# same takes VortexUpdate.exe, which leaves them out. Whatever is not named here
+# as Vortex's own counts as runtime, so a file this does not know about costs a
+# bigger download, never a missing file.
+Write-Step 'Fingerprinting the runtimes'
+
+$OwnFiles = @('VortexLauncher.exe', 'VortexTray.exe', 'VortexCLI.exe', 'VortexUpdater.exe',
+              'README.md', 'local_game_dirs.txt')
+$OwnDirs  = @('Vortex', 'analytics', 'licenses')
+$runtimeLines = New-Object System.Collections.Generic.List[string]
+$ownPaths     = New-Object System.Collections.Generic.List[string]
+foreach ($file in (Get-ChildItem -Path $StageDir -Recurse -File -Force)) {
+    $relative = $file.FullName.Substring($StageDir.Length + 1)
+    if (($OwnFiles -contains $relative) -or ($OwnDirs -contains $relative.Split('\')[0])) {
+        $ownPaths.Add($relative)
+    } elseif ($file.Extension -ne '.pyc') {
+        # Python's bytecode is dated, so it differs every time and never matters.
+        $runtimeLines.Add($relative.ToLowerInvariant() + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash)
+    }
+}
+$runtimeLines.Sort([System.StringComparer]::Ordinal)
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$RuntimeId = (($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($runtimeLines -join "`n")) |
+    ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 32)
+[System.IO.File]::WriteAllText((Join-Path $StageDir 'runtime.id'), "$RuntimeId`n")
+Write-Note "$RuntimeId ($($runtimeLines.Count) runtime files, $($ownPaths.Count) of Vortex's own)"
+
+
+# ---------------------------------------------------------------------------
+# 9. Report and compile the installer
 # ---------------------------------------------------------------------------
 $files = @(Get-ChildItem -Path $StageDir -Recurse -File -Force)
 $size  = ($files | Measure-Object -Property Length -Sum).Sum
@@ -644,12 +764,83 @@ if (-not $iscc) {
 }
 
 Write-Step 'Compiling the installer'
-& $iscc "/DPayloadDir=$StageDir" "/DAppVersion=$AppVersion" $IssPath
+$isccArgs = @("/DAppVersion=$AppVersion", "/O$OutDir")
+if ($TestName) { $isccArgs += "/DTestName=$TestName" }
+& $iscc /Qp "/DPayloadDir=$StageDir" @isccArgs $IssPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
 $setup = Join-Path $OutDir 'VortexSetup.exe'
-if (Test-Path $setup) {
-    $setupSize = (Get-Item $setup).Length
-    Write-Host ("`nDone. {0} ({1:N1} MB)" -f $setup, ($setupSize / 1MB)) -ForegroundColor Green
-    Write-Host 'Send that one file. It installs per-user with no admin prompt.' -ForegroundColor Green
+if (-not (Test-Path $setup)) { throw "ISCC finished without making $setup" }
+
+# From an earlier run, and signed for that one's installer.
+foreach ($name in @('VortexUpdate.exe', 'update.json', 'update.json.sig')) {
+    $old = Join-Path $OutDir $name
+    if (Test-Path $old) { Remove-Item -Force $old }
 }
+
+if ($NoUpdateFiles) {
+    Write-Host ("`nDone. {0} ({1:N1} MB), without update files" -f $setup, ((Get-Item $setup).Length / 1MB)) -ForegroundColor Green
+    return
+}
+
+
+# ---------------------------------------------------------------------------
+# 10. The app-only update
+# ---------------------------------------------------------------------------
+Write-Step 'Compiling the app-only update'
+
+$AppStageDir = Join-Path $OutDir 'payload-app'
+if (Test-Path $AppStageDir) { Remove-Item -Recurse -Force $AppStageDir }
+foreach ($relative in ($ownPaths + 'runtime.id')) {
+    # Setup never puts this one over the user's; see vortex.iss.
+    if ($relative -eq 'local_game_dirs.txt') { continue }
+    $target = Join-Path $AppStageDir $relative
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $StageDir $relative) $target -Force
+}
+& $iscc /Qp "/DPayloadDir=$AppStageDir" "/DAppOnly=$RuntimeId" @isccArgs $IssPath
+if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE on the app-only update" }
+$update = Join-Path $OutDir 'VortexUpdate.exe'
+
+
+# ---------------------------------------------------------------------------
+# 11. update.json and its signature
+# ---------------------------------------------------------------------------
+# The signature is over the file's exact bytes: uploading it any way that changes
+# a line end breaks it.
+Write-Step 'Signing update.json'
+
+function Get-PackageEntry($kind, $path, $payload, $runtime) {
+    $entry = [ordered]@{
+        kind   = $kind
+        file   = Split-Path -Leaf $path
+        size   = (Get-Item $path).Length
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+        installedSize = (Get-ChildItem -Path $payload -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
+    }
+    if ($runtime) { $entry.runtime = $runtime }
+    $entry
+}
+$manifest = [ordered]@{
+    format   = 1
+    version  = $AppVersion
+    packages = @(
+        (Get-PackageEntry 'full' $setup $StageDir $null),
+        (Get-PackageEntry 'app' $update $AppStageDir $RuntimeId)
+    )
+}
+$bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json $manifest -Depth 5) + "`n")
+$signer = New-Object System.Security.Cryptography.ECDsaCng($signingKey)
+$signer.HashAlgorithm = [System.Security.Cryptography.CngAlgorithm]::Sha256
+$signature = $signer.SignData($bytes)
+if (-not $signer.VerifyData($bytes, $signature)) { throw 'The signature does not verify. Nothing was written.' }
+[System.IO.File]::WriteAllBytes((Join-Path $OutDir 'update.json'), $bytes)
+[System.IO.File]::WriteAllText((Join-Path $OutDir 'update.json.sig'),
+                               ((($signature | ForEach-Object { $_.ToString('x2') }) -join '') + "`n"))
+
+Write-Host "`nDone. Attach all four to the GitHub release v${AppVersion}:" -ForegroundColor Green
+foreach ($name in @('VortexSetup.exe', 'VortexUpdate.exe', 'update.json', 'update.json.sig')) {
+    $path = Join-Path $OutDir $name
+    Write-Host ("    {0,-18} {1,8:N1} MB" -f $name, ((Get-Item $path).Length / 1MB))
+}
+Write-Host 'People installing for the first time need only VortexSetup.exe.' -ForegroundColor Green

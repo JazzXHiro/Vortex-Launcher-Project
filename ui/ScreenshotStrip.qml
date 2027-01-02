@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import Vortex
 
-// SCREENSHOTS: a row of IGDB thumbnails. Clicking one emits picked(index);
+// Screenshots: a row of IGDB thumbnails. Clicking one emits picked(index);
 // the page opens ScreenshotLightbox on it through DetailsMedia.
 Column {
     id: strip
@@ -23,15 +23,14 @@ Column {
             shotList.positionViewAtIndex(strip.focusedIndex, ListView.Contain)
     }
 
-    spacing: 14
+    spacing: 12 - shotList.popRoom
 
-    ClassicDetailsSectionTitle { text: "SCREENSHOTS" }
+    ClassicDetailsSectionTitle { text: shotList.count === 1 ? "Screenshot" : "Screenshots" }
 
     ListView {
         id: shotList
-        // Padded out past the column on every side so a hovered thumbnail can
-        // grow without being clipped, while the first one still lines up
-        // with the title.
+        // Padded out past the column on every side for the ring around a card,
+        // while the first one still lines up with the title.
         readonly property int popRoom: 10
         x: -popRoom
         width: strip.width + 2 * popRoom
@@ -39,7 +38,7 @@ Column {
         leftMargin: popRoom
         rightMargin: popRoom
         orientation: ListView.Horizontal
-        spacing: 14
+        spacing: 16
         clip: true
         model: strip.screenshots
         boundsBehavior: Flickable.StopAtBounds
@@ -56,22 +55,17 @@ Column {
             z: shot.hovered ? 1 : 0
 
             Rectangle {
-                anchors.centerIn: parent
-                width: 320; height: 180; radius: 10
+                y: shotList.popRoom
+                width: 320; height: 180; radius: 8
                 color: ClassicTheme.bgRaised
                 clip: true
-                // See RoundedCorners.qml, and TrailerStrip's trailerRing for
-                // why the ring is its own child.
+                // See RoundedCorners.qml.
                 layer.enabled: true
                 layer.smooth: true
-                layer.effect: RoundedCorners { radius: 10 }
-
-                scale: shot.hovered ? 1.05 : 1.0
-                Behavior on scale { NumberAnimation { duration: 200; easing.type: Easing.OutQuart } }
+                layer.effect: RoundedCorners { radius: 8 }
 
                 Image {
                     anchors.fill: parent
-                    anchors.margins: 2
                     asynchronous: true
                     fillMode: Image.PreserveAspectCrop
                     // IGDB's screenshot_med is a fixed 569x320, so the cap is
@@ -84,14 +78,6 @@ Column {
                     opacity: status === Image.Ready ? 1.0 : 0.0
                     Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
                 }
-                Rectangle {
-                    anchors.fill: parent
-                    radius: parent.radius
-                    color: "transparent"
-                    border.width: 2
-                    border.color: shot.hovered ? ClassicTheme.focusRing : ClassicTheme.borderMuted
-                }
-
                 MouseArea {
                     id: shotArea
                     anchors.fill: parent
@@ -100,6 +86,20 @@ Column {
                     onClicked: strip.picked(shot.index)
                 }
             }
+
+            CardRing { shown: shot.hovered }
         }
+    }
+
+    // White, just outside the picture, so nothing of it is covered.
+    component CardRing: Rectangle {
+        property bool shown: false
+        x: -3; y: shotList.popRoom - 3
+        width: 326; height: 186
+        radius: 11
+        visible: shown
+        color: "transparent"
+        border.width: 3
+        border.color: ClassicTheme.focusRing
     }
 }

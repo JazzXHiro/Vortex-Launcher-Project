@@ -1,4 +1,5 @@
 #include "game_manager.h"
+#include "instance_names.h"
 #include "ea_manager.h"
 #include "epic_manager.h"
 #include "riot_manager.h"
@@ -2426,7 +2427,7 @@ std::vector<HandoverEntry> read_handover_unlocked() {
 }
 
 std::vector<HandoverEntry> read_handover() {
-  NamedLock lock(L"Local\\Vortex.Sessions");
+  NamedLock lock(VORTEX_SESSIONS_MUTEX);
   return read_handover_unlocked();
 }
 
@@ -2434,7 +2435,7 @@ std::vector<HandoverEntry> read_handover() {
 void handover_update(const std::string &key, const HandoverEntry *entry) {
   if (key.empty())
     return;
-  NamedLock lock(L"Local\\Vortex.Sessions");
+  NamedLock lock(VORTEX_SESSIONS_MUTEX);
   std::vector<HandoverEntry> entries = read_handover_unlocked();
   const size_t before = entries.size();
   entries.erase(std::remove_if(entries.begin(), entries.end(),

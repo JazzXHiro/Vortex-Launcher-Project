@@ -12,6 +12,8 @@ Popup {
     id: settingsRoot
 
     property var api: vortexApi
+    // Updates to Vortex itself (ui/update_manager.cpp); null leaves them out.
+    property var updates: null
     readonly property var sections: ["General", "UI", "Appearances", "Directories", "Emulators", "Removed games", "AI blocked games", "Recommendations", "Connections"]
     property string activeSection: "General"
     property string statusMessage: ""
@@ -676,6 +678,8 @@ Popup {
     // Likewise main.qml's EpicLogin.
     signal requestEpicSignIn()
     signal requestEpicSignOut()
+    // "See what's new": main.qml has the prompt.
+    signal updateRequested()
 
     // This panel renders in the overlay layer, above the full-screen loading
     // spinner, so it reports scan progress itself.
@@ -1094,6 +1098,164 @@ Popup {
                                     indicator: SwitchTrack { on: startWithWindowsSwitch.checked }
 
                                     contentItem: Item {}
+                                }
+                            }
+
+                            Heading {
+                                text: "Updates"
+                            }
+
+                            // Vortex's own updates (ui/update_manager.cpp). Off, it
+                            // never asks GitHub by itself; Check now still does.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+                                enabled: settingsRoot.updates ? settingsRoot.updates.supported : false
+                                opacity: enabled ? 1 : 0.4
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
+                                    spacing: 3
+
+                                    Text {
+                                        text: "Check for updates automatically"
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
+                                        text: "Vortex tells you when a new version is out. Nothing is "
+                                              + "downloaded or installed until you say so."
+                                        color: Theme.textSecondary; font.pixelSize: 14
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                Switch {
+                                    id: checkUpdatesSwitch
+                                    // A pad stop; the ring goes round the whole row.
+                                    readonly property bool padTarget: true
+                                    readonly property Item padFrame: parent
+                                    function padActivate() { settingsRoot.flipSwitch(checkUpdatesSwitch) }
+
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.rightMargin: 8
+                                    padding: 0
+                                    implicitWidth: 46
+                                    implicitHeight: 26
+
+                                    Binding {
+                                        target: checkUpdatesSwitch
+                                        property: "checked"
+                                        value: settingsRoot.updates ? settingsRoot.updates.autoCheck : false
+                                    }
+
+                                    onToggled: {
+                                        if (settingsRoot.updates)
+                                            settingsRoot.updates.autoCheck = checkUpdatesSwitch.checked;
+                                    }
+
+                                    indicator: SwitchTrack { on: checkUpdatesSwitch.checked }
+
+                                    contentItem: Item {}
+                                }
+                            }
+
+                            RowRule { }
+
+                            RowLayout {
+                                id: updateRow
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                readonly property var updates: settingsRoot.updates
+                                readonly property bool supported: !!updateRow.updates && updateRow.updates.supported
+                                readonly property string phase: updateRow.updates ? updateRow.updates.phase : "idle"
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Number.POSITIVE_INFINITY
+                                    spacing: 3
+
+                                    Text {
+                                        text: "Vortex " + Qt.application.version
+                                        color: Theme.textPrimary; font.pixelSize: 16; font.weight: Font.Bold
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: 620
+                                        text: {
+                                            const u = updateRow.updates
+                                            if (!u) return ""
+                                            if (!u.supported) return u.unsupportedReason
+                                            switch (updateRow.phase) {
+                                            case "checking":    return "Checking…"
+                                            case "available":   return "Vortex " + u.version + " is available."
+                                            case "downloading": return u.reconnecting
+                                                ? "Connection lost. Trying again…"
+                                                : "Downloading " + u.version + " — " + Math.floor(u.progress * 100) + "%"
+                                            case "verifying":   return "Checking the download…"
+                                            case "ready":       return u.installsOnClose
+                                                ? "Vortex " + u.version + " installs when you close Vortex."
+                                                : "Vortex " + u.version + " is ready to install."
+                                            case "closing":     return "Closing to update…"
+                                            case "failed":      return u.error
+                                            }
+                                            return u.checkResult !== "" ? u.checkResult
+                                                                        : "See if there is a newer version."
+                                        }
+                                        color: updateRow.supported
+                                               && (updateRow.phase === "failed"
+                                                   || (updateRow.phase === "idle" && updateRow.updates.checkFailed))
+                                               ? Theme.caution : Theme.textSecondary
+                                        font.pixelSize: 14
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                PillButton {
+                                    id: updateQuietButton
+                                    readonly property bool padTarget: true
+                                    function padActivate() {
+                                        if (updateRow.phase === "ready") updateRow.updates.discard()
+                                        else updateRow.updates.cancel()
+                                    }
+                                    Layout.alignment: Qt.AlignVCenter
+                                    visible: updateRow.phase === "ready" || updateRow.phase === "downloading"
+                                    cornerRadius: Theme.hoverRadius
+                                    text: updateRow.phase === "ready" ? "Don't install" : "Cancel"
+                                    onClicked: padActivate()
+                                }
+                                PillButton {
+                                    id: updateButton
+                                    readonly property bool padTarget: true
+                                    function padActivate() {
+                                        if (updateButton.busy) return
+                                        switch (updateRow.phase) {
+                                        case "available": settingsRoot.updateRequested(); break
+                                        case "ready":     updateRow.updates.restartNow(); break
+                                        case "failed":    updateRow.updates.retry(); break
+                                        default:          updateRow.updates.check()
+                                        }
+                                    }
+                                    Layout.alignment: Qt.AlignVCenter
+                                    visible: updateRow.phase !== "downloading" && updateRow.phase !== "verifying"
+                                             && updateRow.phase !== "closing"
+                                    enabled: updateRow.supported
+                                    cornerRadius: Theme.hoverRadius
+                                    kind: updateRow.phase === "available" || updateRow.phase === "ready"
+                                          ? "primary" : "plain"
+                                    text: updateRow.phase === "available" ? "See what's new"
+                                        : updateRow.phase === "ready" ? "Restart now"
+                                        : updateRow.phase === "failed" ? "Try again" : "Check now"
+                                    spins: true
+                                    busy: updateRow.phase === "checking"
+                                    onClicked: padActivate()
                                 }
                             }
 

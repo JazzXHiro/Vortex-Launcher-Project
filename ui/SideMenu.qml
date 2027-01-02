@@ -3,13 +3,13 @@ import QtQuick
 import QtQuick.Effects
 import Vortex
 
-// The light menu down the left side: every tab, and Settings at its foot. The
-// button in its corner folds the whole of it away, and is all that is left of
-// it then.
+// The light menu down the left side: every tab, and Settings at its foot. It
+// is folded away to the button in its corner until the pointer comes to that,
+// and folds away again once the pointer has left the menu.
 Item {
     id: menu
 
-    property bool open: true
+    property bool open: false
     property var items: []             // the tabs, top to bottom
     property string current: ""        // the one showing, or "Settings"
     property bool mouseInControl: true
@@ -25,6 +25,37 @@ Item {
     signal homeRequested()
 
     width: menu.fullWidth
+
+    // The pointer's part in it: the corner opens the menu, anywhere outside the
+    // menu closes it. The short wait lets it brush past the corner, on its way
+    // to Back beside it, without the page moving. While the pad is in control
+    // the pointer only lies where it was left, and changes nothing.
+    // The handler is the menu's own, over the part of it that shows: on an item
+    // lying over the buttons it would keep the pointer from them.
+    containmentMask: Item {
+        width: menu.open ? menu.fullWidth : menu.barSize
+        height: menu.open ? menu.height : menu.barSize
+    }
+    HoverHandler {
+        id: menuHover
+        onHoveredChanged: hoverWait.restart()
+    }
+    Timer {
+        id: hoverWait
+        interval: 100
+        onTriggered: if (menu.mouseInControl && menu.open !== menuHover.hovered) menu.toggled()
+    }
+    onMouseInControlChanged: if (menu.mouseInControl) hoverWait.restart()
+
+    // A click on the corner as the menu opens under the pointer was meant to
+    // open it, not to close it again.
+    onOpenChanged: if (menu.open) justOpened.restart()
+    Timer { id: justOpened; interval: 500 }
+    function press() {
+        hoverWait.stop()
+        if (!menu.open || !justOpened.running)
+            menu.toggled()
+    }
 
     // Slides out past the window's edge. The page beside it takes the room at
     // once rather than laying its cards out again on every frame.
@@ -148,16 +179,12 @@ Item {
                 }
             }
         }
-        HintLabel {
-            visible: burger.hovered
-            text: menu.open ? "Close the menu" : "Open the menu"
-        }
         MouseArea {
             id: burgerArea
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: menu.toggled()
+            onClicked: menu.press()
         }
     }
 

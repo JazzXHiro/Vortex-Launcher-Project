@@ -13,6 +13,7 @@
 #include <QVariantMap>
 #include <QPointer>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <filesystem>
@@ -369,8 +370,6 @@ class VortexBridge : public QObject {
     // Whether the name and store mark under each Library, Favorites and Played
     // card are dropped, leaving the cover alone. On unless turned off.
     Q_PROPERTY(bool         hideCardTitles READ hideCardTitles NOTIFY hideCardTitlesChanged)
-    // Whether the side menu is open or folded away to its button.
-    Q_PROPERTY(bool         sideMenuOpen READ sideMenuOpen NOTIFY sideMenuOpenChanged)
     // The game page before the current one, picked under Settings > Appearances.
     Q_PROPERTY(bool         classicGamePage READ classicGamePage NOTIFY classicGamePageChanged)
     // Whether Browse's rails -- newly announced, new releases and upcoming --
@@ -502,10 +501,11 @@ class VortexBridge : public QObject {
     // every library game that is running, however it was started.
     // playRunningGames is only those started with PLAY, for what must not
     // follow an app that is up all day (Wallpaper Engine): the edit locks and
-    // BackgroundTrim.
+    // BackgroundTrim. quittingGames are the running ones being closed by Quit.
     Q_PROPERTY(QStringList launchingGames READ launchingGames NOTIFY launchStateChanged)
     Q_PROPERTY(QStringList runningGames   READ runningGames   NOTIFY launchStateChanged)
     Q_PROPERTY(QStringList playRunningGames READ playRunningGames NOTIFY launchStateChanged)
+    Q_PROPERTY(QStringList quittingGames  READ quittingGames  NOTIFY launchStateChanged)
 
     // Steam installs under way, keyed by appid as a string (QML map keys are
     // strings): { state, percent, done, total, bytesPerSecond, secondsLeft }.
@@ -563,6 +563,7 @@ public:
     QStringList  launchingGames() const { return currentNames(m_launchingGames); }
     QStringList  runningGames()   const;
     QStringList  playRunningGames() const { return currentNames(m_playRunning); }
+    QStringList  quittingGames() const { return m_quitting.keys(); }
     QVariantList recommendationList() const { return m_recommendationList; }
     QVariantList favoriteGames() const;
     // The saved entries only. m_wishlist also holds rows whose entry has been
@@ -588,12 +589,19 @@ public:
     bool         useSteamPlaytime() const { return m_useSteamPlaytime; }
     bool         runInTray() const { return m_runInTray; }
     bool         startWithWindows() const { return m_startWithWindows; }
+    // Kept here with the other settings; UpdateManager is what uses them.
+    bool         checkForUpdates() const { return m_checkForUpdates; }
+    QString      skippedUpdate() const { return m_skippedUpdate; }
+    void         setCheckForUpdates(bool enabled);
+    void         setSkippedUpdate(const QString &version);
+    // Closing only to be opened again on the other side of an update: games
+    // still running are checkpointed for that launcher, as they are for the tray.
+    void         setRestartingForUpdate(bool restarting) { m_restartingForUpdate = restarting; }
     QVariantList unassignedSessions() const { return m_unassignedSessions; }
     bool         trailersStartMuted() const { return m_trailersStartMuted; }
     int          trailerQuality()     const { return m_trailerQuality; }
     double       cardScale() const { return m_cardScale; }
     bool         hideCardTitles() const { return m_hideCardTitles; }
-    bool         sideMenuOpen() const { return m_sideMenuOpen; }
     bool         classicGamePage() const { return m_classicGamePage; }
     bool         browseHypedOnly() const { return m_browseHypedOnly; }
     bool         aiSlopFilter() const { return m_aiSlopFilter; }
@@ -987,8 +995,6 @@ public:
     // Persists the "hide game names" toggle. Display only.
     Q_INVOKABLE void   setHideCardTitles(bool enabled);
 
-    // Persists whether the side menu is open. Display only.
-    Q_INVOKABLE void   setSideMenuOpen(bool open);
     Q_INVOKABLE void   setClassicGamePage(bool classic);
 
     // Persists the Upcoming rail's hype filter and refetches the rail.
@@ -1359,7 +1365,6 @@ signals:
     void trailerQualityChanged();
     void cardScaleChanged();
     void hideCardTitlesChanged();
-    void sideMenuOpenChanged();
     void classicGamePageChanged();
     void browseHypedOnlyChanged();
     void aiSlopFilterChanged();
@@ -1744,7 +1749,11 @@ private:
     QStringList             m_playRunning;    // started with PLAY
     QStringList             m_watchRunning;   // timed by m_watch, by name
     QSet<QString>           m_watchDirs;      // and by lowercase install folder
+    QHash<QString, int>     m_quitting;       // by name: the attempt closing it
+    int                     m_quitAttempts = 0;
     void setLaunchState(const QString &name, bool launching, bool running);
+    void startQuit(const QString &name, std::function<void()> close);
+    void pruneQuitting();
     QHash<QString, QString> m_launchDirs;     // launched name -> install folder
     // switch_emulators.txt. Main thread only; a launch takes a copy of the
     // emulator it starts.
@@ -1904,6 +1913,9 @@ private:
     bool                    m_useSteamPlaytime = false;
     bool                    m_runInTray = false;
     bool                    m_startWithWindows = false;
+    bool                    m_checkForUpdates = true;
+    QString                 m_skippedUpdate;
+    bool                    m_restartingForUpdate = false;
     QVariantList            m_unassignedSessions;
     // Polls for VortexTray.exe to finish a session it was still recording when
     // the launcher opened, then picks that session up. See watchForTrayExit().
@@ -1919,7 +1931,6 @@ private:
     int                     m_trailerQuality = 0;      // 0 = Auto
     double                  m_cardScale = 0.85;
     bool                    m_hideCardTitles = true;
-    bool                    m_sideMenuOpen = true;
     bool                    m_classicGamePage = false;
     bool                    m_browseHypedOnly = true;
     QStringList             m_browseFoldedRails;

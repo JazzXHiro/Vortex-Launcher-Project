@@ -20,6 +20,7 @@
 
 #include "app_paths.h"
 #include "game_manager.h"
+#include "instance_names.h"
 #include "stats_manager.h"
 #include "vortex_log.h"
 
@@ -49,12 +50,12 @@ constexpr DWORD kSweepIntervalMs = 10000;
 constexpr DWORD kHandoffIntervalMs = 1000;
 constexpr ULONGLONG kHandoffWindowMs = 30000;
 
-const wchar_t *const kLauncherMutex = L"Local\\Vortex.Launcher";
-const wchar_t *const kTrayMutex = L"Local\\Vortex.Tray";
+const wchar_t *const kLauncherMutex = VORTEX_LAUNCHER_MUTEX;
+const wchar_t *const kTrayMutex = VORTEX_TRAY_MUTEX;
 // Held by whoever has the one live GameWatcher: this, or the launcher's
 // LibraryWatch.
-const wchar_t *const kWatcherMutex = L"Local\\Vortex.Watcher";
-const wchar_t *const kHandOverMessage = L"Vortex.Tray.HandOver";
+const wchar_t *const kWatcherMutex = VORTEX_WATCHER_MUTEX;
+const wchar_t *const kHandOverMessage = VORTEX_HAND_OVER_MESSAGE;
 // How long a tray just started waits for the one before it to finish leaving.
 constexpr DWORD kPreviousTrayWaitMs = 5000;
 
@@ -83,13 +84,15 @@ std::wstring widen(const std::string &s) {
   return out;
 }
 
-bool launcher_running() {
-  HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, kLauncherMutex);
+bool mutex_held(const wchar_t *name) {
+  HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, name);
   if (!mutex)
     return false;
   CloseHandle(mutex);
   return true;
 }
+
+bool launcher_running() { return mutex_held(kLauncherMutex); }
 
 void trim_working_set() {
   SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
@@ -254,6 +257,11 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+  // Vortex is being updated, and this exe with it: one started at sign-in would
+  // hold its own file open. VortexUpdater.exe starts the tray once it is done.
+  if (mutex_held(VORTEX_UPDATER_MUTEX) || mutex_held(VORTEX_SETUP_MUTEX))
+    return 0;
+
   HANDLE single = CreateMutexW(nullptr, FALSE, kTrayMutex);
   if (!single)
     return 0;
@@ -302,11 +310,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = window_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = L"VortexTrayWindow";
+  wc.lpszClassName = VORTEX_TRAY_CLASS;
   RegisterClassExW(&wc);
   // A real, never-shown top-level window rather than a message-only one: only
   // top-level windows hear TaskbarCreated.
-  g_tray.window = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Vortex Tray",
+  g_tray.window = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, VORTEX_TRAY_TITLE,
                                   WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
   if (!g_tray.window)
     return 1;

@@ -331,6 +331,9 @@ Popup {
         !!detailsRoot.api && detailsRoot.playName !== "" && detailsRoot.api.launchingGames.indexOf(detailsRoot.playName) >= 0
     readonly property bool gameRunning:
         !!detailsRoot.api && detailsRoot.playName !== "" && detailsRoot.api.runningGames.indexOf(detailsRoot.playName) >= 0
+    // Asked to quit and not gone yet.
+    readonly property bool gameQuitting:
+        detailsRoot.gameRunning && !detailsRoot.gameLaunching && detailsRoot.api.quittingGames.indexOf(detailsRoot.playName) >= 0
 
     // Play does nothing while a launch is under way, and quits once it is up.
     function playOrQuit() {
@@ -415,6 +418,9 @@ Popup {
             detailsRoot.selectedGameName = live.name
             detailsRoot.renaming = false
         }
+        // The row a session just ended on is announced twice over; the page is
+        // only worth redrawing for the first.
+        if (JSON.stringify(live) === JSON.stringify(detailsRoot.gameData)) return
         detailsRoot.gameData = live
     }
 
@@ -500,6 +506,10 @@ Popup {
         }
         if (detailsRoot.uninstallArmed) {
             detailsRoot.cancelUninstall()
+            return true
+        }
+        if (exeMenu.visible) {
+            exeMenu.close()
             return true
         }
         // Then an open screenshot or trailer.
@@ -605,8 +615,11 @@ Popup {
     // The library row of the card that was opened, by title alone only when
     // its folder has no row.
     function findOwned() {
-        const list = detailsRoot.api.gameList
         const dir = detailsRoot.selectedInstallDir
+        // Asked for by folder first: reading gameList copies the whole library.
+        const row = dir !== "" ? detailsRoot.api.gameDetailsForInstallDir(dir) : null
+        if (row && row.name === detailsRoot.selectedGameName) return row
+        const list = detailsRoot.api.gameList
         for (let i = 0; dir !== "" && i < list.length; i++) {
             if (list[i].installDir === dir
                 && list[i].name === detailsRoot.selectedGameName) return list[i]
@@ -763,6 +776,7 @@ Popup {
     }
 
     onClosed: {
+        exeMenu.close()
         pageMedia.closeAll()
     }
 
@@ -988,20 +1002,26 @@ Popup {
                             visible: detailsRoot.isOwned
                             big: true
                             // Play, then Launching on green until the game is up, then Quit,
-                            // which turns red on hover with the icon and label flipped to white.
-                            readonly property bool quitHot: detailsRoot.gameRunning && emphasized
-                            iconSource: detailsRoot.gameLaunching ? ""
+                            // which turns red on hover with the icon and label flipped to white,
+                            // then Quitting on red until it has gone.
+                            readonly property bool quitHot: detailsRoot.gameRunning && !busy && emphasized
+                            busy: detailsRoot.gameLaunching || detailsRoot.gameQuitting
+                            instant: true
+                            iconSource: busy ? ""
                                       : quitHot ? "assets/quit_hover.png"
                                       : detailsRoot.gameRunning ? "assets/quit.png" : "assets/play.png"
                             iconSize: 15
-                            label: detailsRoot.gameLaunching ? "Launching" : detailsRoot.gameRunning ? "Quit" : "Play"
-                            restColor: detailsRoot.gameLaunching ? Theme.positive : Theme.accent
+                            label: detailsRoot.gameLaunching ? "Launching" : detailsRoot.gameQuitting ? "Quitting"
+                                 : detailsRoot.gameRunning ? "Quit" : "Play"
+                            restColor: detailsRoot.gameLaunching ? Theme.positive
+                                     : detailsRoot.gameQuitting ? Theme.dangerRest : Theme.accent
                             hoverColor: detailsRoot.gameLaunching ? Theme.positive
+                                      : detailsRoot.gameQuitting ? Theme.dangerRest
                                       : detailsRoot.gameRunning ? Theme.danger : Theme.bgPressed
                             // White round a white button would not show.
                             ringColor: detailsRoot.gameRunning || detailsRoot.gameLaunching
                                        ? Theme.focusRing : Theme.blue
-                            labelColor: detailsRoot.gameLaunching || quitHot ? Theme.textPrimary : Theme.textInverse
+                            labelColor: busy || quitHot ? Theme.textPrimary : Theme.textInverse
                             focused: detailsRoot.focusedAction === detailsRoot.actionPlay
                             onTriggered: detailsRoot.playOrQuit()
                         }
@@ -1668,13 +1688,19 @@ Popup {
                                     }
                                 }
 
-                                // Epic's mark opens the game's store page.
+                                // Steam's and Epic's marks open the game's store page.
                                 MouseArea {
+                                    readonly property bool toSteam: sourceMark.fromSteam && detailsRoot.steamAppId > 0
                                     anchors.fill: parent
-                                    enabled: sourceMark.fromEpic
-                                    hoverEnabled: sourceMark.fromEpic
-                                    cursorShape: sourceMark.fromEpic ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: detailsRoot.api.openEpicStorePage(detailsRoot.epicAppName)
+                                    enabled: toSteam || sourceMark.fromEpic
+                                    hoverEnabled: enabled
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (toSteam)
+                                            Qt.openUrlExternally(detailsRoot.steamUrl)
+                                        else
+                                            detailsRoot.api.openEpicStorePage(detailsRoot.epicAppName)
+                                    }
                                 }
                             }
                         }
@@ -3506,26 +3532,105 @@ Popup {
                                 font.pixelSize: 15
                                 wrapMode: Text.WrapAnywhere
                             }
-                            Flow {
-                                width: parent.width
-                                spacing: 10
+                            // The folder, and for a game of ours an arrow joined to it
+                            // for the exe Play runs. Each half lights by itself.
+                            Row {
+                                id: folderActions
                                 visible: yourGame.inLibrary && yourGame.installDir !== ""
                                 PillButton {
                                     id: folderButton
-                                    visible: yourGame.inLibrary && yourGame.installDir !== ""
                                     // Cut like the actions at the top of the page.
                                     radius: Theme.hoverRadius
+                                    topRightRadius: exeButton.visible ? 0 : folderButton.radius
+                                    bottomRightRadius: folderButton.topRightRadius
                                     mark: FolderIcon { size: 20 }
                                     text: "Open in Explorer"
                                     mouseInControl: detailsRoot.mouseInControl
                                     onClicked: detailsRoot.openFolder()
                                 }
+                                Rectangle {
+                                    visible: exeButton.visible
+                                    width: 1; height: folderButton.height
+                                    color: Theme.popBorder
+                                }
                                 PillButton {
                                     id: exeButton
-                                    visible: detailsRoot.isLocalGame && folderButton.visible
-                                    text: "Change executable"
+                                    visible: detailsRoot.isLocalGame
+                                    width: 40
+                                    radius: Theme.hoverRadius
+                                    topLeftRadius: 0
+                                    bottomLeftRadius: 0
+                                    mark: LineIcon {
+                                        name: "down"
+                                        size: 14
+                                        weight: 3
+                                        rotation: exeMenu.shown ? 180 : 0
+                                        Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                                    }
+                                    Accessible.name: "More for this folder"
                                     mouseInControl: detailsRoot.mouseInControl
-                                    onClicked: exeDialog.open()
+                                    onClicked: exeMenu.open()
+                                    // The open menu takes the pointer from it.
+                                    Binding on color { when: exeMenu.shown; value: Theme.pillHover }
+                                }
+
+                                Popup {
+                                    id: exeMenu
+                                    // From the moment it starts opening until it starts
+                                    // closing, so the arrow turns with the menu, not after.
+                                    property bool shown: false
+                                    // Over the button where the window ends below it.
+                                    property bool above: false
+                                    onAboutToShow: {
+                                        const foot = folderActions.mapToItem(body, 0, folderActions.height).y
+                                        exeMenu.above = foot + 6 + exeMenu.implicitHeight + 8 > body.height
+                                        exeMenu.shown = true
+                                    }
+                                    onAboutToHide: exeMenu.shown = false
+
+                                    y: exeMenu.above ? -exeMenu.height - 6 : folderActions.height + 6
+                                    width: folderActions.width
+                                    padding: 8
+                                    // Modal, so the press that closes it goes no further:
+                                    // one on the arrow would open it again.
+                                    modal: true
+                                    focus: true    // for Escape
+                                    dim: false
+                                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 } }
+                                    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 90 } }
+                                    background: Rectangle {
+                                        radius: 12
+                                        color: Theme.bgPop
+                                        border.width: 1
+                                        border.color: Theme.popBorder
+                                    }
+                                    contentItem: Rectangle {
+                                        implicitHeight: 42
+                                        radius: 8
+                                        color: changeExeArea.containsMouse ? Theme.popHover : "transparent"
+                                        Accessible.role: Accessible.MenuItem
+                                        Accessible.name: changeExeText.text
+                                        Accessible.onPressAction: exeMenu.choose()
+                                        Text {
+                                            id: changeExeText
+                                            anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+                                            text: "Change executable"
+                                            color: Theme.textPrimary
+                                            font.pixelSize: 16; font.weight: Font.DemiBold
+                                        }
+                                        MouseArea {
+                                            id: changeExeArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: exeMenu.choose()
+                                        }
+                                    }
+                                    function choose() {
+                                        exeMenu.close()
+                                        exeDialog.open()
+                                    }
                                 }
                             }
 

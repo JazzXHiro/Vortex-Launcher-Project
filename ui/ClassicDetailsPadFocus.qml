@@ -35,8 +35,8 @@ Item {
     property Item screenshots: null
     property Item reviews: null
 
-    // GameDetails folds the sections away under SHOW MORE. Down off the
-    // action row asks for them to be unfolded and then steps into the first.
+    // ClassicGameDetails folds everything below ABOUT away under SHOW MORE. Down
+    // with nothing left to step to asks for it to be unfolded, then carries on.
     property bool sectionsShown: true
     signal expandRequested()
 
@@ -59,7 +59,10 @@ Item {
     }
 
     // Folded away under the pad: back to the row it can still see.
-    onSectionsShownChanged: if (!padFocus.sectionsShown) padFocus.zone = "actions"
+    onSectionsShownChanged: {
+        if (!padFocus.sectionsShown && padFocus.zone !== "about")
+            padFocus.zone = "actions"
+    }
 
     function itemFor(z) {
         switch (z) {
@@ -192,7 +195,7 @@ Item {
         id: expandWait
         interval: 60
         onTriggered: {
-            const next = padFocus.nextZone(0, 1)
+            const next = padFocus.nextZone(padFocus.order.indexOf(padFocus.zone), 1)
             if (next === "")
                 return
             padFocus.enter(next)
@@ -224,8 +227,13 @@ Item {
         }
 
         if (vertical && padFocus.zone === "reviews") {
-            const next = padFocus.reviewIndex + step
-            if (next >= 0 && next < padFocus.reviews.count) {
+            // Down a column; off a full row onto a short last one, to its end.
+            const across = padFocus.reviews.columns
+            const last = padFocus.reviews.count - 1
+            let next = padFocus.reviewIndex + step * across
+            if (next > last && Math.floor(last / across) > Math.floor(padFocus.reviewIndex / across))
+                next = last
+            if (next >= 0 && next <= last) {
                 padFocus.reviewIndex = next
                 padFocus.revealCurrent()
                 return true
@@ -241,6 +249,10 @@ Item {
             const next = padFocus.nextZone(padFocus.order.indexOf(padFocus.zone), step)
             if (next !== "")
                 padFocus.enter(next)
+            else if (step > 0 && !padFocus.sectionsShown) {
+                padFocus.expandRequested()
+                expandWait.restart()
+            }
             else if (step < 0)
                 padFocus.enter("actions")
             return true
@@ -250,8 +262,17 @@ Item {
             padFocus.trailerIndex = padFocus.clampIndex(padFocus.trailerIndex + step, padFocus.trailers.count)
         } else if (padFocus.zone === "screenshots") {
             padFocus.shotIndex = padFocus.clampIndex(padFocus.shotIndex + step, padFocus.screenshots.count)
+        } else if (padFocus.zone === "reviews") {
+            // Only along its own row.
+            const across = padFocus.reviews.columns
+            const next = padFocus.reviewIndex + step
+            if (next >= 0 && next < padFocus.reviews.count
+                && Math.floor(next / across) === Math.floor(padFocus.reviewIndex / across)) {
+                padFocus.reviewIndex = next
+                padFocus.revealCurrent()
+            }
         }
-        // ABOUT, DETAILS and REVIEWS have nothing sideways to move to.
+        // ABOUT and DETAILS have nothing sideways to move to.
         return true
     }
 
@@ -261,7 +282,7 @@ Item {
             padFocus.zone = "actions"
         switch (padFocus.zone) {
         case "about":
-            if (padFocus.about.toggleStory())
+            if (padFocus.about.advance())
                 settle.restart()
             return true
         case "facts":

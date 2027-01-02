@@ -1,4 +1,5 @@
 #include "vortex_bridge.h"
+#include "instance_names.h"
 #include "library_watch.h"
 #include "app_paths.h"
 #include "art_swap.h"
@@ -99,6 +100,8 @@ static void writeTrayWatchlist(const fs::path &baseDir,
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
     m_baseDir(resolveBaseDir()) {
+    // First, so it has run by the time anything else hears of the change.
+    connect(this, &VortexBridge::launchStateChanged, this, &VortexBridge::pruneQuitting);
     startLibraryFacts();
     startProfile();
     init_stats_manager(m_baseDir.string());
@@ -530,8 +533,9 @@ VortexBridge::VortexBridge(QObject *parent) : QObject(parent),
         // open session is checkpointed for it, or with no tray to take over,
         // recorded up to now.
         const bool handOver =
-            m_runInTray
-            && QFileInfo::exists(QCoreApplication::applicationDirPath() + "/VortexTray.exe");
+            m_restartingForUpdate
+            || (m_runInTray
+                && QFileInfo::exists(QCoreApplication::applicationDirPath() + "/VortexTray.exe"));
         m_watch->stop(handOver);
         finish_play_sessions(handOver);
     });
@@ -4323,6 +4327,8 @@ void VortexBridge::loadSettings() {
         m_useSteamPlaytime = object.value("useSteamPlaytime").toBool(false);
     m_runInTray = object.value("runInTray").toBool(false);
     m_startWithWindows = object.value("startWithWindows").toBool(false);
+    m_checkForUpdates = object.value("checkForUpdates").toBool(true);
+    m_skippedUpdate = object.value("skippedUpdate").toString();
     m_fullCatalogFetched = object.value("fullCatalogFetched").toBool(false);
     m_fullCatalogAttempts = object.value("fullCatalogAttempts").toInt(0);
     if (object.contains("trailersStartMuted"))
@@ -4333,7 +4339,6 @@ void VortexBridge::loadSettings() {
         m_cardScale = std::clamp(object.value("cardScale").toDouble(0.85), 0.7, 1.2);
     if (object.contains("hideCardTitles"))
         m_hideCardTitles = object.value("hideCardTitles").toBool(true);
-    m_sideMenuOpen = object.value("sideMenuOpen").toBool(true);
     m_classicGamePage = object.value("classicGamePage").toBool(false);
     // Saved as upcomingHypedOnly while it covered the Upcoming rail alone.
     if (object.contains("browseHypedOnly"))
@@ -4400,13 +4405,15 @@ void VortexBridge::saveSettings() const {
     // exits when it is off, so a stale Run entry cannot keep it alive.
     object["runInTray"] = m_runInTray;
     object["startWithWindows"] = m_startWithWindows;
+    object["checkForUpdates"] = m_checkForUpdates;
+    if (!m_skippedUpdate.isEmpty())
+        object["skippedUpdate"] = m_skippedUpdate;
     object["fullCatalogFetched"] = m_fullCatalogFetched;
     object["fullCatalogAttempts"] = m_fullCatalogAttempts;
     object["trailersStartMuted"] = m_trailersStartMuted;
     object["trailerQuality"] = m_trailerQuality;
     object["cardScale"] = m_cardScale;
     object["hideCardTitles"] = m_hideCardTitles;
-    object["sideMenuOpen"] = m_sideMenuOpen;
     object["classicGamePage"] = m_classicGamePage;
     object["browseHypedOnly"] = m_browseHypedOnly;
     object["browseFoldedRails"] = QJsonArray::fromStringList(m_browseFoldedRails);
@@ -4631,6 +4638,20 @@ void VortexBridge::setStartWithWindows(bool enabled) {
     emit startWithWindowsChanged();
 }
 
+void VortexBridge::setCheckForUpdates(bool enabled) {
+    if (enabled == m_checkForUpdates)
+        return;
+    m_checkForUpdates = enabled;
+    saveSettings();
+}
+
+void VortexBridge::setSkippedUpdate(const QString &version) {
+    if (version == m_skippedUpdate)
+        return;
+    m_skippedUpdate = version;
+    saveSettings();
+}
+
 void VortexBridge::applyStartWithWindows() const {
     QSettings run(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
     const QString tray = QDir::toNativeSeparators(
@@ -4653,7 +4674,7 @@ void VortexBridge::applyStartWithWindows() const {
 // synced.
 void VortexBridge::watchForTrayExit() {
     const auto trayRunning = []() {
-        HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\Vortex.Tray");
+        HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, VORTEX_TRAY_MUTEX);
         if (!mutex)
             return false;
         CloseHandle(mutex);
@@ -4946,14 +4967,6 @@ void VortexBridge::setHideCardTitles(bool enabled) {
     m_hideCardTitles = enabled;
     saveSettings();
     emit hideCardTitlesChanged();
-}
-
-void VortexBridge::setSideMenuOpen(bool open) {
-    if (open == m_sideMenuOpen)
-        return;
-    m_sideMenuOpen = open;
-    saveSettings();
-    emit sideMenuOpenChanged();
 }
 
 void VortexBridge::setClassicGamePage(bool classic) {
@@ -11304,10 +11317,16 @@ void VortexBridge::launchGameFrom(QString name, QString origin, QString installD
                 refresh_steam_playtime();
         }
 
-        // Refresh playtime display on main thread (lightweight â€” no re-scan).
-        QMetaObject::invokeMethod(this, [this, played, playDir]() {
-            m_playKeys.remove(playDir);
-            refreshGameList();
+        // The row took the session in as it was recorded (applyRecordedSessions).
+        // Only Steam's own total can have moved since. Never the whole list:
+        // rebuilding it held the window still just as the button turned to PLAY.
+        const bool steamTotal = played && found.source == "Steam";
+        QMetaObject::invokeMethod(this, [this, played, playDir, steamTotal]() {
+            const QString key = m_playKeys.take(playDir);
+            // A scan or a rename writes rows back by position, and reads the
+            // total itself.
+            if (steamTotal && !key.isEmpty() && !m_isLoading && m_renamesInFlight == 0)
+                refreshPlayedRows({ key });
             // No session was recorded, so nothing downstream can have changed.
             // Say so rather than implying a successful refresh.
             if (!played)
@@ -11498,8 +11517,41 @@ void VortexBridge::updateWatchRunning() {
     emit launchStateChanged();
 }
 
+// Closes a game off the UI thread, and holds its button on Quitting until the
+// game is seen to go (pruneQuitting). One that stays up -- it refused, or is
+// asking whether to save -- gets its Quit back a while after the attempt ended,
+// which leaves the watch time to notice a game that did close.
+void VortexBridge::startQuit(const QString &name, std::function<void()> close) {
+    constexpr int kNoticeMs = 20000;
+    const int attempt = ++m_quitAttempts;
+    m_quitting.insert(name, attempt);
+    QThread *thread = QThread::create(std::move(close));
+    connect(thread, &QThread::finished, this, [this, name, attempt]() {
+        QTimer::singleShot(kNoticeMs, this, [this, name, attempt]() {
+            if (m_quitting.value(name) != attempt)
+                return;
+            m_quitting.remove(name);
+            emit launchStateChanged();
+        });
+    });
+    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
+    thread->start();
+    emit launchStateChanged();
+}
+
+// Gone, or started again: no longer quitting.
+void VortexBridge::pruneQuitting() {
+    if (m_quitting.isEmpty())
+        return;
+    const QStringList running = runningGames(), launching = launchingGames();
+    m_quitting.removeIf([&](const auto &quit) {
+        return !running.contains(quit.key()) || launching.contains(quit.key());
+    });
+}
+
 void VortexBridge::quitGame(QString name) {
-    if (!runningGames().contains(name))
+    // A press while it is already closing does nothing.
+    if (!runningGames().contains(name) || m_quitting.contains(name))
         return;
     // The row's title can be a scan ahead of m_internalGames: match its folder too.
     const QString shownDir = findGameByName(m_gameList, name).value("installDir").toString();
@@ -11533,209 +11585,157 @@ void VortexBridge::quitGame(QString name) {
             ref.names   = { bg.name, bg.scannedName,
                             switch_clean_name(bg.gamePath.stem().u8string()) };
             ref.rom     = bg.gamePath;
-            QThread *thread = QThread::create([ref]() { quit_switch_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_switch_game(ref); });
             return;
         }
         if (bg.source == "3DS") {
             vlog::line("Play", "quitting " + bg.name + " -- closing Azahar");
             const N3dsGameRef ref = n3dsRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_n3ds_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_n3ds_game(ref); });
             return;
         }
         if (bg.source == "DS") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const DsGameRef ref = dsRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_ds_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_ds_game(ref); });
             return;
         }
         if (bg.source == "PS2") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const Ps2GameRef ref = ps2RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_ps2_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_ps2_game(ref); });
             return;
         }
         if (bg.source == "PS1") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const Ps1GameRef ref = ps1RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_ps1_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_ps1_game(ref); });
             return;
         }
         if (bg.source == "N64") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const N64GameRef ref = n64RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_n64_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_n64_game(ref); });
             return;
         }
         if (bg.source == "NES") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const NesGameRef ref = nesRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_nes_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_nes_game(ref); });
             return;
         }
         if (bg.source == "Atari 2600") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const A2600GameRef ref = a2600RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_a2600_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_a2600_game(ref); });
             return;
         }
         if (bg.source == "Atari 5200") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const A5200GameRef ref = a5200RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_a5200_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_a5200_game(ref); });
             return;
         }
         if (bg.source == "Atari 7800") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const A7800GameRef ref = a7800RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_a7800_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_a7800_game(ref); });
             return;
         }
         if (bg.source == "Atari Jaguar") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const JaguarGameRef ref = jaguarRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_jaguar_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_jaguar_game(ref); });
             return;
         }
         if (is_sega_source(bg.source)) {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const GenesisGameRef ref = genesisRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_genesis_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_genesis_game(ref); });
             return;
         }
         if (bg.source == "Saturn") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const SaturnGameRef ref = saturnRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_saturn_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_saturn_game(ref); });
             return;
         }
         if (bg.source == "Dreamcast") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const DreamcastGameRef ref = dreamcastRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_dreamcast_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_dreamcast_game(ref); });
             return;
         }
         if (bg.source == "CD-i") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const CdiGameRef ref = cdiRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_cdi_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_cdi_game(ref); });
             return;
         }
         if (bg.source == "SNES") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const SnesGameRef ref = snesRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_snes_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_snes_game(ref); });
             return;
         }
         if (bg.source == "Game Boy" || bg.source == "GBA") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const GbGameRef ref = gbRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_gb_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_gb_game(ref); });
             return;
         }
         if (bg.source == "GameCube") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const GcGameRef ref = gcRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_gc_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_gc_game(ref); });
             return;
         }
         if (bg.source == "Wii") {
             vlog::line("Play", "quitting " + bg.name + " -- closing Dolphin");
             const GcGameRef ref = wiiRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_wii_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_wii_game(ref); });
             return;
         }
         if (bg.source == "Wii U") {
             vlog::line("Play", "quitting " + bg.name + " -- closing Cemu");
             const WiiUGameRef ref = wiiuRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_wiiu_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_wiiu_game(ref); });
             return;
         }
         if (bg.source == "PS3") {
             vlog::line("Play", "quitting " + bg.name + " -- closing RPCS3");
             const Ps3GameRef ref = ps3RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_ps3_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_ps3_game(ref); });
             return;
         }
         if (bg.source == "PS4") {
             vlog::line("Play", "quitting " + bg.name + " -- closing shadPS4");
             const Ps4GameRef ref = ps4RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_ps4_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_ps4_game(ref); });
             return;
         }
         if (bg.source == "PS Vita") {
             vlog::line("Play", "quitting " + bg.name + " -- closing it in Vita3K");
             const VitaGameRef ref = vitaRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_vita_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_vita_game(ref); });
             return;
         }
         if (bg.source == "PSP") {
             vlog::line("Play", "quitting " + bg.name + " -- closing its emulator");
             const PspGameRef ref = pspRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_psp_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_psp_game(ref); });
             return;
         }
         if (bg.source == "Xbox 360") {
             vlog::line("Play", "quitting " + bg.name + " -- closing Xenia");
             const Xbox360GameRef ref = x360RefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_xbox360_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_xbox360_game(ref); });
             return;
         }
         if (bg.source == "Xbox") {
             vlog::line("Play", "quitting " + bg.name + " -- closing xemu");
             const XboxGameRef ref = xboxRefOf(bg);
-            QThread *thread = QThread::create([ref]() { quit_xbox_game(ref); });
-            connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-            thread->start();
+            startQuit(name, [ref]() { quit_xbox_game(ref); });
             return;
         }
         const fs::path dir = !bg.installDir.empty() ? bg.installDir
@@ -11746,11 +11746,7 @@ void VortexBridge::quitGame(QString name) {
         // game is only asked to close, never killed: Vanguard refuses the
         // kill, and a match left that way is penalised.
         const bool allowForce = !bg.isRiot;
-        QThread *thread = QThread::create([dir, allowForce]() {
-            quit_games_in_dir(dir, 5, allowForce);
-        });
-        connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-        thread->start();
+        startQuit(name, [dir, allowForce]() { quit_games_in_dir(dir, 5, allowForce); });
         return;
     }
 }

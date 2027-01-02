@@ -30,6 +30,8 @@ Rectangle {
     property bool busy: false
     property bool mouseInControl: true
     property real size: 44
+    // A pill unless told otherwise: Theme.hoverRadius makes it a rounded rectangle.
+    property real cornerRadius: button.height / 2
     // The words give way, not the button, past this.
     property real maxWidth: 0
     property real fontSize: button.size >= 50 ? 18 : button.size >= 42 ? 16 : 14
@@ -52,7 +54,7 @@ Rectangle {
         NumberAnimation { duration: 380; easing.type: Easing.InOutCubic }
     }
     implicitHeight: button.size
-    radius: height / 2
+    radius: button.cornerRadius
     opacity: button.enabled ? 1 : 0.45
     color: button.kind === "primary" ? (button.emphasized ? Theme.bgPressed : Theme.accent)
          : button.kind === "danger" ? (button.emphasized ? Theme.danger : Theme.dangerRest)

@@ -28,7 +28,10 @@ Rectangle {
     // off the left edge between sweeps.
     property real sheen: -0.4
 
-    implicitHeight: body.y + body.height + padding
+    // What the panel takes up around its content, heading and padding.
+    readonly property real frameHeight: body.y + panel.padding
+
+    implicitHeight: panel.frameHeight + body.height
     radius: 14
     color: ClassicTheme.silverLow
     border.width: panel.padFocused ? 3 : 1
@@ -75,7 +78,7 @@ Rectangle {
     Item {
         z: -1
         anchors.fill: parent
-        opacity: panel.lit ? 1.0 : 0.5
+        opacity: panel.lit ? 1.0 : 0.4
         Behavior on opacity { NumberAnimation { duration: 220 } }
         Repeater {
             model: [ { m: 3, a: 0.10 }, { m: 6, a: 0.05 }, { m: 10, a: 0.025 } ]
@@ -269,7 +272,8 @@ Rectangle {
         x: panel.padding; y: panel.padding - 6
         text: panel.title
         color: ClassicTheme.onSilverTitle
-        // 1.25x the page's other section titles.
+        // Smaller than the page's other section titles, and spaced: it is
+        // cut into the metal rather than set over it.
         font.pixelSize: 16; font.letterSpacing: 2.5
     }
 

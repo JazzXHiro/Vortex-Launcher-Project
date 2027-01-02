@@ -248,4 +248,10 @@ QtObject {
     readonly property color scrollHandleDown:   "white"
     readonly property color scrollHandleEdge:   "#40000000"  // keeps it off light art
     readonly property color scrollTrack:        "#12ffffff"  // hover only
+
+    // `t` of the way from one colour to the other.
+    function blend(from, to, t) {
+        return Qt.rgba(from.r + (to.r - from.r) * t, from.g + (to.g - from.g) * t,
+                       from.b + (to.b - from.b) * t, from.a + (to.a - from.a) * t)
+    }
 }
